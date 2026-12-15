@@ -15,6 +15,7 @@ import { motion } from "motion/react";
 import {
   CalendarDays,
   CloudOff,
+  Contrast,
   KeyRound,
   LogOut,
   Moon,
@@ -24,6 +25,52 @@ import {
   Sun,
   Zap,
 } from "lucide-react";
+
+/** Legacy Display theme pack — tuned for 5–9yo FO monitors. */
+type DeskTheme = "brass-day" | "high-contrast" | "midnight-brass";
+
+const DESK_THEMES: readonly DeskTheme[] = [
+  "brass-day",
+  "high-contrast",
+  "midnight-brass",
+] as const;
+
+function migrateDeskTheme(raw: string | null): DeskTheme {
+  if (raw === "brass-day" || raw === "high-contrast" || raw === "midnight-brass") {
+    return raw;
+  }
+  if (raw === "light") return "high-contrast";
+  if (raw === "midnight" || raw === "dark") return "midnight-brass";
+  /* Default High Contrast — 5–9yo hotel LCDs wash out Brass Day. */
+  return "high-contrast";
+}
+
+function nextDeskTheme(theme: DeskTheme): DeskTheme {
+  const i = DESK_THEMES.indexOf(theme);
+  return DESK_THEMES[(i + 1) % DESK_THEMES.length]!;
+}
+
+function deskThemeLabel(theme: DeskTheme): string {
+  switch (theme) {
+    case "brass-day":
+      return "Day";
+    case "high-contrast":
+      return "HC";
+    case "midnight-brass":
+      return "Night";
+  }
+}
+
+function deskThemeTitle(theme: DeskTheme): string {
+  switch (theme) {
+    case "brass-day":
+      return "Brass Day — warm ivory for daytime desk";
+    case "high-contrast":
+      return "High Contrast — max ink for old monitors";
+    case "midnight-brass":
+      return "Midnight Brass — night desk";
+  }
+}
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import {
@@ -40,14 +87,16 @@ import {
   type CommandItem,
 } from "@hos-v2/ui";
 import { ModuleIcon } from "./module-icons";
+import { openPosTillTab, posTillHref } from "../lib/open-pos-till";
 import {
   stayOnDate,
   useFrontOfficeStore,
 } from "../lib/front-office-store";
 import { useFiscalStore } from "../lib/fiscal-store";
 import { useSettingsStore } from "../lib/settings-store";
-import { clearHotelGate } from "../lib/auth-session";
-import { clearDeskSession, readDeskHomeRoute, readDeskStaff } from "../lib/desk-session";
+import { readDeskHomeRoute, readDeskStaff } from "../lib/desk-session";
+import { endSession, type SessionEndKind } from "../lib/end-session";
+import { SessionEndDialog } from "../modules/SessionEndDialog";
 import {
   readNavPro,
   simpleRailItems,
@@ -91,6 +140,16 @@ const RatesPage = lazy(() =>
 const RateSheetSharePage = lazy(() =>
   import("../modules/RateSheetSharePage").then((m) => ({
     default: m.RateSheetSharePage,
+  })),
+);
+const TripSharePage = lazy(() =>
+  import("../modules/partner/TripSharePage").then((m) => ({
+    default: m.TripSharePage,
+  })),
+);
+const PublicGatewayPage = lazy(() =>
+  import("../modules/partner/PublicGatewayPage").then((m) => ({
+    default: m.PublicGatewayPage,
   })),
 );
 const ReservationsPage = lazy(() =>
@@ -138,6 +197,30 @@ const PurchasesPage = lazy(() =>
 const StockPage = lazy(() =>
   import("../modules/StockPage").then((m) => ({ default: m.StockPage })),
 );
+const StockAddPage = lazy(() =>
+  import("../modules/StockAddPage").then((m) => ({ default: m.StockAddPage })),
+);
+const NewSpiritPage = lazy(() =>
+  import("../modules/NewSpiritPage").then((m) => ({ default: m.NewSpiritPage })),
+);
+const MenuPage = lazy(() =>
+  import("../modules/MenuPage").then((m) => ({ default: m.MenuPage })),
+);
+const DiningTablesPage = lazy(() =>
+  import("../modules/DiningTablesPage").then((m) => ({
+    default: m.DiningTablesPage,
+  })),
+);
+const DiningStandeePage = lazy(() =>
+  import("../modules/DiningStandeePage").then((m) => ({
+    default: m.DiningStandeePage,
+  })),
+);
+const GuestTableOrderPage = lazy(() =>
+  import("../modules/GuestTableOrderPage").then((m) => ({
+    default: m.GuestTableOrderPage,
+  })),
+);
 const UtilitiesPage = lazy(() =>
   import("../modules/UtilitiesPage").then((m) => ({ default: m.UtilitiesPage })),
 );
@@ -150,6 +233,15 @@ const SuperAdminPage = lazy(() =>
 );
 const FinancePage = lazy(() =>
   import("../modules/FinancePage").then((m) => ({ default: m.FinancePage })),
+);
+const GstHubPage = lazy(() =>
+  import("../modules/gst/GstHubPage").then((m) => ({ default: m.GstHubPage })),
+);
+const GstFilingPage = lazy(() =>
+  import("../modules/gst/GstFilingPage").then((m) => ({ default: m.GstFilingPage })),
+);
+const GstRemitPage = lazy(() =>
+  import("../modules/gst/GstRemitPage").then((m) => ({ default: m.GstRemitPage })),
 );
 const CompliancePage = lazy(() =>
   import("../modules/CompliancePage").then((m) => ({ default: m.CompliancePage })),
@@ -260,6 +352,9 @@ const TITLE: Record<string, string> = {
   laundry: "Laundry",
   floormap: "Floor Map",
   pos: "POS",
+  menu: "Menu",
+  tables: "Tables",
+  standees: "Standees",
   kds: "KDS",
   rates: "Rates",
   agents: "Agents",
@@ -270,8 +365,11 @@ const TITLE: Record<string, string> = {
   loyalty: "Loyalty",
   registry: "Guides & Fleet",
   finance: "Finance",
+  gst: "GST",
   purchases: "Purchases",
   stock: "Stock",
+  "stock-add": "Add items",
+  "new-spirit": "New spirit",
   "bank-recon": "Bank recon",
   utilities: "Utilities",
   amc: "AMC",
@@ -317,7 +415,7 @@ function ProfileMenuPortal({
 }: {
   open: boolean;
   anchorRef: RefObject<HTMLElement | null>;
-  theme: "light" | "midnight";
+  theme: DeskTheme;
   onClose: () => void;
   onSwitchStaff: () => void;
   onToggleTheme: () => void;
@@ -390,9 +488,16 @@ function ProfileMenuPortal({
         role="menuitem"
         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-semibold text-[var(--hos-ink)] hover:bg-[var(--hos-canvas-2)]"
         onClick={onToggleTheme}
+        title={deskThemeTitle(nextDeskTheme(theme))}
       >
-        {theme === "light" ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
-        {theme === "light" ? "Midnight" : "Light desk"}
+        {theme === "brass-day" ? (
+          <Contrast className="size-3.5" />
+        ) : theme === "high-contrast" ? (
+          <Moon className="size-3.5" />
+        ) : (
+          <Sun className="size-3.5" />
+        )}
+        Theme → {deskThemeLabel(nextDeskTheme(theme))}
       </button>
       <button
         type="button"
@@ -422,6 +527,7 @@ export function App() {
   const [printOpen, setPrintOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [sessionEnd, setSessionEnd] = useState<SessionEndKind | null>(null);
   const profileAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [offlineSnap, setOfflineSnap] = useState<OfflineBufferSnapshot>({
     pending: 0,
@@ -497,18 +603,14 @@ export function App() {
     })).filter((g) => g.items.length > 0);
   }, [deskStaff?.deskRole, navPro]);
 
-  const [theme, setTheme] = useState<"light" | "midnight">(() => {
-    if (typeof window === "undefined") return "light";
-    const saved = localStorage.getItem("hos_theme");
-    if (saved === "midnight" || saved === "light") return saved;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "midnight"
-      : "light";
+  const [theme, setTheme] = useState<DeskTheme>(() => {
+    if (typeof window === "undefined") return "high-contrast";
+    return migrateDeskTheme(localStorage.getItem("hos_theme"));
   });
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    if (theme === "midnight") {
+    if (theme === "midnight-brass") {
       document.documentElement.classList.add("dark");
     } else {
       document.documentElement.classList.remove("dark");
@@ -562,13 +664,7 @@ export function App() {
   useEffect(() => {
     const unsub = subscribeOfflineBuffer(setOfflineSnap);
     const sync = () => {
-      void flushOfflineBuffer(runCommandRaw).then((r) => {
-        if (r.flushed > 0) {
-          toast.success(`Synced ${r.flushed} offline command(s)`, {
-            description: r.failed ? `${r.failed} still queued` : "Idempotent replay ok",
-          });
-        }
-      });
+      void flushOfflineBuffer(runCommandRaw);
     };
     window.addEventListener("online", sync);
     if (navigator.onLine) sync();
@@ -587,6 +683,17 @@ export function App() {
       });
   }, []);
 
+  /** New empty hotel (e.g. presentation `new-hotel-setup`) → open commissioning wizard. */
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("hos_open_setup_wizard") !== "1") return;
+      localStorage.removeItem("hos_open_setup_wizard");
+      useSettingsStore.getState().openHotelOnboarding();
+    } catch (err) {
+      console.warn("[shell] setup wizard auto-open skipped", err);
+    }
+  }, [location.pathname]);
+
   useEffect(() => {
     let cancelled = false;
     let attempt = 0;
@@ -602,9 +709,7 @@ export function App() {
           }
           return;
         }
-        if (res.merged > 0) {
-          toast.message(`FO board hydrated · ${res.merged} API booking(s)`);
-        } else {
+        if (res.merged === 0) {
           console.warn("[shell] FO hydrate returned 0 bookings", { propertyId });
         }
       });
@@ -614,12 +719,6 @@ export function App() {
           console.warn("[shell] partners hydrate deferred", res.error, {
             propertyId,
           });
-          return;
-        }
-        if (res.agents > 0 || res.guides > 0) {
-          toast.message(
-            `Partners vault · ${res.agents} agent(s) · ${res.guides} guide(s)`,
-          );
         }
       });
     };
@@ -662,12 +761,6 @@ export function App() {
             }
           });
         }, source === "tab" ? 200 : 400);
-      }
-      if (t.includes("hk") || t.includes("booking.confirmed") || t.includes("audit.")) {
-        toast.message(`Live · ${ev.type}`, {
-          description: source.toUpperCase(),
-          duration: 2200,
-        });
       }
     });
     return () => {
@@ -759,6 +852,12 @@ export function App() {
         onSelect: () => setDispatcherOpen(true),
       },
       {
+        id: "gst",
+        label: "GST Hub · DRC filing",
+        group: "Finance",
+        onSelect: () => navigate("/gst"),
+      },
+      {
         id: "compliance",
         label: "Compliance · BST-3 / Police",
         group: "Finance",
@@ -767,9 +866,30 @@ export function App() {
       {
         id: "pos",
         label: "POS Till",
+        hint: "F&B · new tab",
+        group: "F&B",
+        onSelect: () => openPosTillTab(),
+      },
+      {
+        id: "menu",
+        label: "Menu catalog",
         hint: "F&B",
         group: "F&B",
-        onSelect: () => navigate("/pos"),
+        onSelect: () => navigate("/menu"),
+      },
+      {
+        id: "tables",
+        label: "Restaurant tables",
+        hint: "Floor · QR",
+        group: "F&B",
+        onSelect: () => navigate("/tables"),
+      },
+      {
+        id: "standees",
+        label: "Print standees",
+        hint: "Table QR tents",
+        group: "F&B",
+        onSelect: () => navigate("/standees"),
       },
       {
         id: "kds",
@@ -881,6 +1001,18 @@ export function App() {
         onSelect: () => navigate("/stock"),
       },
       {
+        id: "stock-add",
+        label: "Add stock items",
+        group: "Finance",
+        onSelect: () => navigate("/stock/add"),
+      },
+      {
+        id: "new-spirit",
+        label: "New spirit pack",
+        group: "Finance",
+        onSelect: () => navigate("/stock/new-spirit"),
+      },
+      {
         id: "hr",
         label: "HR",
         group: "People",
@@ -908,27 +1040,33 @@ export function App() {
     [navigate, openFastBook, auditReady.blockers],
   );
 
-  const toggleTheme = () =>
-    setTheme((t) => (t === "light" ? "midnight" : "light"));
+  const toggleTheme = () => setTheme((t) => nextDeskTheme(t));
+  const selectTheme = (next: DeskTheme) => setTheme(next);
 
   const closeProfile = useCallback(() => setProfileOpen(false), []);
   const onProfileSwitchStaff = useCallback(() => {
     setProfileOpen(false);
-    clearDeskSession();
-    localStorage.removeItem("hos_desk_role");
-    navigate("/pin");
-  }, [navigate]);
+    setSessionEnd("staff");
+  }, []);
   const onProfileToggleTheme = useCallback(() => {
     setProfileOpen(false);
     toggleTheme();
   }, []);
   const onProfileLogoutHotel = useCallback(() => {
     setProfileOpen(false);
-    clearDeskSession();
-    localStorage.removeItem("hos_desk_role");
-    clearHotelGate();
-    navigate("/login");
-  }, [navigate]);
+    setSessionEnd("hotel");
+  }, []);
+  const confirmSessionEnd = useCallback(() => {
+    const kind = sessionEnd;
+    setSessionEnd(null);
+    if (!kind) return;
+    endSession(kind);
+    if (kind === "staff") {
+      navigate("/pin", { replace: true });
+      return;
+    }
+    navigate("/login", { replace: true });
+  }, [navigate, sessionEnd]);
 
   const railWidth = railCollapsed ? 64 : 210;
 
@@ -936,21 +1074,33 @@ export function App() {
   const isStayViewRoute = location.pathname === "/stayview";
   const isPrintRoute = location.pathname.startsWith("/print");
   const isPinRoute = location.pathname === "/" || location.pathname === "/pin";
-  const isLoginRoute = location.pathname.startsWith("/login/");
-  const isShareRoute = location.pathname.startsWith("/rates/share/");
+  const isLoginRoute =
+    location.pathname === "/login" || location.pathname.startsWith("/login/");
+  const isShareRoute =
+    location.pathname.startsWith("/rates/share/") ||
+    location.pathname.startsWith("/trip-share/") ||
+    location.pathname.startsWith("/t/") ||
+    location.pathname === "/portals";
   const isFieldPortalRoute =
     location.pathname === "/partner" ||
     location.pathname === "/guide" ||
     location.pathname === "/driver" ||
     location.pathname === "/ecosystem/guide" ||
     location.pathname === "/ecosystem/driver";
-  /** PIN, logins, rate share, and field portals — no desk rail / till / FO dock. */
+  /** F&B till — full screen like GoKora Restaurant Counter (no desk rail). */
+  const isPosRoute = location.pathname === "/pos";
+  /** PIN, logins, rate share, field portals, POS till — no desk rail / FO dock. */
   const isChromeLess =
-    isPinRoute || isLoginRoute || isShareRoute || isFieldPortalRoute;
+    isPinRoute ||
+    isLoginRoute ||
+    isShareRoute ||
+    isFieldPortalRoute ||
+    isPosRoute;
   /* StayView / Print Studio fill the main pane; phone dock clearance kept on print */
   const isZeroScrollRoute =
     isPinRoute ||
     isPrintRoute ||
+    isPosRoute ||
     (isStayViewRoute && !isPhone) ||
     (isDeskRoute && !isPhone);
 
@@ -958,7 +1108,7 @@ export function App() {
     <div
       className={[
         /* Transparent so GlassShell StillWaterSurface L0 shows through gaps */
-        "grid h-screen max-w-full overflow-x-hidden overflow-y-hidden bg-transparent",
+        "grid h-dvh max-w-full overflow-x-hidden overflow-y-hidden bg-transparent",
         isPhone ? "hos-fo-contrast" : "",
         isChromeLess ? "grid-rows-[1fr]" : "grid-rows-[46px_1fr]",
       ].join(" ")}
@@ -993,8 +1143,18 @@ export function App() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                className="hos-btn-primary inline-flex size-9 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl"
+                data-tour="fast-book"
+                onClick={() => openFastBook()}
+                aria-label="Fast Book"
+                title="Fast Book"
+              >
+                <Zap className="size-4" strokeWidth={2.25} />
+              </button>
               <div
-                className="hos-glass-card flex max-w-[7.5rem] items-center gap-1 rounded-full px-2 py-1 text-[10px]"
+                className="hos-cell flex max-w-[6.5rem] items-center gap-1 rounded-full px-2 py-1 text-[10px]"
                 data-glow="emerald"
               >
                 <LedBeacon tone="emerald" />
@@ -1032,8 +1192,8 @@ export function App() {
           </div>
 
           {/* Tablet / desktop chrome */}
-          <div className="hidden w-full items-center gap-2 md:flex">
-            <div className="flex shrink-0 items-center gap-2">
+          <div className="hidden w-full min-w-0 items-center gap-2 md:flex">
+            <div className="flex min-w-0 shrink-0 items-center gap-2">
               <Button
                 variant="ghost"
                 size="sm"
@@ -1045,7 +1205,7 @@ export function App() {
               </Button>
               <button
                 type="button"
-                className="hos-btn-tactile flex items-center gap-2.5 rounded-lg text-left"
+                className="hos-btn-tactile flex min-w-0 items-center gap-2 rounded-lg text-left"
                 onClick={() => setPrintOpen(true)}
                 title="innorahotel.com · Sovereign Desk"
                 aria-label="innorahotel.com · Sovereign Desk"
@@ -1057,12 +1217,12 @@ export function App() {
                   animated={false}
                   className="shrink-0"
                 />
-                <div className="min-w-0">
+                <div className="min-w-0 max-w-[140px] lg:max-w-none">
                   <div className="flex items-center gap-1.5">
                     <strong className="truncate text-[14px] font-bold tracking-tight text-[var(--hos-ink)]">
                       {hotelName}
                     </strong>
-                    <span className="font-mono text-[10px] tracking-tight text-[var(--hos-brass)]">
+                    <span className="hidden font-mono text-[10px] tracking-tight text-[var(--hos-brass)] xl:inline">
                       {"★".repeat(Math.max(1, Math.min(5, dotStars)))}
                     </span>
                   </div>
@@ -1077,11 +1237,11 @@ export function App() {
               type="button"
               data-tour="search"
               onClick={() => setPaletteOpen(true)}
-              className="no-print mx-auto flex w-full max-w-[320px] flex-1 items-center gap-2 rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3.5 py-2 text-left text-[13px] text-[var(--hos-ink-3)] shadow-[var(--hos-card-shadow)] transition-[box-shadow,border-color] hover:border-[color-mix(in_srgb,var(--hos-primary)_35%,var(--hos-line))] hover:shadow-[var(--hos-elevated-shadow)]"
+              className="no-print mx-auto flex min-w-0 w-full max-w-[200px] flex-1 items-center gap-2 rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-left text-[12px] text-[var(--hos-ink-3)] shadow-[var(--hos-card-shadow)] transition-[box-shadow,border-color] hover:border-[color-mix(in_srgb,var(--hos-primary)_35%,var(--hos-line))] hover:shadow-[var(--hos-elevated-shadow)] lg:max-w-[320px] lg:px-3.5 lg:py-2 lg:text-[13px]"
             >
               <Search className="size-3 shrink-0 text-[var(--hos-primary)]" strokeWidth={1.75} />
               <span className="truncate">Search reservation, guest, room #</span>
-              <KeycapBadge keys="⌘K" className="ml-auto" />
+              <KeycapBadge keys="⌘K" className="ml-auto hidden lg:inline-flex" />
             </button>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -1213,23 +1373,40 @@ export function App() {
                 />
               </Button>
 
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className={`hos-btn-tactile inline-flex size-8 items-center justify-center rounded-full border transition ${
-                  theme === "midnight"
-                    ? "border-[color-mix(in_srgb,var(--hos-brass)_40%,transparent)] bg-[color-mix(in_srgb,var(--hos-brass)_14%,var(--hos-surface))] text-[var(--hos-brass-ink)] shadow-[0_0_20px_-8px_rgba(232,196,122,0.55)]"
-                    : "border-[var(--hos-glass-border)] bg-[var(--hos-surface)] text-[var(--hos-primary)]"
-                }`}
-                title={theme === "light" ? "Premium midnight" : "Light desk"}
-                aria-label={theme === "light" ? "Switch to midnight theme" : "Switch to light theme"}
+              <div
+                role="group"
+                aria-label="Display theme"
+                className="hos-btn-tactile inline-flex h-8 items-center rounded-full border border-[var(--hos-glass-border)] bg-[var(--hos-surface)] p-0.5"
+                title={deskThemeTitle(theme)}
               >
-                {theme === "light" ? (
-                  <Moon className="size-3.5" strokeWidth={1.75} />
-                ) : (
-                  <Sun className="size-3.5" strokeWidth={1.75} />
-                )}
-              </button>
+                {(
+                  [
+                    { id: "brass-day" as const, label: "Day", Icon: Sun },
+                    { id: "high-contrast" as const, label: "HC", Icon: Contrast },
+                    { id: "midnight-brass" as const, label: "Night", Icon: Moon },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = theme === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => selectTheme(id)}
+                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold uppercase tracking-[0.04em] transition ${
+                        active
+                          ? "bg-[var(--hos-primary)] text-[var(--hos-paper)] shadow-[var(--hos-primary-glow)]"
+                          : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
+                      }`}
+                      aria-pressed={active}
+                      aria-label={deskThemeTitle(id)}
+                      title={deskThemeTitle(id)}
+                    >
+                      <Icon className="size-3" strokeWidth={1.75} />
+                      <span className="hidden xl:inline">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
               <div className="relative" data-hos-profile-menu>
                 <button
@@ -1329,12 +1506,51 @@ export function App() {
                       ? "/ecosystem/guide"
                       : id === "driver"
                         ? "/ecosystem/driver"
-                        : `/${id}`;
+                        : id === "pos"
+                          ? posTillHref()
+                          : id === "stock-add"
+                            ? "/stock/add"
+                            : id === "new-spirit"
+                              ? "/stock/new-spirit"
+                              : `/${id}`;
                   const active =
-                    location.pathname === path ||
+                    location.pathname === `/${id}` ||
+                    location.pathname === path.split("?")[0] ||
                     (id === "guide" && location.pathname === "/guide") ||
                     (id === "driver" && location.pathname === "/driver");
                   const badge = navBadge(id, arrivalsLeft, occPct, dirtyCount);
+                  // POS: new tab, full-screen till (no desk sidebar) — GoKora Restaurant style.
+                  if (id === "pos") {
+                    return (
+                      <a
+                        key={id}
+                        href={posTillHref()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="POS · opens full-screen till in a new tab"
+                        className={[
+                          "relative mb-0.5 flex items-center gap-2.5 truncate rounded-full px-3 py-2 text-[13px] transition-colors",
+                          "font-medium text-[var(--hos-ink-2)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_7%,transparent)] hover:text-[var(--hos-ink)]",
+                        ].join(" ")}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          openPosTillTab();
+                        }}
+                      >
+                        <span className="relative z-10 shrink-0 text-[var(--hos-brass)]">
+                          <ModuleIcon id={id} className="size-3.5" />
+                        </span>
+                        {!railCollapsed ? (
+                          <span className="relative z-10 min-w-0 flex-1 truncate">
+                            {TITLE[id] ?? id}
+                            <span className="ml-1 text-[10px] font-normal text-[var(--hos-ink-3)]">
+                              ↗
+                            </span>
+                          </span>
+                        ) : null}
+                      </a>
+                    );
+                  }
                   return (
                     <NavLink
                       key={id}
@@ -1413,12 +1629,16 @@ export function App() {
               /* Non–zero-scroll modules need both axes (wide ledgers / mobile) */
               isZeroScrollRoute
                 ? "flex flex-col overflow-hidden"
-                : "hos-scrollbar-slim overflow-x-hidden overflow-y-auto",
+                : "hos-scrollbar-slim overflow-auto",
             ].join(" ")}
           >
             <PageTransition
               routeKey={location.pathname}
-              className={isZeroScrollRoute ? "flex min-h-0 flex-1 flex-col" : "min-h-0"}
+              className={
+                isZeroScrollRoute
+                  ? "flex min-h-0 w-full max-w-full flex-1 flex-col"
+                  : "min-h-0 w-full max-w-full"
+              }
             >
               <Suspense fallback={<RouteFallback />}>
                 <AppRoutes location={location} />
@@ -1447,10 +1667,20 @@ export function App() {
           open={dispatcherOpen}
           onOpenChange={setDispatcherOpen}
         />
+        <SessionEndDialog
+          open={sessionEnd != null}
+          kind={sessionEnd ?? "hotel"}
+          onCancel={() => setSessionEnd(null)}
+          onConfirm={confirmSessionEnd}
+        />
         <Toaster
-          position="bottom-right"
+          position={isPhone ? "top-center" : "top-right"}
+          visibleToasts={2}
+          duration={2600}
+          gap={8}
+          offset={isChromeLess ? 14 : 54}
           toastOptions={{
-            className: "hos-glass !bg-[var(--hos-surface-2)] !text-[var(--hos-ink)]",
+            className: "hos-toast",
           }}
         />
     </div>
@@ -1494,11 +1724,14 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
   return (
     <Routes location={location}>
       <Route path="/" element={<AuthEntry />} />
+      <Route path="/portals" element={<PublicGatewayPage />} />
       <Route path="/login" element={<UnifiedLoginPage />} />
       <Route path="/login/hotel" element={<Navigate to="/login" replace />} />
       <Route path="/login/:role" element={<Navigate to="/login" replace />} />
       <Route path="/pin" element={<PinGateway />} />
       <Route path="/rates/share/:token" element={<RateSheetSharePage />} />
+      <Route path="/trip-share/:token" element={<TripSharePage />} />
+      <Route path="/t/:token" element={<GuestTableOrderPage />} />
       <Route element={<RequireStaffSession />}>
       <Route path="/desk" element={<DeskPage />} />
       <Route path="/settings" element={<SettingsPage />} />
@@ -1520,6 +1753,9 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/groups" element={<GroupsPage />} />
       <Route path="/night-audit" element={<NightAuditPage />} />
       <Route path="/pos" element={<PosPage />} />
+      <Route path="/menu" element={<MenuPage />} />
+      <Route path="/tables" element={<DiningTablesPage />} />
+      <Route path="/standees" element={<DiningStandeePage />} />
       <Route path="/kds" element={<KdsPage />} />
       <Route path="/housekeeping" element={<HousekeepingPage />} />
       <Route path="/laundry" element={<LaundryPage />} />
@@ -1528,11 +1764,16 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/reports" element={<ReportsPage />} />
       <Route path="/purchases" element={<PurchasesPage />} />
       <Route path="/stock" element={<StockPage />} />
+      <Route path="/stock/add" element={<StockAddPage />} />
+      <Route path="/stock/new-spirit" element={<NewSpiritPage />} />
       <Route path="/bank-recon" element={<BankReconPage />} />
       <Route path="/utilities" element={<UtilitiesPage />} />
       <Route path="/amc" element={<AmcPage />} />
       <Route path="/superadmin" element={<SuperAdminPage />} />
       <Route path="/finance" element={<FinancePage />} />
+      <Route path="/gst" element={<GstHubPage />} />
+      <Route path="/gst/filing" element={<GstFilingPage />} />
+      <Route path="/gst/remit" element={<GstRemitPage />} />
       <Route path="/compliance" element={<CompliancePage />} />
       <Route path="/channel" element={<ChannelPage />} />
       <Route path="/loyalty" element={<LoyaltyPage />} />
@@ -1588,6 +1829,7 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
           </RequirePortalSession>
         }
       />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

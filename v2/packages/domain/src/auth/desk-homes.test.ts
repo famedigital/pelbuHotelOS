@@ -19,7 +19,10 @@ describe("desk homes", () => {
 
   it("keeps Simple rail short for FO and waiter", () => {
     assert.deepEqual([...simpleRailItems("fo_agent")], ["desk", "stayview", "guests", "print"]);
-    assert.deepEqual([...simpleRailItems("cashier")], ["pos"]);
+    assert.deepEqual(
+      [...simpleRailItems("cashier")],
+      ["pos", "menu", "stock", "stock-add", "new-spirit"],
+    );
     assert.ok(simpleRailItems("fo_manager").includes("night-audit"));
   });
 

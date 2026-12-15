@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { SIDEBAR_GROUPS, springButter, springPress } from "@hos-v2/ui";
 import { ModuleIcon } from "./module-icons";
+import { openPosTillTab, posTillHref } from "../lib/open-pos-till";
 
 const TITLE: Record<string, string> = {
   desk: "Desk",
@@ -24,6 +25,9 @@ const TITLE: Record<string, string> = {
   laundry: "Laundry",
   floormap: "Floor Map",
   pos: "POS",
+  menu: "Menu",
+  tables: "Tables",
+  standees: "Standees",
   kds: "KDS",
   rates: "Rates",
   agents: "Agents",
@@ -36,6 +40,8 @@ const TITLE: Record<string, string> = {
   finance: "Finance",
   purchases: "Purchases",
   stock: "Stock",
+  "stock-add": "Add items",
+  "new-spirit": "New spirit",
   "bank-recon": "Bank recon",
   utilities: "Utilities",
   amc: "AMC",
@@ -79,6 +85,25 @@ export function MobileNav({ moreOpen, onMoreOpenChange }: MobileNavProps) {
       >
         {DOCK.map(({ id, path, label, Icon }) => {
           const active = location.pathname === path;
+          if (id === "pos") {
+            return (
+              <a
+                key={id}
+                href={posTillHref()}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="POS · new tab"
+                className="hos-dock-tab relative z-10 flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-medium tracking-normal text-[var(--hos-ink-3)]"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openPosTillTab();
+                }}
+              >
+                <Icon className="size-5" strokeWidth={1.75} aria-hidden />
+                <span>{label} ↗</span>
+              </a>
+            );
+          }
           return (
             <NavLink
               key={id}
@@ -183,7 +208,11 @@ export function MobileNav({ moreOpen, onMoreOpenChange }: MobileNavProps) {
                           ? "/ecosystem/guide"
                           : id === "driver"
                             ? "/ecosystem/driver"
-                            : `/${id}`;
+                            : id === "stock-add"
+                              ? "/stock/add"
+                              : id === "new-spirit"
+                                ? "/stock/new-spirit"
+                                : `/${id}`;
                       const active =
                         location.pathname === path ||
                         location.pathname === `/${id}`;
@@ -192,6 +221,11 @@ export function MobileNav({ moreOpen, onMoreOpenChange }: MobileNavProps) {
                         key={id}
                         type="button"
                         onClick={() => {
+                          if (id === "pos") {
+                            openPosTillTab();
+                            onMoreOpenChange(false);
+                            return;
+                          }
                           navigate(path);
                           onMoreOpenChange(false);
                         }}
@@ -203,7 +237,10 @@ export function MobileNav({ moreOpen, onMoreOpenChange }: MobileNavProps) {
                         ].join(" ")}
                       >
                         <ModuleIcon id={id} />
-                        <span className="flex-1 truncate">{TITLE[id] ?? id}</span>
+                        <span className="flex-1 truncate">
+                          {TITLE[id] ?? id}
+                          {id === "pos" ? " ↗" : ""}
+                        </span>
                         <span className="text-[var(--hos-ink-3)]">›</span>
                       </button>
                       );

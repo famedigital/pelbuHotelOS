@@ -13,6 +13,7 @@ import {
   ModuleFrame,
   StatusLegend,
   useIsPhone,
+  useIsPosTerminal,
   useIsTablet,
 } from "@hos-v2/ui";
 import { verifyDeskManagerPin } from "../lib/desk-pin";
@@ -22,9 +23,13 @@ import {
   getCartTotals,
   useFnbStore,
   type DietaryFlag,
+  type PosSaleKind,
   type PosTender,
 } from "../lib/fnb-store";
 import { useFrontOfficeStore } from "../lib/front-office-store";
+import { useInventoryStore } from "../lib/inventory-store";
+import { DEFAULT_PEK_ML, formatMenuStockLabel } from "@hos-v2/domain";
+import { printGuestCheck } from "../lib/pos-thermal-print";
 import { EndOfShiftBriefing } from "../components/EndOfShiftBriefing";
 import { PosMobileView } from "./mobile/PosMobileView";
 import { PosTabletView } from "./mobile/PosTabletView";
@@ -43,6 +48,7 @@ const QUICK_CASH = [500, 1000, 2000, 5000, 10000];
 export function PosPage() {
   const isPhone = useIsPhone();
   const isTablet = useIsTablet();
+  const isPosTerminal = useIsPosTerminal();
   const reduce = useReducedMotion();
   const [, start] = useTransition();
   const [pin, setPin] = useState("");
@@ -57,6 +63,7 @@ export function PosPage() {
   const search = useFnbStore((s) => s.search);
   const cart = useFnbStore((s) => s.cart);
   const tableLabel = useFnbStore((s) => s.tableLabel);
+  const saleKind = useFnbStore((s) => s.saleKind);
   const coverCount = useFnbStore((s) => s.coverCount);
   const selectedStayId = useFnbStore((s) => s.selectedStayId);
   const heldChecks = useFnbStore((s) => s.heldChecks);
@@ -67,6 +74,7 @@ export function PosPage() {
   const hydrateCatalog = useFnbStore((s) => s.hydrateCatalog);
   const setOutletId = useFnbStore((s) => s.setOutletId);
   const selectTable = useFnbStore((s) => s.selectTable);
+  const setSaleKind = useFnbStore((s) => s.setSaleKind);
   const openShift = useFnbStore((s) => s.openShift);
   const closeShift = useFnbStore((s) => s.closeShift);
   const setCategory = useFnbStore((s) => s.setCategory);
@@ -87,11 +95,18 @@ export function PosPage() {
   const settle = useFnbStore((s) => s.settle);
 
   useEffect(() => {
-    void hydrateCatalog();
+    void hydrateCatalog().then((res) => {
+      if (res && res.ok === false) {
+        toast.message("POS menu fallback", {
+          description: res.error || "Could not load live catalog — showing local seed",
+        });
+      }
+    });
   }, [hydrateCatalog]);
 
   const stays = useFrontOfficeStore((s) => s.stays);
   const openStay = useFrontOfficeStore((s) => s.openStay);
+  const invSkus = useInventoryStore((s) => s.skus);
   const inHouse = stays.filter((s) => s.status === "checked_in" && s.roomNumber);
 
   const items = useMemo(() => {
@@ -124,6 +139,17 @@ export function PosPage() {
       return;
     }
     start(() => {
+      const snap = {
+        tableLabel,
+        roomNumber: selectedStay?.roomNumber ?? null,
+        guestName: selectedStay?.guestName ?? null,
+        lines: cart.map((l) => ({
+          name: l.name,
+          qty: l.qty,
+          netUnit: l.netUnit,
+        })),
+        ...getCartTotals(cart),
+      };
       void fireKot().then((res) => {
         if (!res.ok) {
           toast.error(res.error);
@@ -132,6 +158,23 @@ export function PosPage() {
         toast.success(`KOT fired · ${res.kotIds.length} station(s)`, {
           description: "Visible on Kitchen Pass",
         });
+        try {
+          printGuestCheck({
+            title: "Open check",
+            tableLabel: snap.tableLabel,
+            roomNumber: snap.roomNumber,
+            guestName: snap.guestName,
+            lines: snap.lines,
+            net: snap.net,
+            sc: snap.sc,
+            bst: snap.bst,
+            total: snap.total,
+            statusLabel: "OPEN CHECK",
+          });
+        } catch (err) {
+          console.error("[pos] fire print", err);
+          toast.error("Print dialog failed — order still fired");
+        }
       });
     });
   };
@@ -165,6 +208,18 @@ export function PosPage() {
       return;
     }
     start(() => {
+      const snap = {
+        tableLabel,
+        roomNumber: selectedStay?.roomNumber ?? null,
+        guestName: selectedStay?.guestName ?? null,
+        lines: cart.map((l) => ({
+          name: l.name,
+          qty: l.qty,
+          netUnit: l.netUnit,
+        })),
+        ...getCartTotals(cart),
+        cashGiven: cashTendered,
+      };
       void settle(tender, {
         cashGiven: cashTendered,
         pinConfirmed:
@@ -184,6 +239,30 @@ export function PosPage() {
                 ? `INV · ${tender === "cash" ? `change ${formatNu(changeDue)}` : tender}`
                 : `${tender} · AR`,
         });
+        try {
+          printGuestCheck({
+            title: "Guest check",
+            billNo: res.billNo,
+            tableLabel: snap.tableLabel,
+            roomNumber: snap.roomNumber,
+            guestName: snap.guestName,
+            lines: snap.lines,
+            net: snap.net,
+            sc: snap.sc,
+            bst: snap.bst,
+            total: snap.total,
+            tender,
+            paid: tender === "cash" ? snap.cashGiven : snap.total,
+            changeGiven:
+              tender === "cash"
+                ? Math.max(0, snap.cashGiven - snap.total)
+                : 0,
+            statusLabel: "SETTLED",
+          });
+        } catch (err) {
+          console.error("[pos] settle print", err);
+          toast.error("Print dialog failed — bill still settled");
+        }
         setPin("");
         setSettleOpen(false);
         if (tender === "room_charge" && selectedStayId) {
@@ -194,7 +273,8 @@ export function PosPage() {
   };
 
   if (isPhone) return <PosMobileView />;
-  if (isTablet) return <PosTabletView />;
+  /* TVS / WKU ~1024×768: touch till, not desktop 3-column FO layout */
+  if (isTablet || isPosTerminal) return <PosTabletView />;
 
   return (
     <ModuleFrame
@@ -288,6 +368,37 @@ export function PosPage() {
               </Button>
             )}
 
+            <div className="grid gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
+                Sale path
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: "counter", label: "Counter" },
+                    { id: "table", label: "Table" },
+                    { id: "room", label: "Room" },
+                  ] as const satisfies ReadonlyArray<{
+                    id: PosSaleKind;
+                    label: string;
+                  }>
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setSaleKind(k.id)}
+                    className={`hos-btn-tactile rounded-lg border px-1 py-2 text-[10px] font-extrabold uppercase tracking-wide ${
+                      saleKind === k.id
+                        ? "border-[#111] bg-[#111] text-white"
+                        : "border-[var(--hos-line)] bg-[var(--hos-canvas)] text-[var(--hos-ink-2)]"
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
               Covers
               <input
@@ -300,10 +411,18 @@ export function PosPage() {
             </label>
 
             <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Tables
+              {saleKind === "counter" ? "Counter" : "Tables"}
             </div>
             <div className="hos-scrollbar-slim min-h-0 flex-1 space-y-1.5 overflow-y-auto">
-              {tables.map((t) => (
+              {tables
+                .filter((t) =>
+                  saleKind === "counter"
+                    ? t.label === "Counter"
+                    : saleKind === "room"
+                      ? t.label === "RS" || t.label.startsWith("T-")
+                      : t.label !== "Counter",
+                )
+                .map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -349,36 +468,36 @@ export function PosPage() {
               className="shrink-0 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2.5 text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
             />
             {!shiftOpen ? (
-              <EmptyState
-                title="Shift closed"
-                description="Open a shift before ringing items."
-                action={
-                  <Button
-                    size="sm"
-                    className="hos-btn-ink"
-                    onClick={() => {
-                      void openShift(5000).then((res) => {
-                        if (!res.ok) {
-                          toast.error("Could not open shift", {
-                            description: res.error,
-                          });
-                          return;
-                        }
-                        toast.success(
-                          res.offline ? "Shift open offline" : "Shift open",
-                          { description: `Opening float ${formatNu(5000)}` },
-                        );
-                      });
-                    }}
-                  >
-                    Open shift
-                  </Button>
-                }
-              />
-            ) : items.length === 0 ? (
+              <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--hos-warning,#F59E0B)]/40 bg-[var(--hos-warning,#F59E0B)]/10 px-3 py-2">
+                <p className="text-xs font-medium text-[var(--hos-ink)]">
+                  Shift closed — open a shift to ring items (menu still shown).
+                </p>
+                <Button
+                  size="sm"
+                  className="hos-btn-ink shrink-0"
+                  onClick={() => {
+                    void openShift(5000).then((res) => {
+                      if (!res.ok) {
+                        toast.error("Could not open shift", {
+                          description: res.error,
+                        });
+                        return;
+                      }
+                      toast.success(
+                        res.offline ? "Shift open offline" : "Shift open",
+                        { description: `Opening float ${formatNu(5000)}` },
+                      );
+                    });
+                  }}
+                >
+                  Open shift
+                </Button>
+              </div>
+            ) : null}
+            {items.length === 0 ? (
               <EmptyState
                 title="No items"
-                description="Try another category or clear search."
+                description="Try another category or clear search. If every tab is empty, refresh after opening a shift."
                 action={
                   <Button size="sm" variant="secondary" onClick={() => setSearch("")}>
                     Clear search
@@ -386,23 +505,39 @@ export function PosPage() {
                 }
               />
             ) : (
-              <div className="hos-scrollbar-slim grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+              <div className="hos-scrollbar-slim grid min-h-0 flex-1 auto-rows-fr grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                 {items.map((item) => (
                   <motion.button
                     key={item.id}
                     type="button"
                     disabled={!shiftOpen}
                     whileTap={reduce ? undefined : { scale: 0.97 }}
-                    onClick={() => addToCart(item.id)}
-                    className="flex min-h-[108px] flex-col items-stretch justify-between rounded-xl border border-[var(--hos-line)] bg-[var(--hos-canvas)] p-2.5 text-left shadow-none transition hover:border-[#111] disabled:opacity-40"
+                    onClick={() => {
+                      if (!shiftOpen) {
+                        toast.error("Open shift first");
+                        return;
+                      }
+                      const res = addToCart(item.id);
+                      if (res && res.ok === false) {
+                        toast.error(res.error);
+                      }
+                    }}
+                    className="flex aspect-square min-h-0 flex-col items-stretch justify-between rounded-xl border border-[var(--hos-line)] bg-[var(--hos-canvas)] p-2.5 text-left shadow-none transition hover:border-[#111] disabled:opacity-40"
                   >
                     <div className="flex items-start justify-between gap-1">
                       <span className="text-2xl leading-none">{item.emoji}</span>
-                      {item.popular ? (
-                        <span className="rounded bg-amber-500/20 px-1 text-[9px] font-bold text-amber-800">
-                          TOP
-                        </span>
-                      ) : null}
+                      <div className="flex flex-col items-end gap-0.5">
+                        {item.sellSize ? (
+                          <span className="rounded bg-[var(--hos-primary)]/15 px-1 text-[9px] font-bold uppercase text-[var(--hos-primary)]">
+                            {item.sellSize}
+                          </span>
+                        ) : null}
+                        {item.popular ? (
+                          <span className="rounded bg-amber-500/20 px-1 text-[9px] font-bold text-amber-800">
+                            TOP
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <div>
                       <div className="line-clamp-2 text-[12px] font-extrabold leading-snug text-[var(--hos-ink)]">
@@ -418,6 +553,26 @@ export function PosPage() {
                           </span>
                         ))}
                       </div>
+                      {item.inventorySkuId ? (
+                        <div
+                          className="mt-1 text-[9px] font-bold tabular-nums text-[var(--hos-emerald)]"
+                          data-testid="pos-tile-onhand"
+                        >
+                          {(() => {
+                            const sku = invSkus.find((s) => s.id === item.inventorySkuId);
+                            if (!sku) return null;
+                            if (item.sellSize) {
+                              return formatMenuStockLabel({
+                                qtyOnHand: sku.onHand,
+                                sellSize: item.sellSize,
+                                pourMl: item.pourMl ?? sku.standardPourMl ?? DEFAULT_PEK_ML,
+                                bottleSizeMl: item.bottleSizeMl ?? sku.bottleSizeMl,
+                              });
+                            }
+                            return `On hand ${sku.onHand} ${sku.uom}`;
+                          })()}
+                        </div>
+                      ) : null}
                       <div className="mt-1.5 text-sm font-extrabold tabular-nums text-[var(--hos-ink)]">
                         {formatNu(item.netPrice)}
                       </div>
@@ -442,7 +597,9 @@ export function PosPage() {
                 onChange={(e) => setSelectedStayId(e.target.value || null)}
                 className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-xs font-semibold"
               >
-                <option value="">Walk-in / table</option>
+                <option value="">
+                  {saleKind === "counter" ? "Walk-in / Counter" : "Walk-in / table"}
+                </option>
                 {inHouse.map((s) => (
                   <option key={s.id} value={s.id}>
                     Rm {s.roomNumber} · {s.guestName}
@@ -555,7 +712,7 @@ export function PosPage() {
 
             <div className="grid shrink-0 grid-cols-3 gap-1.5">
               <Button
-                className="hos-btn-ink !min-h-11"
+                className="hos-btn-ink !min-h-14 !rounded-xl text-[13px] font-bold"
                 size="sm"
                 disabled={Boolean(fireBlock)}
                 title={fireBlock ?? undefined}
@@ -564,7 +721,7 @@ export function PosPage() {
                 Fire
               </Button>
               <Button
-                className="!min-h-11"
+                className="!min-h-14 !rounded-xl text-[13px] font-bold"
                 variant="secondary"
                 size="sm"
                 disabled={Boolean(emptyCartBlock)}
@@ -574,7 +731,7 @@ export function PosPage() {
                 Hold
               </Button>
               <Button
-                className="hos-btn-ink !min-h-11"
+                className="hos-btn-ink !min-h-14 !rounded-xl text-[13px] font-bold"
                 size="sm"
                 disabled={Boolean(settleBlock)}
                 title={settleBlock ?? undefined}
@@ -788,7 +945,7 @@ export function PosPage() {
                     <button
                       type="button"
                       onClick={() => setCashTendered(totals.total)}
-                      className="rounded-lg border border-[var(--hos-primary)]/40 bg-[rgba(37,99,235,0.08)] px-2 py-1 text-[11px] font-semibold text-[var(--hos-primary)]"
+                      className="rounded-lg border border-[var(--hos-primary)]/40 bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)] px-2 py-1 text-[11px] font-semibold text-[var(--hos-primary)]"
                     >
                       Exact
                     </button>

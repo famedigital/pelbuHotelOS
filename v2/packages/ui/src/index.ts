@@ -31,7 +31,17 @@ export const SIDEBAR_GROUPS = [
     id: "fb",
     label: "F&B",
     tone: "brass" as const,
-    items: ["pos", "kds", "purchases", "stock"],
+    items: [
+      "pos",
+      "menu",
+      "tables",
+      "standees",
+      "kds",
+      "purchases",
+      "stock",
+      "stock-add",
+      "new-spirit",
+    ],
   },
   {
     id: "owner_books",
@@ -40,6 +50,7 @@ export const SIDEBAR_GROUPS = [
     items: [
       "owner",
       "finance",
+      "gst",
       "bank-recon",
       "reports",
       "compliance",
@@ -159,4 +170,9 @@ export {
   FieldTextarea,
 } from "./components/Field.js";
 export { CellRow, CellButton, InsetList } from "./components/CellRow.js";
-export { useMediaQuery, useIsPhone, useIsTablet } from "./hooks/useMediaQuery.js";
+export {
+  useMediaQuery,
+  useIsPhone,
+  useIsTablet,
+  useIsPosTerminal,
+} from "./hooks/useMediaQuery.js";

@@ -14,12 +14,21 @@ import {
 } from "@hos-v2/ui";
 import { formatNu } from "../lib/front-office-store";
 import {
+  barStockHint,
+  catalogLedgerTotals,
   lowStockSkus,
+  skuLedgerRollup,
   useInventoryStore,
   type StockSku,
 } from "../lib/inventory-store";
 
 type CatFilter = "all" | StockSku["category"];
+
+function fmtQty(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  const r = Math.round(n * 1000) / 1000;
+  return Number.isInteger(r) ? String(r) : String(r);
+}
 
 export function StockPage() {
   const [, start] = useTransition();
@@ -40,99 +49,143 @@ export function StockPage() {
     () => (cat === "all" ? skus : skus.filter((s) => s.category === cat)),
     [skus, cat],
   );
-  const onHandValue = skus.reduce((s, x) => s + x.onHand, 0);
+  const totals = useMemo(
+    () => catalogLedgerTotals(filtered, movements),
+    [filtered, movements],
+  );
 
   return (
     <ModuleFrame
-      title="Stock on-hand"
-      description="SKU levels · waste · count adjustments"
+      title="Stock"
+      description="Opening · reduced · on hand — full catalog"
       actions={
-        <StatusLegend
-          dense
-          items={[
-            { id: "ok", label: "OK", swatch: "var(--hos-emerald)" },
-            { id: "low", label: "Low", swatch: "var(--hos-brass)" },
-            { id: "out", label: "Out", swatch: "var(--hos-ruby)" },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/stock/add"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-xs font-semibold text-[var(--hos-primary)]"
+          >
+            Add items
+          </Link>
+          <Link
+            to="/stock/new-spirit"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-xs font-semibold text-[var(--hos-primary)]"
+          >
+            New spirit
+          </Link>
+          <StatusLegend
+            dense
+            items={[
+              { id: "ok", label: "OK", swatch: "var(--hos-emerald)" },
+              { id: "low", label: "Low", swatch: "var(--hos-brass)" },
+              { id: "out", label: "Out", swatch: "var(--hos-ruby)" },
+            ]}
+          />
+        </div>
       }
     >
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <Package className="size-5 text-[var(--hos-primary)]" aria-hidden />
-            <h1 className="m-0 text-2xl font-bold tracking-tight text-[var(--hos-ink)]">
-              Stock on-hand
-            </h1>
-            <Badge tone="teal">F&B · HK</Badge>
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Package className="size-5 text-[var(--hos-primary)]" aria-hidden />
+              <h1 className="m-0 text-2xl font-bold tracking-tight text-[var(--hos-ink)]">
+                Stock ledger
+              </h1>
+              <Badge tone="teal">F&B · HK</Badge>
+            </div>
+            <p className="m-0 mt-0.5 text-xs text-[var(--hos-ink-3)]">
+              Opening baseline · sales/waste reduced · live on hand
+            </p>
           </div>
-          <p className="m-0 mt-0.5 text-xs text-[var(--hos-ink-3)]">
-            Purchase GRN receives · waste / count adjustments · reorder pulse
-          </p>
+          <Link
+            to="/purchases"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold text-[var(--hos-primary)]"
+          >
+            Purchase / GRN entry →
+          </Link>
         </div>
-        <Link
-          to="/purchases"
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold text-[var(--hos-primary)]"
-        >
-          Purchase / GRN entry →
-        </Link>
-      </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <KpiCard label="SKUs" value={skus.length} delta="Seeded catalog" />
-        <KpiCard label="Low stock" value={low.length} delta="At/below reorder" />
-        <KpiCard label="Sum on-hand" value={Math.round(onHandValue)} delta="All UOMs" />
-        <KpiCard label="Movements" value={movements.length} delta="Recent" />
-      </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <KpiCard
+            label="Total opening"
+            value={fmtQty(totals.opening)}
+            delta="Baseline"
+          />
+          <KpiCard
+            label="Reduced"
+            value={fmtQty(totals.reduced)}
+            delta="Sales · waste · out"
+          />
+          <KpiCard
+            label="On hand"
+            value={fmtQty(totals.onHand)}
+            delta="Live shelf"
+          />
+          <KpiCard label="Low stock" value={low.length} delta="At/below reorder" />
+        </div>
 
-      <MorphTabs
-        glowId="stockCatGlow"
-        value={cat}
-        onChange={setCat}
-        items={[
-          { id: "all", label: "All" },
-          { id: "kitchen", label: "Kitchen" },
-          { id: "bar", label: "Bar" },
-          { id: "housekeeping", label: "HK" },
-          { id: "other", label: "Other" },
-        ]}
-      />
+        <MorphTabs
+          glowId="stockCatGlow"
+          value={cat}
+          onChange={setCat}
+          items={[
+            { id: "all", label: "All" },
+            { id: "kitchen", label: "Kitchen" },
+            { id: "bar", label: "Bar" },
+            { id: "housekeeping", label: "HK" },
+            { id: "other", label: "Other" },
+          ]}
+        />
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <GlassPanel className="overflow-x-auto p-3.5">
+        <GlassPanel className="min-h-0 flex-1 overflow-auto p-0">
           {filtered.length === 0 ? (
-            <EmptyState title="No SKUs" description="Change category filter." />
+            <div className="p-4">
+              <EmptyState title="No SKUs" description="Change category filter." />
+            </div>
           ) : (
-            <table className="w-full min-w-[560px] text-left text-xs">
-              <thead>
+            <table
+              className="w-full min-w-[720px] text-left text-xs"
+              data-testid="stock-full-table"
+            >
+              <thead className="sticky top-0 z-10 bg-[var(--hos-cell)]">
                 <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
-                  <th className="px-2 py-2">Code</th>
-                  <th className="px-2 py-2">Item</th>
-                  <th className="px-2 py-2 text-right">On hand</th>
-                  <th className="px-2 py-2 text-right">Reorder</th>
-                  <th className="px-2 py-2">Status</th>
+                  <th className="px-3 py-2.5">Code</th>
+                  <th className="px-3 py-2.5">Item</th>
+                  <th className="px-3 py-2.5 text-right">Opening</th>
+                  <th className="px-3 py-2.5 text-right">Reduced</th>
+                  <th className="px-3 py-2.5 text-right">On hand</th>
+                  <th className="px-3 py-2.5 text-right">Reorder</th>
+                  <th className="px-3 py-2.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--hos-line)]">
                 {filtered.map((s) => {
+                  const roll = skuLedgerRollup(s, movements);
                   const lowHit = s.onHand <= s.reorderAt;
                   return (
-                    <tr key={s.id}>
-                      <td className="px-2 py-2 font-mono text-[11px]">{s.code}</td>
-                      <td className="px-2 py-2">
+                    <tr key={s.id} className="hover:bg-[rgba(17,17,17,0.03)]">
+                      <td className="px-3 py-2.5 font-mono text-[11px]">{s.code}</td>
+                      <td className="px-3 py-2.5">
                         <strong className="text-[var(--hos-ink)]">{s.name}</strong>
                         <div className="text-[10px] capitalize text-[var(--hos-ink-3)]">
                           {s.category}
+                          {s.barKind ? ` · ${s.barKind}` : ""}
+                          {s.barKind ? ` · ${barStockHint(s)}` : ` · ${s.uom}`}
                         </div>
                       </td>
-                      <td className="px-2 py-2 text-right font-mono tabular-nums">
-                        {s.onHand} {s.uom}
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                        {fmtQty(roll.opening)}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono tabular-nums text-[var(--hos-ink-3)]">
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ruby)]">
+                        {roll.reduced > 0 ? `−${fmtQty(roll.reduced)}` : "0"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-sm font-bold tabular-nums text-[var(--hos-ink)]">
+                        {fmtQty(roll.onHand)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ink-3)]">
                         {s.reorderAt}
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-3 py-2.5">
                         <Badge tone={lowHit ? "danger" : "success"}>
                           {lowHit ? "Reorder" : "OK"}
                         </Badge>
@@ -141,11 +194,28 @@ export function StockPage() {
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-[var(--hos-line)] bg-[rgba(17,17,17,0.03)] text-[11px] font-bold">
+                  <td className="px-3 py-2.5" colSpan={2}>
+                    Totals ({filtered.length} SKUs)
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                    {fmtQty(totals.opening)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ruby)]">
+                    {totals.reduced > 0 ? `−${fmtQty(totals.reduced)}` : "0"}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                    {fmtQty(totals.onHand)}
+                  </td>
+                  <td colSpan={2} />
+                </tr>
+              </tfoot>
             </table>
           )}
         </GlassPanel>
 
-        <div className="flex flex-col gap-3">
+        <div className="grid gap-3 lg:grid-cols-2">
           <GlassPanel className="flex flex-col gap-2 p-3.5">
             <strong className="text-sm text-[var(--hos-ink)]">Manual adjustment</strong>
             <label className="grid gap-1 text-[11px] font-medium">
@@ -238,15 +308,16 @@ export function StockPage() {
             </div>
           </GlassPanel>
 
-          <GlassPanel className="max-h-72 overflow-auto p-3.5">
+          <GlassPanel className="max-h-64 overflow-auto p-3.5">
             <strong className="text-sm text-[var(--hos-ink)]">Recent movements</strong>
             {movements.length === 0 ? (
               <p className="mt-2 m-0 text-[11px] text-[var(--hos-ink-3)]">
-                Receive via Purchases GRN or post an adjustment.
+                Receive via Add items / Purchases, or post an adjustment. POS sales reduce on
+                hand.
               </p>
             ) : (
               <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
-                {movements.slice(0, 12).map((m) => {
+                {movements.slice(0, 16).map((m) => {
                   const sku = skus.find((s) => s.id === m.skuId);
                   return (
                     <li
@@ -279,21 +350,20 @@ export function StockPage() {
             )}
           </GlassPanel>
         </div>
-      </div>
 
-      {low.length ? (
-        <GlassPanel className="p-3.5">
-          <strong className="text-sm text-[var(--hos-ruby)]">
-            Reorder pulse · {low.length} SKU(s)
-          </strong>
-          <p className="m-0 mt-1 text-[11px] text-[var(--hos-ink-3)]">
-            {low.map((s) => `${s.code} (${s.onHand}${s.uom})`).join(" · ")} — post a
-            purchase with GRN lines (~
-            {formatNu(0)} desk demo).
-          </p>
-        </GlassPanel>
-      ) : null}
-    </div>
+        {low.length ? (
+          <GlassPanel className="p-3.5">
+            <strong className="text-sm text-[var(--hos-ruby)]">
+              Reorder pulse · {low.length} SKU(s)
+            </strong>
+            <p className="m-0 mt-1 text-[11px] text-[var(--hos-ink-3)]">
+              {low.map((s) => `${s.code} (${s.onHand}${s.uom})`).join(" · ")} — post a
+              purchase with GRN lines (~
+              {formatNu(0)} desk demo).
+            </p>
+          </GlassPanel>
+        ) : null}
+      </div>
     </ModuleFrame>
   );
 }

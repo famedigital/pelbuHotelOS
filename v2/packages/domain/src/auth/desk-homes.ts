@@ -115,12 +115,14 @@ export function resolveDeskHomeRoute(input: {
  */
 export function simpleRailItems(deskRole: string | null | undefined): readonly string[] {
   const role = String(deskRole ?? "").toLowerCase().replace(/\s+/g, "_");
-  if (role === "waiter" || role === "fnb" || role === "cashier") return ["pos"];
+  if (role === "waiter" || role === "fnb" || role === "cashier")
+    return ["pos", "menu", "stock", "stock-add", "new-spirit"];
   if (role === "chef" || role === "kitchen" || role === "cook") return ["kds"];
   if (role === "hk_attendant") return ["housekeeping"];
   if (role === "hk" || role === "housekeeping" || role === "hk_supervisor")
     return ["housekeeping", "laundry"];
-  if (role === "storekeeper" || role === "stores") return ["purchases", "stock"];
+  if (role === "storekeeper" || role === "stores")
+    return ["purchases", "stock", "stock-add", "new-spirit"];
   if (role === "sales" || role === "reservations" || role === "reservation")
     return ["reservations", "groups", "rates", "agents"];
   if (role === "accountant" || role === "finance")
