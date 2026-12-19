@@ -280,16 +280,22 @@ export function DeskPage() {
   const openShift = tillShifts.find((t) => !t.closedAt);
 
   const groups = useMemo(() => {
-    const map = new Map<string, { name: string; rooms: number; pax: number }>();
+    const map = new Map<
+      string,
+      { name: string; rooms: number; pax: number; agency?: string; meal?: string }
+    >();
     for (const s of inHouse) {
       if (!s.groupName) continue;
       const cur = map.get(s.groupName) ?? {
         name: s.groupName,
         rooms: 0,
         pax: 0,
+        agency: s.agencyName?.trim() || undefined,
+        meal: s.mealPlan?.trim() || undefined,
       };
       cur.rooms += 1;
       cur.pax += stayPax(s);
+      if (!cur.agency && s.agencyName?.trim()) cur.agency = s.agencyName.trim();
       map.set(s.groupName, cur);
     }
     return [...map.values()];
@@ -781,7 +787,7 @@ export function DeskPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                className="!h-9 !min-h-9 !rounded-full !px-4 text-[13px] font-medium"
+                className="!h-8 !min-h-8 !rounded-[9px] !px-3.5 text-[12.5px] font-semibold"
                 onClick={() => {
                   start(() => {
                     void smartAutoAssign().then((res) => {
@@ -813,7 +819,7 @@ export function DeskPage() {
               action={
                 <Button
                   size="sm"
-                  className="hos-btn-ink !rounded-full"
+                  variant="primary"
                   onClick={() => openFastBook()}
                 >
                   Fast Book
@@ -1107,9 +1113,103 @@ export function DeskPage() {
           data-tour="radar"
           className="hos-scrollbar-slim flex min-h-0 flex-col gap-3 overflow-y-auto"
         >
+          {/* Shift Autopilot — surfaces the single highest-priority real task in 1 click */}
+          <section className="shrink-0 rounded-[18px] border border-[var(--hos-line)] bg-[var(--hos-tile-1,#f7e5b2)] p-3.5 shadow-[var(--hos-card-shadow)]">
+            <div className="flex items-center justify-between gap-2">
+              <strong className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--hos-accent-ink,#1f1603)]">
+                <Zap className="size-3.5" strokeWidth={2.2} />
+                Shift Autopilot
+              </strong>
+              <Badge tone="default">1-Click</Badge>
+            </div>
+            {unassigned > 0 ? (
+              <div className="mt-2 space-y-2">
+                <p className="m-0 text-[13px] font-semibold text-[var(--hos-accent-ink,#1f1603)]">
+                  {unassigned} arrival{unassigned > 1 ? "s" : ""} still need room assignment
+                </p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  onClick={() => {
+                    start(() => {
+                      void smartAutoAssign().then((res) => {
+                        if (res.assigned === 0 && res.conflicts.length) {
+                          toast.error("Auto-assign blocked", {
+                            description: res.conflicts.slice(0, 2).join(" · "),
+                          });
+                          return;
+                        }
+                        toast.success(`Assigned ${res.assigned} room(s)`);
+                      });
+                    });
+                  }}
+                >
+                  Auto-Assign Rooms Now
+                </Button>
+              </div>
+            ) : pendingSettle > 0 ? (
+              <div className="mt-2 space-y-2">
+                <p className="m-0 text-[13px] font-semibold text-[var(--hos-accent-ink,#1f1603)]">
+                  {pendingSettle} checkout{pendingSettle > 1 ? "s" : ""} waiting for bill settlement
+                </p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  onClick={() => setTab("departures")}
+                >
+                  Open Pending Departures
+                </Button>
+              </div>
+            ) : dirty > 0 && arrivals.length > 0 ? (
+              <div className="mt-2 space-y-2">
+                <p className="m-0 text-[13px] font-semibold text-[var(--hos-accent-ink,#1f1603)]">
+                  {dirty} room{dirty > 1 ? "s" : ""} need cleaning for today&apos;s arrivals
+                </p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  onClick={() => navigate("/print/hk")}
+                >
+                  Print Housekeeping Sheet
+                </Button>
+              </div>
+            ) : holdsQueue.length > 0 ? (
+              <div className="mt-2 space-y-2">
+                <p className="m-0 text-[13px] font-semibold text-[var(--hos-accent-ink,#1f1603)]">
+                  {holdsQueue.length} held booking{holdsQueue.length > 1 ? "s" : ""} awaiting confirmation
+                </p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  onClick={() => setQueueModal("holds")}
+                >
+                  Review Holds
+                </Button>
+              </div>
+            ) : (
+              <div className="mt-2 space-y-2">
+                <p className="m-0 text-[13px] font-semibold text-[var(--hos-accent-ink,#1f1603)]">
+                  All rooms assigned &amp; desks clear for {datePretty}
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="w-full"
+                  onClick={() => navigate("/print/kitchen")}
+                >
+                  Open Print Studio
+                </Button>
+              </div>
+            )}
+          </section>
+
           <MealBoardMissionCard />
 
-          <section className="shrink-0 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
+          <section className="shrink-0 rounded-[18px] border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3.5 shadow-[var(--hos-card-shadow)]">
             <div className="flex items-center justify-between">
               <strong className="hos-section-label !m-0 flex items-center gap-1.5">
                 <Crown className="size-3 text-[var(--hos-ink-3)]" strokeWidth={2} />
@@ -1135,14 +1235,14 @@ export function DeskPage() {
                         className="flex w-full flex-col gap-0.5 py-2 text-left hover:opacity-80"
                       >
                         <div className="flex w-full items-baseline justify-between gap-2">
-                          <span className="truncate text-[13px] font-medium text-[var(--hos-ink)]">
+                          <span className="truncate text-[13px] font-semibold text-[var(--hos-ink)]">
                             {v.guestName}
                           </span>
                           <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--hos-ink-3)]">
                             Rm {v.roomNumber}
                           </span>
                         </div>
-                        <p className="m-0 truncate text-[10px] text-[var(--hos-ink-3)]">
+                        <p className="m-0 truncate text-[11px] text-[var(--hos-ink-3)]">
                           {prefs.join(" · ")}
                         </p>
                       </button>
@@ -1153,7 +1253,7 @@ export function DeskPage() {
             )}
           </section>
 
-          <section className="shrink-0 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
+          <section className="shrink-0 rounded-[18px] border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3.5 shadow-[var(--hos-card-shadow)]">
             <div className="flex items-center justify-between">
               <strong className="hos-section-label !m-0 flex items-center gap-1.5">
                 <Users className="size-3 text-[var(--hos-ink-3)]" strokeWidth={2} />
@@ -1172,23 +1272,25 @@ export function DeskPage() {
                 {groups.map((g) => (
                   <li key={g.name} className="py-2 text-[13px]">
                     <div className="flex items-baseline justify-between gap-2">
-                      <strong className="font-medium text-[var(--hos-ink)]">
+                      <strong className="font-semibold text-[var(--hos-ink)]">
                         {g.name}
                       </strong>
                       <span className="font-mono text-[11px] tabular-nums text-[var(--hos-ink-3)]">
                         {g.rooms} rm · {g.pax} pax
                       </span>
                     </div>
-                    <p className="m-0 mt-0.5 text-[10px] text-[var(--hos-ink-3)]">
-                      Guide Sangay Dorji · Bus BP-1-A2041
-                    </p>
+                    {(g.agency || g.meal) ? (
+                      <p className="m-0 mt-0.5 text-[11px] text-[var(--hos-ink-3)]">
+                        {[g.agency, g.meal].filter(Boolean).join(" · ")}
+                      </p>
+                    ) : null}
                   </li>
                 ))}
               </ul>
             )}
           </section>
 
-          <section className="shrink-0 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
+          <section className="shrink-0 rounded-[18px] border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3.5 shadow-[var(--hos-card-shadow)]">
             <div className="flex items-center justify-between">
               <strong className="hos-section-label !m-0 flex items-center gap-1.5">
                 <Banknote className="size-3 text-[var(--hos-ink-3)]" strokeWidth={2} />

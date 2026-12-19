@@ -17,12 +17,17 @@ import {
   MoonStar,
   Sparkles,
 } from "lucide-react";
+import {
+  canRunNightAudit,
+  explainNightAuditFailure,
+} from "@hos-v2/domain";
 import { nightAuditReadiness } from "../lib/action-dispatcher";
 import {
   exportBst3Csv,
   exportPoliceManifestCsv,
 } from "../lib/compliance-export";
 import { verifyDeskManagerPin } from "../lib/desk-pin";
+import { readDeskStaff } from "../lib/desk-session";
 import { useFrontOfficeStore } from "../lib/front-office-store";
 import { useFiscalStore } from "../lib/fiscal-store";
 import { playSfx } from "../lib/sfx";
@@ -50,6 +55,8 @@ export function NightAuditPage() {
   const lastAuditDate = useFiscalStore((s) => s.lastAuditDate);
   const auditLog = useFiscalStore((s) => s.auditLog);
   const checklist = buildChecklist();
+  const deskRole = readDeskStaff()?.deskRole ?? null;
+  const canCloseDay = canRunNightAudit(deskRole);
   /* Arrivals + unassigned are soft — night_audit.run marks no-shows / can proceed. */
   const hardBlockers = checklist.filter(
     (c) =>
@@ -69,10 +76,21 @@ export function NightAuditPage() {
       toast.error("GM PIN required", { description: pinGate.error });
       return;
     }
-    if (hardBlockers.length > 0) {
-      toast.error("Gates blocked", {
-        description: hardBlockers.map((b) => b.label).join(" · "),
+    if (!canCloseDay) {
+      const explained = explainNightAuditFailure({
+        error: "Forbidden: night_audit.run",
+        deskRole,
       });
+      toast.error(explained.title, { description: explained.description });
+      return;
+    }
+    if (hardBlockers.length > 0) {
+      const explained = explainNightAuditFailure({
+        error: "Gates blocked",
+        deskRole,
+        hardBlockers,
+      });
+      toast.error(explained.title, { description: explained.description });
       return;
     }
     start(() => {
@@ -91,9 +109,12 @@ export function NightAuditPage() {
         const remote = await runNightAuditRemote();
         if (!remote.ok) {
           setPhase(null);
-          toast.error(remote.error, {
-            description: "night_audit.run command failed — day not closed",
+          const explained = explainNightAuditFailure({
+            error: remote.error,
+            deskRole,
+            hardBlockers,
           });
+          toast.error(explained.title, { description: explained.description });
           return;
         }
         const local = runAutonomousNightAudit();
@@ -145,30 +166,30 @@ export function NightAuditPage() {
     >
       <div className="flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <KpiCard label="Business date" value={businessDate} delta="Open" />
+          <KpiCard tile={1} label="Business date" value={businessDate} delta="Open" />
           <KpiCard
+            tile={hardBlockers.length ? 4 : 2}
             label="Hard gates"
             value={hardBlockers.length}
-            delta={hardBlockers.length ? "Must clear" : "Clear"}
+            delta={hardBlockers.length ? "Must clear" : "Ready"}
           />
-          <KpiCard label="Last close" value={lastAuditDate ?? "—"} delta="Sealed" />
-          <KpiCard label="Rollover to" value={nextDate.slice(5)} delta="Next" />
+          <KpiCard tile={3} label="Last close" value={lastAuditDate ?? "—"} delta="Sealed" />
+          <KpiCard tile={2} label="Rollover to" value={nextDate.slice(5)} delta="Next day" />
         </div>
 
         <GlassPanel className="relative overflow-hidden p-4">
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)] via-transparent to-[rgba(245,158,11,0.06)]" />
           <div className="relative flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="flex size-9 items-center justify-center rounded-2xl bg-[#111] text-white shadow-[0_8px_20px_-10px_#111]">
-                  <MoonStar className="size-4" strokeWidth={2} />
+              <div className="flex items-center gap-3">
+                <span className="levena-logo-badge">
+                  <MoonStar className="size-4" strokeWidth={2.2} />
                 </span>
                 <div>
-                  <strong className="block text-sm font-bold tracking-tight text-[var(--hos-ink)]">
+                  <strong className="block text-[15px] font-semibold tracking-tight text-[var(--hos-ink)]">
                     One-click autonomous close
                   </strong>
-                  <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
-                    Soft arrivals → no-shows · hard POS/HK/balance gates enforced
+                  <p className="m-0 text-[12px] font-medium text-[var(--hos-ink-3)]">
+                    Soft arrivals become no-shows automatically · hard POS, HK, and balance gates checked
                   </p>
                 </div>
               </div>
@@ -176,7 +197,7 @@ export function NightAuditPage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
-                className="hos-btn-tactile !rounded-full"
+                variant="secondary"
                 onClick={() => {
                   const r = exportPoliceManifestCsv();
                   toast.success("Police manifest", {
@@ -188,7 +209,7 @@ export function NightAuditPage() {
               </Button>
               <Button
                 size="sm"
-                className="hos-btn-tactile !rounded-full"
+                variant="secondary"
                 onClick={() => {
                   const r = exportBst3Csv();
                   toast.success("BST-3 draft", { description: r.filename });
@@ -198,7 +219,7 @@ export function NightAuditPage() {
               </Button>
               <Button
                 size="sm"
-                className="hos-btn-ink !rounded-full"
+                variant="secondary"
                 onClick={() => navigate("/desk")}
               >
                 Back to Desk
@@ -209,43 +230,63 @@ export function NightAuditPage() {
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <GlassPanel className="p-4">
-            <strong className="text-sm text-[var(--hos-ink)]">
+            <strong className="text-[15px] font-semibold text-[var(--hos-ink)]">
               Pre-flight gates
             </strong>
             <ul className="mt-3 m-0 list-none space-y-2 p-0">
               {checklist.map((c) => {
                 const soft = c.id === "arrivals" && c.status === "blocked";
                 const blocked = c.status === "blocked" && !soft;
+                const fixRoute =
+                  c.id.includes("pos") || c.id.includes("till")
+                    ? "/pos"
+                    : c.id.includes("kds")
+                      ? "/kds"
+                      : c.id.includes("hk") || c.id.includes("dirty")
+                        ? "/housekeeping"
+                        : "/desk";
                 return (
                   <li
                     key={c.id}
-                    className="hos-cell flex items-center justify-between gap-2 rounded-xl px-3 py-2.5"
+                    className="hos-cell flex items-center justify-between gap-2 rounded-[14px] px-3 py-2.5"
                   >
                     <div className="flex min-w-0 items-start gap-2">
                       {blocked ? (
                         <Lock className="mt-0.5 size-3.5 shrink-0 text-[var(--hos-ruby)]" />
                       ) : soft ? (
-                        <Circle className="mt-0.5 size-3.5 shrink-0 text-[var(--hos-brass)]" />
+                        <Circle className="mt-0.5 size-3.5 shrink-0 text-[var(--hos-accent-text,var(--hos-brass))]" />
                       ) : (
                         <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-[var(--hos-emerald)]" />
                       )}
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[var(--hos-ink)]">
+                        <div className="text-[13px] font-semibold text-[var(--hos-ink)]">
                           {c.label}
                         </div>
-                        <div className="text-[10px] text-[var(--hos-ink-3)]">
+                        <div className="text-[11px] text-[var(--hos-ink-3)]">
                           {c.detail}
-                          {soft ? " · soft (no-show at close)" : ""}
+                          {soft ? " · handled automatically at close" : ""}
                         </div>
                       </div>
                     </div>
-                    <Badge
-                      tone={
-                        blocked ? "danger" : soft ? "vip" : "success"
-                      }
-                    >
-                      {blocked ? "block" : soft ? "soft" : "ok"}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {blocked ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="!h-7 !min-h-7 !px-2.5 !text-[11px]"
+                          onClick={() => navigate(fixRoute)}
+                        >
+                          Fix →
+                        </Button>
+                      ) : null}
+                      <Badge
+                        tone={
+                          blocked ? "danger" : soft ? "vip" : "success"
+                        }
+                      >
+                        {blocked ? "block" : soft ? "auto" : "ready"}
+                      </Badge>
+                    </div>
                   </li>
                 );
               })}
@@ -298,25 +339,35 @@ export function NightAuditPage() {
               />
             </label>
 
-            <motion.div whileTap={reduce ? undefined : { scale: 0.97 }}>
+            {!canCloseDay ? (
+              <p className="m-0 text-xs font-medium text-[var(--hos-ruby)]">
+                Signed in as {deskRole ?? "unknown"}. Only GM, owner, property
+                admin, FO manager, or night auditor can seal the business date.
+              </p>
+            ) : null}
+
+            <motion.div whileTap={reduce ? undefined : { scale: 0.98 }}>
               <Button
-                className="hos-btn-ink hos-btn-spring w-full !min-h-11 !rounded-2xl"
+                variant="primary"
+                className="w-full !min-h-11"
                 data-testid="night-audit-run"
-                disabled={hardBlockers.length > 0 || pending}
+                disabled={!canCloseDay || hardBlockers.length > 0 || pending}
                 onClick={run}
               >
                 <Sparkles className="size-4" strokeWidth={2} />
-                {hardBlockers.length > 0
-                  ? `Clear ${hardBlockers.length} hard gate(s)`
-                  : pending
-                    ? "Sealing night…"
-                    : "Run autonomous night audit"}
+                {!canCloseDay
+                  ? "Manager login required to close"
+                  : hardBlockers.length > 0
+                    ? `Clear ${hardBlockers.length} hard gate(s)`
+                    : pending
+                      ? "Sealing night…"
+                      : "Run autonomous night audit"}
               </Button>
             </motion.div>
 
             {hardBlockers.length > 0 ? (
               <p className="m-0 text-xs font-medium text-[var(--hos-ruby)]">
-                Impossible until hard gates clear — Desk / POS / KDS / StayHub.
+                {hardBlockers.map((b) => `${b.label}: ${b.detail}`).join(" · ")}
               </p>
             ) : null}
 

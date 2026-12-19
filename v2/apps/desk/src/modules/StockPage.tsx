@@ -39,6 +39,7 @@ export function StockPage() {
   const adjustStock = useInventoryStore((s) => s.adjustStock);
 
   const [cat, setCat] = useState<CatFilter>("all");
+  const [stockQuery, setStockQuery] = useState("");
   const [adjustSkuId, setAdjustSkuId] = useState(skus[0]?.id ?? "");
   const [adjustDelta, setAdjustDelta] = useState("-1");
   const [adjustReason, setAdjustReason] = useState<"waste" | "count" | "adjust">(
@@ -59,10 +60,17 @@ export function StockPage() {
   }, []);
 
   const low = useMemo(() => lowStockSkus(skus), [skus]);
-  const filtered = useMemo(
-    () => (cat === "all" ? skus : skus.filter((s) => s.category === cat)),
-    [skus, cat],
-  );
+  const filtered = useMemo(() => {
+    const needle = stockQuery.trim().toLowerCase();
+    return skus.filter((s) => {
+      if (cat !== "all" && s.category !== cat) return false;
+      if (!needle) return true;
+      return (
+        s.name.toLowerCase().includes(needle) ||
+        s.code.toLowerCase().includes(needle)
+      );
+    });
+  }, [skus, cat, stockQuery]);
   const totals = useMemo(
     () => catalogLedgerTotals(filtered, movements),
     [filtered, movements],
@@ -70,8 +78,8 @@ export function StockPage() {
 
   return (
     <ModuleFrame
-      title="Stock"
-      description="Opening · reduced · on hand — full catalog"
+      title="Stock lots"
+      description="Gokora-style lots · opening · reduced · on hand · count / journal"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Link
@@ -103,7 +111,7 @@ export function StockPage() {
             <div className="flex items-center gap-2">
               <Package className="size-5 text-[var(--hos-primary)]" aria-hidden />
               <h1 className="m-0 text-2xl font-bold tracking-tight text-[var(--hos-ink)]">
-                Stock ledger
+                Stock lots
               </h1>
               <Badge tone="teal">F&B · HK</Badge>
             </div>
@@ -142,18 +150,33 @@ export function StockPage() {
           <KpiCard label="Low stock" value={low.length} delta="At/below reorder" />
         </div>
 
-        <MorphTabs
-          glowId="stockCatGlow"
-          value={cat}
-          onChange={setCat}
-          items={[
-            { id: "all", label: "All" },
-            { id: "kitchen", label: "Kitchen" },
-            { id: "bar", label: "Bar" },
-            { id: "housekeeping", label: "HK" },
-            { id: "other", label: "Other" },
-          ]}
-        />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <MorphTabs
+            glowId="stockCatGlow"
+            value={cat}
+            onChange={setCat}
+            items={[
+              { id: "all", label: "All" },
+              { id: "kitchen", label: "Kitchen" },
+              { id: "bar", label: "Bar" },
+              { id: "housekeeping", label: "HK" },
+              { id: "other", label: "Other" },
+            ]}
+          />
+          <input
+            type="search"
+            value={stockQuery}
+            onChange={(e) => setStockQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+                setStockQuery("");
+              }
+            }}
+            placeholder="Search SKU or item…"
+            className="min-w-[220px] flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2 text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
+          />
+        </div>
 
         <GlassPanel className="min-h-0 flex-1 overflow-auto p-0">
           {filtered.length === 0 ? (
@@ -167,9 +190,11 @@ export function StockPage() {
             >
               <thead className="sticky top-0 z-10 bg-[var(--hos-cell)]">
                 <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
-                  <th className="px-3 py-2.5">Code</th>
+                  <th className="px-3 py-2.5">SKU</th>
                   <th className="px-3 py-2.5">Item</th>
+                  <th className="px-3 py-2.5">UOM</th>
                   <th className="px-3 py-2.5 text-right">Opening</th>
+                  <th className="px-3 py-2.5 text-right">Received</th>
                   <th className="px-3 py-2.5 text-right">Reduced</th>
                   <th className="px-3 py-2.5 text-right">On hand</th>
                   <th className="px-3 py-2.5 text-right">Reorder</th>
@@ -191,8 +216,14 @@ export function StockPage() {
                           {s.barKind ? ` · ${barStockHint(s)}` : ` · ${s.uom}`}
                         </div>
                       </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] uppercase text-[var(--hos-ink-2)]">
+                        {s.uom}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">
                         {fmtQty(roll.opening)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-emerald)]">
+                        {roll.received > 0 ? `+${fmtQty(roll.received)}` : "0"}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ruby)]">
                         {roll.reduced > 0 ? `−${fmtQty(roll.reduced)}` : "0"}
@@ -214,11 +245,14 @@ export function StockPage() {
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-[var(--hos-line)] bg-[rgba(17,17,17,0.03)] text-[11px] font-bold">
-                  <td className="px-3 py-2.5" colSpan={2}>
+                  <td className="px-3 py-2.5" colSpan={3}>
                     Totals ({filtered.length} SKUs)
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums">
                     {fmtQty(totals.opening)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                    {totals.received > 0 ? `+${fmtQty(totals.received)}` : "0"}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ruby)]">
                     {totals.reduced > 0 ? `−${fmtQty(totals.reduced)}` : "0"}

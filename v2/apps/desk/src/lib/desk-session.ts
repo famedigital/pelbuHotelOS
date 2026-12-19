@@ -46,6 +46,7 @@ export function readDeskToken(): string | null {
 }
 
 export function readDeskStaff(): DeskSessionStaff | null {
+  consumePosTabHandoff();
   const raw = sessionStorage.getItem(STAFF_KEY);
   if (!raw) return null;
   try {
@@ -56,6 +57,7 @@ export function readDeskStaff(): DeskSessionStaff | null {
 }
 
 export function readDeskProperty(): DeskSessionProperty | null {
+  consumePosTabHandoff();
   const raw = sessionStorage.getItem(PROPERTY_KEY);
   if (raw) {
     try {

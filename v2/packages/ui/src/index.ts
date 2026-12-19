@@ -132,6 +132,10 @@ export {
   type InnoraLogoProps,
   type LogoSize,
 } from "./components/InnoraLogo.js";
+export {
+  InnoraLoader,
+  type InnoraLoaderProps,
+} from "./components/InnoraLoader.js";
 export { EmptyState } from "./components/EmptyState.js";
 export { KpiCard } from "./components/KpiCard.js";
 export { SpotlightCard } from "./components/SpotlightCard.js";

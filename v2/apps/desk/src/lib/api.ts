@@ -1,5 +1,7 @@
 /** Desk → clean v2 API. Dev actor until PIN gateway issues JWTs. */
 
+import { consumePosTabHandoff } from "./open-pos-till";
+
 /**
  * Empty string = same-origin (production nginx proxies /v1 + /health).
  * Unset in local Vite → localhost API. Explicit VITE_API_URL overrides.
@@ -20,6 +22,12 @@ export function apiAbsoluteUrl(path: string): URL {
 
 export function sessionBearer(): string | null {
   try {
+    const existing =
+      sessionStorage.getItem("hos.v2.desk.token") ||
+      sessionStorage.getItem("hos.v2.portal.token") ||
+      sessionStorage.getItem("hos.v2.hotel.token");
+    if (existing) return existing;
+    consumePosTabHandoff();
     return (
       sessionStorage.getItem("hos.v2.desk.token") ||
       sessionStorage.getItem("hos.v2.portal.token") ||

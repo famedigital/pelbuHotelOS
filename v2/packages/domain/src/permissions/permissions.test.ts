@@ -35,6 +35,16 @@ test("reservations PIN can FOC (stayview + finance write)", () => {
   assert.equal(roleAllows("reservations", permission("groups", "write")), true);
 });
 
+test("night_audit.run is manager authority, not front desk", () => {
+  assert.equal(roleAllows("fo_agent", permission("night_audit", "run")), false);
+  assert.equal(roleAllows("front_desk", permission("night_audit", "run")), false);
+  assert.equal(roleAllows("accountant", permission("night_audit", "run")), false);
+  assert.equal(roleAllows("fo_manager", permission("night_audit", "run")), true);
+  assert.equal(roleAllows("night_auditor", permission("night_audit", "run")), true);
+  assert.equal(roleAllows("gm", permission("night_audit", "run")), true);
+  assert.equal(roleAllows("owner", permission("night_audit", "run")), true);
+});
+
 test("permissions_agent_has_agency_org_read", () => {
   assert.equal(roleAllows("agent", permission("agency", "org.read")), true);
   assert.equal(roleAllows("partner", permission("agency", "org.read")), true);

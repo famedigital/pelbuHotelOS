@@ -1,12 +1,16 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChefHat,
   ClipboardList,
+  Copy,
   History,
   Maximize2,
   Printer,
   Search,
+  Send,
+  SlidersHorizontal,
   Sparkles,
   Users,
   X,
@@ -15,7 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PERSONAL_CHECKOUT_GATE_BTN } from "@hos-v2/domain";
-import { Badge, Button, Odometer, StatusLegend } from "@hos-v2/ui";
+import { Badge, Button, Odometer } from "@hos-v2/ui";
 import {
   folioBalance,
   formatNu,
@@ -221,6 +225,8 @@ export function DepartmentPrintModal({
   );
   const [formatManual, setFormatManual] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [printJobs, setPrintJobs] = useState<DeptPrintJob[]>(() => loadPrintJobs());
   const [fbOrderId, setFbOrderId] = useState<string>("");
   const [foGuestQuery, setFoGuestQuery] = useState("");
@@ -588,6 +594,23 @@ export function DepartmentPrintModal({
     [pass, format, businessDate, persistJob, onPassChange],
   );
 
+  const copySummary = useCallback(async () => {
+    const label = PASSES.find((p) => p.id === pass)?.label ?? pass;
+    const root = document.getElementById("hos-print-root");
+    const body =
+      root?.innerText?.trim().slice(0, 3500) ||
+      `${label} · ${businessDate}`;
+    const text = `${hotelName} · ${label} (${businessDate})\n${"—".repeat(28)}\n${body}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      toast.success("Copied for WhatsApp / Telegram");
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Copy blocked by browser — please use Print");
+    }
+  }, [pass, businessDate, hotelName]);
+
   const sendToInnoraBot = useCallback(async () => {
     const label = PASSES.find((p) => p.id === pass)?.label ?? pass;
     const root = document.getElementById("hos-print-root");
@@ -636,276 +659,493 @@ export function DepartmentPrintModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose, doPrint, selectPass]);
 
+  const filtersBlock = (
+    <>
+      {pass === "fb" ? (
+        <label className="grid gap-1 text-[11px] font-semibold text-[var(--hos-ink-2)]">
+          F&amp;B settled ticket
+          <select
+            value={fbOrder?.id ?? ""}
+            onChange={(e) => setFbOrderId(e.target.value)}
+            className="hos-input !rounded-[10px] !py-2 !text-[12.5px]"
+          >
+            {orders.length === 0 ? (
+              <option value="">No settled tickets</option>
+            ) : (
+              orders.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.billNo || o.id.slice(0, 8)} · {o.tableLabel || "Walk-up"} ·{" "}
+                  {formatNu(o.total)}
+                </option>
+              ))
+            )}
+          </select>
+        </label>
+      ) : null}
+
+      {pass === "fo" ? (
+        <div className="grid gap-2">
+          <label className="grid gap-1 text-[11px] font-semibold text-[var(--hos-ink-2)]">
+            Find guest
+            <div className="hos-search-field relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--hos-ink-3)]"
+                strokeWidth={1.8}
+                aria-hidden
+              />
+              <input
+                value={foGuestQuery}
+                onChange={(e) => setFoGuestQuery(e.target.value)}
+                placeholder="Name · room · conf"
+                className="hos-input w-full !rounded-[10px] !py-2 !pl-8 !text-[12.5px]"
+              />
+            </div>
+          </label>
+          <label className="grid gap-1 text-[11px] font-semibold text-[var(--hos-ink-2)]">
+            Registration card
+            <select
+              value={foRegStay?.id ?? ""}
+              onChange={(e) => setFoStayId(e.target.value)}
+              className="hos-input !rounded-[10px] !py-2 !text-[12.5px]"
+            >
+              {foCandidates.length === 0 ? (
+                <option value="">No matches</option>
+              ) : (
+                foCandidates.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Rm {s.roomNumber ?? "—"} · {s.guestName}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+        </div>
+      ) : null}
+
+      {pass === "hk" ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-[140px] flex-1 grid gap-1 text-[11px] font-semibold text-[var(--hos-ink-2)]">
+            Floor
+            <select
+              value={hkFloor === "all" ? "all" : String(hkFloor)}
+              onChange={(e) =>
+                setHkFloor(
+                  e.target.value === "all" ? "all" : Number(e.target.value),
+                )
+              }
+              className="hos-input !rounded-[10px] !py-2 !text-[12.5px]"
+            >
+              <option value="all">All floors</option>
+              {floors.map((f) => (
+                <option key={f} value={f}>
+                  {floorLabel(f)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hkDirtyOnly}
+            onClick={() => setHkDirtyOnly((v) => !v)}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-3 text-[12px] font-semibold transition ${
+              hkDirtyOnly
+                ? "border-[var(--hos-ruby,#b3261b)] bg-[var(--hos-tile-4,#f3dccf)] text-[var(--hos-ruby,#b3261b)]"
+                : "border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)]"
+            }`}
+          >
+            Dirty only
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+
   const studioBody = (
     <div
-      className={`flex min-h-0 flex-1 flex-col overflow-hidden ${
+      className={`flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row ${
         isPage
-          ? "rounded-none border-0 bg-[var(--hos-cell)] md:rounded-none"
+          ? "rounded-[18px] border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[var(--hos-card-shadow)]"
           : ""
       }`}
     >
-      {/* Chrome header — glass elevated, not on sheet */}
-      <header
-        className={`hos-module-chrome no-print shrink-0 rounded-none border-x-0 border-t-0 px-2 sm:px-3 ${
-          isPage ? "py-1.5" : "px-3 py-2.5 sm:px-4"
-        }`}
-      >
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-2">
+      {/* —— DESKTOP LEFT CONTROL RAIL (lg+) —— */}
+      <aside className="no-print hidden w-[312px] shrink-0 flex-col border-r border-[var(--hos-line)] bg-[var(--hos-cell)] lg:flex">
+        <div className="flex items-start justify-between gap-2 border-b border-[var(--hos-line)] px-4 py-3.5">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong className="text-[15px] text-[var(--hos-ink)]">
+            <div className="flex items-center gap-2">
+              <h2 className="m-0 text-[1.25rem] font-semibold leading-tight tracking-[-0.02em] text-[var(--hos-ink)]">
                 Print Studio
-              </strong>
-              <Badge tone="muted">{businessDate}</Badge>
-              <span className="text-[11px] text-[var(--hos-ink-3)]">
-                Last · {relativePrintTime(lastPrintAt)}
-              </span>
+              </h2>
+              <Badge tone="default">{businessDate.slice(5)}</Badge>
             </div>
-            <p className="m-0 mt-0.5 hidden text-[11px] text-[var(--hos-ink-3)] lg:block">
-              Department passes · A4 clipboard / 80mm thermal · Esc close · ⌘P print · 1–4 pass
+            <p className="m-0 mt-0.5 text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+              Auto-sized · Last printed {relativePrintTime(lastPrintAt)}
             </p>
           </div>
-          <div className="flex max-w-full flex-wrap items-center gap-1.5 pb-[env(safe-area-inset-bottom,0px)] sm:pb-0">
-            <StatusLegend
-              dense
-              className="hidden lg:flex"
-              items={[
-                { id: "kitchen", label: "Kitchen", swatch: "var(--hos-brass)" },
-                { id: "fb", label: "F&B", swatch: "var(--hos-emerald)" },
-                { id: "hk", label: "HK", swatch: "var(--hos-primary)" },
-                { id: "fo", label: "FO", swatch: "var(--hos-ink-2)" },
-              ]}
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              className="!rounded-xl"
-              onClick={() => setHistoryOpen((v) => !v)}
-            >
-              <History className="size-3.5" strokeWidth={2} />
-              History
-              {printJobs.length > 0 ? (
-                <span className="ml-1 font-mono text-[10px] tabular-nums">
-                  {printJobs.length}
-                </span>
-              ) : null}
-            </Button>
-            <Button
-              size="sm"
-              className="hos-btn-ink !rounded-xl"
-              onClick={() => doPrint()}
-            >
-              <Printer className="size-3.5" strokeWidth={2} />
-              Print
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="!rounded-xl"
-              onClick={() => void sendToInnoraBot()}
-            >
-              Send to Innora Bot
-            </Button>
+          {!isPage ? (
             <Button
               size="sm"
               variant="ghost"
-              className="!rounded-xl"
+              className="!size-8 !min-h-8 !p-0"
               onClick={onClose}
               aria-label="Close print studio"
             >
               <X className="size-4" strokeWidth={2} />
             </Button>
-          </div>
+          ) : null}
         </div>
 
-        {/* Pass rail — compact on page / phone so preview gets height */}
-        <div
-          className={
-            isPage
-              ? "mt-1.5 grid grid-cols-4 gap-1"
-              : "mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4"
-          }
-        >
-          {PASSES.map((p, i) => {
-            const active = pass === p.id;
-            const Icon = p.Icon;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => selectPass(p.id)}
-                className={`hos-btn-tactile flex items-center gap-1.5 rounded-xl border text-left transition ${
-                  isPage ? "px-1.5 py-1.5 sm:px-2.5" : "items-start px-2.5 py-2"
-                } ${
-                  active
-                    ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,var(--hos-cell))] shadow-[inset_0_1px_0_rgba(255,255,255,0.45)]"
-                    : "border-[var(--hos-line)] bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-ink)_3%,var(--hos-cell))]"
-                }`}
-              >
-                <span
-                  className={`flex shrink-0 items-center justify-center rounded-lg ${
-                    isPage ? "size-6" : "mt-0.5 size-7"
-                  } ${
+        <div className="hos-scrollbar-slim flex-1 space-y-4 overflow-y-auto px-3.5 py-3.5">
+          {/* Pass cards */}
+          <div className="space-y-1.5">
+            <div className="px-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--hos-ink-3)]">
+              Document Pass (keys 1–4)
+            </div>
+            {PASSES.map((p, i) => {
+              const active = pass === p.id;
+              const Icon = p.Icon;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => selectPass(p.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-[13px] border px-3 py-2 text-left transition-all ${
                     active
-                      ? "bg-[var(--hos-primary)] text-white"
-                      : "bg-[color-mix(in_srgb,var(--hos-ink)_6%,transparent)] text-[var(--hos-ink-2)]"
+                      ? "border-[var(--hos-accent)] bg-[var(--hos-tile-1,#f7e5b2)] shadow-[var(--hos-card-shadow)]"
+                      : "border-[var(--hos-line)] bg-[var(--hos-canvas-2)] hover:border-[var(--hos-line-2)] hover:bg-[var(--hos-cell)]"
                   }`}
                 >
-                  <Icon className="size-3.5" strokeWidth={2} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
+                  <span
+                    className={`flex size-8 shrink-0 items-center justify-center rounded-[10px] ${
+                      active
+                        ? "bg-[var(--hos-accent)] text-[var(--hos-accent-ink,#1f1603)] shadow-[var(--hos-accent-glow)]"
+                        : "border border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
+                    }`}
+                  >
+                    <Icon className="size-4" strokeWidth={2} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-1.5">
+                      <span
+                        className={`truncate text-[13px] font-semibold ${
+                          active ? "text-[var(--hos-accent-ink,#1f1603)]" : "text-[var(--hos-ink)]"
+                        }`}
+                      >
+                        {p.label}
+                      </span>
+                      <kbd className="rounded border border-[var(--hos-line)] bg-[var(--hos-cell)]/70 px-1.5 font-mono text-[9.5px] text-[var(--hos-ink-3)]">
+                        {i + 1}
+                      </kbd>
+                    </span>
                     <span
-                      className={`truncate font-bold ${
-                        isPage ? "text-[11px] sm:text-[12px]" : "text-[12px]"
-                      } ${
-                        active ? "text-[var(--hos-primary)]" : "text-[var(--hos-ink)]"
+                      className={`block truncate text-[11px] ${
+                        active ? "text-[var(--hos-accent-ink,#1f1603)]/80" : "text-[var(--hos-ink-3)]"
                       }`}
                     >
-                      {p.short}
-                    </span>
-                    <kbd className="hidden rounded border border-[var(--hos-line)] px-1 font-mono text-[9px] text-[var(--hos-ink-3)] lg:inline">
-                      {i + 1}
-                    </kbd>
-                  </span>
-                  {!isPage ? (
-                    <span className="block truncate text-[10px] text-[var(--hos-ink-3)]">
                       {p.hint}
                     </span>
-                  ) : null}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-        {/* KPI strip */}
-        <div
-          className={
-            isPage
-              ? "mt-1 grid grid-cols-4 gap-1"
-              : "mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4"
-          }
-        >
-          {passKpi.map((k) => (
-            <div
-              key={k.label}
-              className={`rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] ${
-                isPage ? "px-1.5 py-1 sm:px-2.5 sm:py-1.5" : "px-2.5 py-1.5"
-              }`}
-            >
-              <div className="text-[9px] font-black uppercase tracking-[0.1em] text-[var(--hos-ink-3)]">
-                {k.label}
-              </div>
-              {"money" in k && k.money ? (
-                <Odometer
-                  value={k.value}
-                  prefix="Nu. "
-                  className={`font-mono font-black tabular-nums text-[var(--hos-ink)] ${
-                    isPage ? "text-[11px] sm:text-[13px]" : "text-[13px]"
-                  }`}
-                />
-              ) : (
-                <Odometer
-                  value={k.value}
-                  className={`font-mono font-black tabular-nums text-[var(--hos-ink)] ${
-                    isPage ? "text-[13px] sm:text-[15px]" : "text-[15px]"
-                  }`}
-                />
-              )}
+          {/* 2x2 Pastel KPI summary */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {passKpi.map((k, idx) => {
+              const tileBg = [
+                "bg-[var(--hos-tile-1,#f7e5b2)]",
+                "bg-[var(--hos-tile-2,#dce8da)]",
+                "bg-[var(--hos-tile-3,#d9e5f3)]",
+                "bg-[var(--hos-tile-4,#f3dccf)]",
+              ][idx % 4];
+              return (
+                <div
+                  key={k.label}
+                  className={`rounded-[12px] border border-[var(--hos-line)] px-2.5 py-2 ${tileBg}`}
+                >
+                  <div className="truncate text-[10.5px] font-medium text-[var(--hos-ink-2)]">
+                    {k.label}
+                  </div>
+                  {"money" in k && k.money ? (
+                    <Odometer
+                      value={k.value}
+                      prefix="Nu. "
+                      className="text-[14px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]"
+                    />
+                  ) : (
+                    <Odometer
+                      value={k.value}
+                      className="text-[15px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]"
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Paper size */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--hos-ink-3)]">
+                Paper Size
+              </span>
+              <span className="rounded-full bg-[var(--hos-tile-2,#dce8da)] px-2 py-0.5 text-[10px] font-semibold text-[var(--hos-emerald)]">
+                {formatManual ? "Custom" : "Auto-picked"}
+              </span>
             </div>
-          ))}
-        </div>
-      </header>
-
-      {/* History drawer */}
-      <AnimatePresence>
-        {historyOpen ? (
-          <motion.div
-            initial={reduce ? false : { height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={reduce ? undefined : { height: 0, opacity: 0 }}
-            className="no-print shrink-0 overflow-hidden border-b border-[var(--hos-line)] bg-[var(--hos-surface)]"
-          >
-            <div className="max-h-44 overflow-auto px-3 py-2 sm:px-4">
-              {printJobs.length === 0 ? (
-                <p className="m-0 py-4 text-center text-[12px] text-[var(--hos-ink-3)]">
-                  No print jobs yet — Print queues a job and opens the system dialog.
-                </p>
-              ) : (
-                <ul className="m-0 list-none space-y-1 p-0">
-                  {printJobs.map((j) => (
-                    <li
-                      key={j.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent px-2 py-1.5 text-[11px] hover:border-[var(--hos-line)] hover:bg-[var(--hos-cell)]"
-                    >
-                      <div className="min-w-0">
-                        <strong className="text-[var(--hos-ink)]">{j.label}</strong>
-                        <span className="ml-2 text-[var(--hos-ink-3)]">
-                          {j.businessDate} · {j.format.toUpperCase()} ·{" "}
-                          {new Date(j.at).toLocaleTimeString("en-GB", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="!rounded-lg"
-                        onClick={() => doPrint(j)}
-                      >
-                        Reprint
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-
-      {/* Filters + format + zoom */}
-      <div
-        className={`no-print shrink-0 space-y-1.5 border-b border-[var(--hos-line)] bg-[var(--hos-cell)] ${
-          isPage ? "px-2 py-1.5 sm:px-3" : "space-y-2 px-3 py-2 sm:px-4"
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex gap-1 rounded-xl bg-[color-mix(in_srgb,var(--hos-ink)_4%,transparent)] p-0.5">
+            <div className="levena-seg-track grid grid-cols-2 gap-1 p-1">
               {(["a4", "thermal80"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => pickFormat(f)}
-                  className={`min-h-9 rounded-[10px] px-2.5 text-[11px] font-bold transition sm:px-3 ${
+                  className={`h-8 rounded-[8px] text-[12px] font-semibold transition ${
                     format === f
-                      ? "bg-[#111] text-white shadow-sm"
-                      : "text-[var(--hos-ink-2)]"
+                      ? "levena-seg-thumb text-[var(--hos-ink)]"
+                      : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
                   }`}
                 >
-                  {f === "a4" ? "A4" : "80mm"}
-                  <span className="hidden sm:inline">
-                    {f === "a4" ? " Clipboard" : " Thermal"}
-                  </span>
+                  {f === "a4" ? "A4 Sheet" : "80mm Slip"}
                 </button>
               ))}
             </div>
-            <span className="hidden text-[10px] text-[var(--hos-ink-3)] sm:inline">
-              {formatManual
-                ? "Manual size"
-                : pass === "fb"
-                  ? "Default 80mm guest slip"
-                  : "Default A4 clipboard"}
+          </div>
+
+          {/* Contextual filters */}
+          {pass !== "kitchen" ? (
+            <div className="space-y-2 rounded-[14px] border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] p-2.5">
+              {filtersBlock}
+            </div>
+          ) : null}
+
+          {/* Recent prints toggle */}
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              className="flex w-full items-center justify-between rounded-[11px] border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] px-3 py-2 text-[12px] font-semibold text-[var(--hos-ink-2)] transition hover:text-[var(--hos-ink)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <History className="size-3.5" strokeWidth={2} />
+                Recent Prints
+              </span>
+              <span className="rounded-full bg-[var(--hos-cell)] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums">
+                {printJobs.length}
+              </span>
+            </button>
+            <AnimatePresence>
+              {historyOpen ? (
+                <motion.div
+                  initial={reduce ? false : { height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={reduce ? undefined : { height: 0, opacity: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="hos-scrollbar-slim max-h-40 space-y-1 overflow-y-auto pt-1">
+                    {printJobs.length === 0 ? (
+                      <p className="m-0 rounded-[10px] border border-dashed border-[var(--hos-line)] py-3 text-center text-[11px] text-[var(--hos-ink-3)]">
+                        No prints yet today
+                      </p>
+                    ) : (
+                      printJobs.map((j) => (
+                        <div
+                          key={j.id}
+                          className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-[var(--hos-ink)]">{j.label}</div>
+                            <div className="text-[10px] text-[var(--hos-ink-3)]">
+                              {j.format.toUpperCase()} ·{" "}
+                              {new Date(j.at).toLocaleTimeString("en-GB", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="!h-7 !min-h-7 !px-2 !text-[11px]"
+                            onClick={() => doPrint(j)}
+                          >
+                            Reprint
+                          </Button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Desktop pinned action footer */}
+        <div className="shrink-0 space-y-2 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] p-3.5">
+          <Button
+            size="md"
+            variant="primary"
+            className="w-full"
+            onClick={() => doPrint()}
+          >
+            <Printer className="size-4" strokeWidth={2.2} />
+            Print Now
+          </Button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void copySummary()}
+            >
+              {copied ? (
+                <Check className="size-3.5 text-[var(--hos-emerald)]" strokeWidth={2.4} />
+              ) : (
+                <Copy className="size-3.5" strokeWidth={2} />
+              )}
+              {copied ? "Copied!" : "Copy Text"}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void sendToInnoraBot()}
+            >
+              <Send className="size-3.5" strokeWidth={2} />
+              Send Bot
+            </Button>
+          </div>
+        </div>
+      </aside>
+
+      {/* —— MOBILE / TABLET COMPACT HEADER (< lg) —— */}
+      <header className="no-print shrink-0 border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2 lg:hidden">
+        <div className="flex items-center gap-2">
+          <div className="levena-seg-track grid flex-1 grid-cols-4 gap-0.5 p-0.5">
+            {PASSES.map((p) => {
+              const active = pass === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => selectPass(p.id)}
+                  className={`h-8 truncate rounded-[8px] px-1 text-[11.5px] font-semibold transition ${
+                    active
+                      ? "bg-[var(--hos-accent)] text-[var(--hos-accent-ink,#1f1603)] shadow-sm"
+                      : "text-[var(--hos-ink-3)]"
+                  }`}
+                >
+                  {p.short}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOptionsOpen((v) => !v)}
+            aria-expanded={mobileOptionsOpen}
+            aria-label="Print options"
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 text-[12px] font-semibold transition ${
+              mobileOptionsOpen
+                ? "border-[var(--hos-accent)] bg-[var(--hos-tile-1,#f7e5b2)] text-[var(--hos-accent-ink,#1f1603)]"
+                : "border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)]"
+            }`}
+          >
+            <SlidersHorizontal className="size-3.5" strokeWidth={2} />
+            <span className="hidden sm:inline">Options</span>
+          </button>
+          {!isPage ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close print studio"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)]"
+            >
+              <X className="size-4" strokeWidth={2} />
+            </button>
+          ) : null}
+        </div>
+
+        <AnimatePresence>
+          {mobileOptionsOpen ? (
+            <motion.div
+              initial={reduce ? false : { height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={reduce ? undefined : { height: 0, opacity: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="space-y-2.5 pt-2.5">
+                <div className="grid grid-cols-4 gap-1">
+                  {passKpi.map((k, idx) => {
+                    const tileBg = [
+                      "bg-[var(--hos-tile-1,#f7e5b2)]",
+                      "bg-[var(--hos-tile-2,#dce8da)]",
+                      "bg-[var(--hos-tile-3,#d9e5f3)]",
+                      "bg-[var(--hos-tile-4,#f3dccf)]",
+                    ][idx % 4];
+                    return (
+                      <div
+                        key={k.label}
+                        className={`rounded-[10px] border border-[var(--hos-line)] px-2 py-1.5 ${tileBg}`}
+                      >
+                        <div className="truncate text-[9.5px] font-medium text-[var(--hos-ink-2)]">
+                          {k.label}
+                        </div>
+                        <div className="truncate text-[13px] font-semibold tabular-nums text-[var(--hos-ink)]">
+                          {"money" in k && k.money ? `Nu. ${k.value}` : k.value}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="levena-seg-track grid flex-1 grid-cols-2 gap-1 p-0.5">
+                    {(["a4", "thermal80"] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => pickFormat(f)}
+                        className={`h-8 rounded-[8px] text-[12px] font-semibold transition ${
+                          format === f
+                            ? "levena-seg-thumb text-[var(--hos-ink)]"
+                            : "text-[var(--hos-ink-3)]"
+                        }`}
+                      >
+                        {f === "a4" ? "A4 Sheet" : "80mm Slip"}
+                      </button>
+                    ))}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void sendToInnoraBot()}
+                  >
+                    <Send className="size-3.5" strokeWidth={2} />
+                    Bot
+                  </Button>
+                </div>
+                {pass !== "kitchen" ? filtersBlock : null}
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </header>
+
+      {/* —— RIGHT / MAIN FULL-HEIGHT LIVE PREVIEW STAGE —— */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--hos-canvas-2)]">
+        {/* Floating zoom bar */}
+        <div className="no-print flex shrink-0 items-center justify-between gap-2 border-b border-[var(--hos-line)] bg-[var(--hos-cell)]/70 px-3 py-1.5">
+          <div className="min-w-0 truncate text-[12px] font-semibold text-[var(--hos-ink-2)]">
+            {PASSES.find((p) => p.id === pass)?.label}
+            <span className="ml-1.5 font-normal text-[var(--hos-ink-3)]">
+              · {format === "thermal80" ? "80mm Thermal" : "A4 Clipboard"}
             </span>
           </div>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               aria-label="Zoom out"
-              className="hos-btn-tactile inline-flex size-9 min-h-11 min-w-11 items-center justify-center rounded-xl border border-[var(--hos-line)] bg-[var(--hos-surface)] sm:min-h-9 sm:min-w-9"
+              className="levena-pill-btn inline-flex size-7 items-center justify-center"
               onClick={() => {
                 setZoomManual(true);
                 setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))));
@@ -913,13 +1153,13 @@ export function DepartmentPrintModal({
             >
               <ZoomOut className="size-3.5" strokeWidth={2} />
             </button>
-            <span className="min-w-[3rem] text-center font-mono text-[11px] tabular-nums text-[var(--hos-ink-3)]">
+            <span className="min-w-[2.75rem] text-center font-mono text-[11px] font-semibold tabular-nums text-[var(--hos-ink-2)]">
               {Math.round(zoom * 100)}%
             </span>
             <button
               type="button"
               aria-label="Zoom in"
-              className="hos-btn-tactile inline-flex size-9 min-h-11 min-w-11 items-center justify-center rounded-xl border border-[var(--hos-line)] bg-[var(--hos-surface)] sm:min-h-9 sm:min-w-9"
+              className="levena-pill-btn inline-flex size-7 items-center justify-center"
               onClick={() => {
                 setZoomManual(true);
                 setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(1))));
@@ -931,120 +1171,25 @@ export function DepartmentPrintModal({
               type="button"
               aria-label="Fit to screen"
               title="Fit width"
-              className="hos-btn-tactile inline-flex min-h-11 items-center gap-1 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-surface)] px-2.5 text-[11px] font-bold text-[var(--hos-ink-2)] sm:min-h-9"
+              className="levena-pill-btn inline-flex h-7 items-center gap-1 px-2 text-[11px] font-semibold"
               onClick={() => fitZoomToStage()}
             >
-              <Maximize2 className="size-3.5" strokeWidth={2} aria-hidden />
+              <Maximize2 className="size-3" strokeWidth={2} aria-hidden />
               Fit
             </button>
           </div>
         </div>
 
-        {pass === "fb" ? (
-          <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-            F&B settled ticket
-            <select
-              value={fbOrder?.id ?? ""}
-              onChange={(e) => setFbOrderId(e.target.value)}
-              className="hos-input !rounded-xl !py-2 !text-xs"
-            >
-              {orders.length === 0 ? (
-                <option value="">No settled tickets</option>
-              ) : (
-                orders.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.billNo || o.id.slice(0, 8)} · {o.tableLabel || "Walk-up"} ·{" "}
-                    {formatNu(o.total)}
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-        ) : null}
-
-        {pass === "fo" ? (
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Guest search
-              <div className="hos-search-field relative">
-                <Search
-                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--hos-ink-3)]"
-                  strokeWidth={1.75}
-                  aria-hidden
-                />
-                <input
-                  value={foGuestQuery}
-                  onChange={(e) => setFoGuestQuery(e.target.value)}
-                  placeholder="Name · room · conf"
-                  className="hos-input w-full !rounded-xl !py-2 !pl-8 !text-xs"
-                />
-              </div>
-            </label>
-            <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Reg card guest
-              <select
-                value={foRegStay?.id ?? ""}
-                onChange={(e) => setFoStayId(e.target.value)}
-                className="hos-input !rounded-xl !py-2 !text-xs"
-              >
-                {foCandidates.length === 0 ? (
-                  <option value="">No matches</option>
-                ) : (
-                  foCandidates.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      Rm {s.roomNumber ?? "—"} · {s.guestName}
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-          </div>
-        ) : null}
-
-        {pass === "hk" ? (
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Floor
-              <select
-                value={hkFloor === "all" ? "all" : String(hkFloor)}
-                onChange={(e) =>
-                  setHkFloor(
-                    e.target.value === "all" ? "all" : Number(e.target.value),
-                  )
-                }
-                className="hos-input !rounded-xl !py-2 !text-xs"
-              >
-                <option value="all">All floors</option>
-                {floors.map((f) => (
-                  <option key={f} value={f}>
-                    {floorLabel(f)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={hkDirtyOnly}
-              onClick={() => setHkDirtyOnly((v) => !v)}
-              className={`mb-0.5 inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 text-[12px] font-semibold ${
-                hkDirtyOnly
-                  ? "border-[var(--hos-ruby,#ef4444)] bg-[color-mix(in_srgb,var(--hos-ruby,#ef4444)_12%,var(--hos-cell))] text-[var(--hos-ruby,#ef4444)]"
-                  : "border-[var(--hos-line)] text-[var(--hos-ink-2)]"
-              }`}
-            >
-              Dirty only
-            </button>
-          </div>
-        ) : null}
-      </div>
-
-      {/* Opaque preview stage — no blur on sheet; zoom fills width (Fit) */}
+      {/* Warm Stone Preview Stage — smooth transition, crisp paper elevation */}
       <div
         ref={stageRef}
-        className="hos-print-stage hos-scroll-thin min-h-0 flex-1 overflow-auto bg-[#e8edf5] p-2 dark:bg-[#0b1220] sm:p-2"
+        className="hos-print-stage hos-scroll-thin min-h-0 flex-1 overflow-auto bg-[var(--hos-canvas-2)] p-3 sm:p-5"
       >
-        <div
+        <motion.div
+          key={`${pass}-${format}`}
+          initial={reduce ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduce ? { duration: 0 } : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="hos-print-zoom mx-auto origin-top transition-transform duration-150"
           style={{
             transform: `scale(${zoom})`,
@@ -1055,9 +1200,9 @@ export function DepartmentPrintModal({
         >
           <div
             id="hos-print-root"
-            className={`pass-sheet rounded-lg border border-black/10 bg-white p-6 text-[#0f172a] shadow-[0_12px_40px_-20px_rgba(15,23,42,0.45)] ${
+            className={`pass-sheet rounded-[14px] border border-black/10 bg-white p-6 text-[#0f172a] shadow-[0_18px_46px_-22px_rgba(20,20,18,0.35)] ${
               format === "thermal80"
-                ? "pass-thermal mx-auto max-w-[80mm] p-3 text-[11px] shadow-none"
+                ? "pass-thermal mx-auto max-w-[80mm] rounded-lg p-3 text-[11px] shadow-md"
                 : ""
             }`}
           >
@@ -1808,29 +1953,45 @@ export function DepartmentPrintModal({
               </section>
             ) : null}
           </div>
-        </div>
+        </motion.div>
       </div>
 
-      {/* Mobile sticky print dock */}
-      <div className="no-print shrink-0 border-t border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-surface)_94%,transparent)] px-3 py-2 backdrop-blur-md sm:hidden">
+      {/* Mobile / Tablet sticky print dock */}
+      <div className="no-print shrink-0 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 lg:hidden">
         <div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
-            className="!min-h-11 flex-1 !rounded-xl"
-            onClick={() => setHistoryOpen((v) => !v)}
+            className="!min-h-11 px-3"
+            onClick={() => setMobileOptionsOpen((v) => !v)}
           >
-            History
+            <SlidersHorizontal className="size-3.5" strokeWidth={2} />
+            Options
           </Button>
           <Button
             size="sm"
-            className="hos-btn-ink !min-h-11 flex-[1.4] !rounded-xl"
+            variant="secondary"
+            className="!min-h-11 px-3"
+            onClick={() => void copySummary()}
+          >
+            {copied ? (
+              <Check className="size-3.5 text-[var(--hos-emerald)]" strokeWidth={2.4} />
+            ) : (
+              <Copy className="size-3.5" strokeWidth={2} />
+            )}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            className="!min-h-11 flex-1"
             onClick={() => doPrint()}
           >
-            <Printer className="size-3.5" strokeWidth={2} />
+            <Printer className="size-4" strokeWidth={2.2} />
             Print {PASSES.find((p) => p.id === pass)?.short}
           </Button>
         </div>
+      </div>
       </div>
     </div>
   );

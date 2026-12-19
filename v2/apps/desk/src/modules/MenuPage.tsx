@@ -135,7 +135,9 @@ export function MenuPage() {
       if (!needle) return true;
       return (
         m.name.toLowerCase().includes(needle) ||
-        (m.inventorySkuCode ?? "").toLowerCase().includes(needle)
+        (m.inventorySkuCode ?? "").toLowerCase().includes(needle) ||
+        (m.barcode ?? "").toLowerCase().includes(needle) ||
+        (m.skuCode ?? "").toLowerCase().includes(needle)
       );
     });
   }, [items, cat, q]);
@@ -238,8 +240,8 @@ export function MenuPage() {
 
   return (
     <ModuleFrame
-      title="Menu"
-      description="Register dishes & bar packs · link Stock SKU · shows on POS"
+      title="Products"
+      description="Gokora-style product master · barcode · cost · GST · stock SKU · POS sell price"
       actions={
         <div className="flex flex-wrap gap-2">
           <Button
@@ -267,7 +269,7 @@ export function MenuPage() {
             <div className="flex items-center gap-2">
               <BookOpen className="size-5 text-[var(--hos-primary)]" aria-hidden />
               <h1 className="m-0 text-2xl font-bold tracking-tight text-[var(--hos-ink)]">
-                Menu catalog
+                Products
               </h1>
               <Badge tone="vip">F&B</Badge>
               {source ? (
@@ -310,7 +312,13 @@ export function MenuPage() {
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search name or SKU code…"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.blur();
+                  setQ("");
+                }
+              }}
+              placeholder="Search name, barcode, or SKU…"
               className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2 text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
             />
             {loadError ? (
@@ -334,9 +342,13 @@ export function MenuPage() {
                   <thead className="sticky top-0 bg-[var(--hos-cell)] text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
                     <tr>
                       <th className="px-3 py-2">Name</th>
+                      <th className="px-3 py-2">Barcode</th>
+                      <th className="px-3 py-2">SKU</th>
                       <th className="px-3 py-2">Cat</th>
-                      <th className="px-3 py-2 tabular-nums">Net</th>
-                      <th className="px-3 py-2">Stock link</th>
+                      <th className="px-3 py-2 tabular-nums">Sell</th>
+                      <th className="px-3 py-2 tabular-nums">Cost</th>
+                      <th className="px-3 py-2 tabular-nums">GST</th>
+                      <th className="px-3 py-2">Stock / on hand</th>
                       <th className="px-3 py-2">Status</th>
                       <th className="px-3 py-2" />
                     </tr>
@@ -355,14 +367,34 @@ export function MenuPage() {
                             </span>
                           ) : null}
                         </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-[var(--hos-ink-2)]">
+                          {m.barcode ?? "—"}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-[var(--hos-ink-2)]">
+                          {m.skuCode || m.inventorySkuCode || "—"}
+                        </td>
                         <td className="px-3 py-2 text-[var(--hos-ink-2)]">
                           {m.category}
                         </td>
                         <td className="px-3 py-2 tabular-nums font-bold">
                           {formatNu(m.netPrice)}
                         </td>
+                        <td className="px-3 py-2 tabular-nums text-[var(--hos-ink-2)]">
+                          {m.costPrice != null ? formatNu(m.costPrice) : "—"}
+                        </td>
+                        <td className="px-3 py-2 tabular-nums text-[var(--hos-ink-2)]">
+                          {m.gstRate != null ? `${Math.round(m.gstRate * 100)}%` : "5%"}
+                        </td>
                         <td className="px-3 py-2 font-mono text-[11px] text-[var(--hos-ink-2)]">
                           {m.inventorySkuCode ?? "—"}
+                          {(() => {
+                            const sku = skus.find(
+                              (s) =>
+                                s.code.toUpperCase() ===
+                                (m.inventorySkuCode ?? "").toUpperCase(),
+                            );
+                            return sku ? ` · ${sku.onHand} ${sku.uom}` : "";
+                          })()}
                         </td>
                         <td className="px-3 py-2">
                           {m.active ? (

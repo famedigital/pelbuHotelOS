@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Button } from "@hos-v2/ui";
 import { useCommercialStore } from "../../lib/commercial-store";
+import { formatAgentPickerLabel, properAgentDirectory } from "@hos-v2/domain";
 import {
   hermesCreatePairToken,
   hermesPairState,
@@ -26,7 +27,11 @@ const ROLES: { id: HermesPairRole; label: string; hint: string }[] = [
 ];
 
 export function PairWizard({ open, onClose, onPaired }: Props) {
-  const agents = useCommercialStore((s) => s.agents.filter((a) => a.active));
+  const vaultAgents = useCommercialStore((s) => s.agents);
+  const agents = useMemo(
+    () => properAgentDirectory(vaultAgents.filter((a) => a.active)),
+    [vaultAgents],
+  );
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [role, setRole] = useState<HermesPairRole>("fo");
   const [agentId, setAgentId] = useState("");
@@ -198,7 +203,7 @@ export function PairWizard({ open, onClose, onPaired }: Props) {
                     <option value="">Select agent…</option>
                     {agents.map((a) => (
                       <option key={a.id} value={a.id}>
-                        {a.code} · {a.name}
+                        {formatAgentPickerLabel(a)}
                       </option>
                     ))}
                   </select>

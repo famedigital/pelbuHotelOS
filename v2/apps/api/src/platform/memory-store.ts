@@ -155,6 +155,7 @@ export type MenuItemRow = {
   eightySixed: boolean;
   sellSize?: "pek" | "bottle" | "single" | "case" | null;
   inventorySkuCode?: string | null;
+  barcode?: string | null;
 };
 
 export type PosOrderLineRow = {

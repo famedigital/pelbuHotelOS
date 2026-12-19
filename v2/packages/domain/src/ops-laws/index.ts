@@ -5,3 +5,4 @@ export * from "./dual-folio.js";
 export * from "./guest-id.js";
 export * from "./partner-mask.js";
 export * from "./tourist-manifest.js";
+export * from "./night-audit-close.js";

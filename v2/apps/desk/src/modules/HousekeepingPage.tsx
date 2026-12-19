@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useMemo, useState, useTransition } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Badge,
@@ -10,6 +11,7 @@ import {
   StatusLegend,
   useIsPhone,
 } from "@hos-v2/ui";
+import { Printer } from "lucide-react";
 import { useFrontOfficeStore, type HkStatus } from "../lib/front-office-store";
 import { useOpsStore } from "../lib/ops-store";
 import { HousekeepingMobileView } from "./mobile/HousekeepingMobileView";
@@ -27,14 +29,17 @@ function hkTone(s: HkStatus) {
 export function HousekeepingPage() {
   const isPhone = useIsPhone();
   const reduce = useReducedMotion();
+  const navigate = useNavigate();
   const [, start] = useTransition();
   const [floorFilter, setFloorFilter] = useState<number | "all">("all");
+  const [prioritySort, setPrioritySort] = useState(true);
   const [woTitle, setWoTitle] = useState("AC repair");
   const [woRoomId, setWoRoomId] = useState("rm-207");
   const [woCat, setWoCat] = useState<"ac" | "plumbing" | "electrical" | "furniture">("ac");
 
   const rooms = useFrontOfficeStore((s) => s.rooms);
   const stays = useFrontOfficeStore((s) => s.stays);
+  const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const maids = useOpsStore((s) => s.maids);
   const assignments = useOpsStore((s) => s.assignments);
@@ -49,7 +54,34 @@ export function HousekeepingPage() {
     [rooms],
   );
 
-  const visible = rooms.filter((r) => floorFilter === "all" || r.floor === floorFilter);
+  const arrivalRoomIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of stays) {
+      if (
+        s.roomId &&
+        s.checkIn === businessDate &&
+        (s.status === "confirmed" || s.status === "held")
+      ) {
+        ids.add(s.roomId);
+      }
+    }
+    return ids;
+  }, [stays, businessDate]);
+
+  const visible = useMemo(() => {
+    const filtered = rooms.filter((r) => floorFilter === "all" || r.floor === floorFilter);
+    if (!prioritySort) return filtered;
+    const rank = (r: (typeof filtered)[number]) => {
+      const arrival = arrivalRoomIds.has(r.id);
+      if (r.hkStatus === "dirty" && arrival) return 0;
+      if (r.hkStatus === "dirty") return 1;
+      if (arrival) return 2;
+      if (r.hkStatus === "occupied") return 3;
+      if (r.hkStatus === "clean" || r.hkStatus === "inspected") return 4;
+      return 5;
+    };
+    return [...filtered].sort((a, b) => rank(a) - rank(b));
+  }, [rooms, floorFilter, prioritySort, arrivalRoomIds]);
 
   const dirty = rooms.filter((r) => r.hkStatus === "dirty").length;
   const clean = rooms.filter((r) => r.hkStatus === "clean" || r.hkStatus === "inspected").length;
@@ -102,35 +134,47 @@ export function HousekeepingPage() {
               { id: "ooo", label: "OOO", swatch: "var(--hos-ink-3)" },
             ]}
           />
-          <Badge tone="default" className="border border-[var(--hos-primary)]">
-            Discrepancy Grid
-          </Badge>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setPrioritySort((v) => !v)}
+          >
+            {prioritySort ? "✓ Arrival Priority" : "Room Order"}
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => navigate("/print/hk")}
+          >
+            <Printer className="size-3.5" strokeWidth={2} />
+            Print HK Sheet
+          </Button>
         </div>
       }
     >
     <div className="flex flex-col gap-4">
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <KpiCard label="Dirty" value={dirty} delta="Needs service" />
-        <KpiCard label="Ready" value={clean} delta="Clean / Inspected" />
-        <KpiCard label="OOO" value={ooo} delta="Blocked inventory" />
-        <KpiCard label="Discrepancies" value={discrepancies.length} delta="FD ↔ HK" />
+        <KpiCard tile={4} label="Dirty" value={dirty} delta="Needs service" />
+        <KpiCard tile={2} label="Ready" value={clean} delta="Clean / Inspected" />
+        <KpiCard tile={3} label="OOO" value={ooo} delta="Blocked inventory" />
+        <KpiCard tile={1} label="Discrepancies" value={discrepancies.length} delta="FD ↔ HK" />
       </div>
 
-      <div className="relative flex flex-wrap gap-1 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-1 w-fit">
+      <div className="levena-seg-track relative flex w-fit flex-wrap gap-1 p-1">
         <button
           type="button"
           onClick={() => setFloorFilter("all")}
-          className="relative px-3 py-1.5 text-xs font-semibold"
+          className="relative rounded-[9px] px-3 py-1.5 text-[12px] font-semibold"
         >
           {floorFilter === "all" ? (
             <motion.span
               layoutId="hkFloorPill"
-              className="absolute inset-0 rounded-lg border border-[var(--hos-primary)]/30 bg-[var(--hos-primary)]/15"
+              className="levena-seg-thumb absolute inset-0"
               transition={{ type: "spring", stiffness: 500, damping: 35 }}
             />
           ) : null}
-          <span className={`relative z-10 ${floorFilter === "all" ? "text-[var(--hos-primary)]" : "text-[var(--hos-ink-2)]"}`}>
+          <span className={`relative z-10 ${floorFilter === "all" ? "text-[var(--hos-ink)]" : "text-[var(--hos-ink-3)]"}`}>
             All floors
           </span>
         </button>
@@ -139,16 +183,16 @@ export function HousekeepingPage() {
             key={f}
             type="button"
             onClick={() => setFloorFilter(f)}
-            className="relative px-3 py-1.5 text-xs font-semibold"
+            className="relative rounded-[9px] px-3 py-1.5 text-[12px] font-semibold"
           >
             {floorFilter === f ? (
               <motion.span
                 layoutId="hkFloorPill"
-                className="absolute inset-0 rounded-lg border border-[var(--hos-primary)]/30 bg-[var(--hos-primary)]/15"
+                className="levena-seg-thumb absolute inset-0"
                 transition={{ type: "spring", stiffness: 500, damping: 35 }}
               />
             ) : null}
-            <span className={`relative z-10 ${floorFilter === f ? "text-[var(--hos-primary)]" : "text-[var(--hos-ink-2)]"}`}>
+            <span className={`relative z-10 ${floorFilter === f ? "text-[var(--hos-ink)]" : "text-[var(--hos-ink-3)]"}`}>
               Floor {f}
             </span>
           </button>
@@ -193,10 +237,10 @@ export function HousekeepingPage() {
                   <button
                     key={st}
                     type="button"
-                    className={`hos-btn-tactile min-h-12 rounded-xl px-2 text-[11px] font-bold ${
+                    className={`hos-btn-tactile min-h-12 rounded-[11px] px-2 text-[11px] font-bold ${
                       r.hkStatus === st
-                        ? "bg-[var(--hos-primary)] text-white"
-                        : "border border-[var(--hos-glass-border)] bg-[var(--hos-surface)] text-[var(--hos-ink)]"
+                        ? "bg-[var(--hos-accent)] text-[var(--hos-accent-ink,#1f1603)] shadow-[var(--hos-accent-glow)]"
+                        : "border border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink)]"
                     }`}
                     onClick={() => {
                       start(() => {
@@ -220,6 +264,7 @@ export function HousekeepingPage() {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
             {visible.map((r) => {
               const stay = stays.find((s) => s.roomId === r.id && s.status === "checked_in");
+              const arrivalToday = arrivalRoomIds.has(r.id);
               const maidId = assignments[r.id];
               const maid = maids.find((m) => m.id === maidId);
               return (
@@ -231,7 +276,14 @@ export function HousekeepingPage() {
                     <strong className="text-lg tabular-nums">{r.number}</strong>
                     <span className="text-[9px] font-bold uppercase">{r.hkStatus}</span>
                   </div>
-                  <div className="mt-1 text-[10px] opacity-80">{r.typeCode}</div>
+                  <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                    <span className="opacity-80">{r.typeCode}</span>
+                    {arrivalToday ? (
+                      <span className="rounded-full bg-[var(--hos-accent)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--hos-accent-ink,#1f1603)]">
+                        Arrival
+                      </span>
+                    ) : null}
+                  </div>
                   {stay ? (
                     <button
                       type="button"

@@ -18,6 +18,7 @@ import {
   useCommercialStore,
   type Agent,
 } from "../lib/commercial-store";
+import { properAgentDirectory } from "@hos-v2/domain";
 import { buildPartneredAgentRows, type PartneredAgentRow } from "../lib/b2b-portfolio";
 import { DEMO_MOU_PROPERTY_ID, useMouStore } from "../lib/mou-store";
 import { usePartnerPortalStore } from "../lib/partner-portal-store";
@@ -50,7 +51,11 @@ function stayMatchesAgent(stay: Stay, agent: Agent): boolean {
 
 export function AgentsPage() {
   const [params, setParams] = useSearchParams();
-  const agents = useCommercialStore((s) => s.agents);
+  const vaultAgents = useCommercialStore((s) => s.agents);
+  const agents = useMemo(
+    () => properAgentDirectory(vaultAgents),
+    [vaultAgents],
+  );
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
   const season = useCommercialStore((s) => s.season);

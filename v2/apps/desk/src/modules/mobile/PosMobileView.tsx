@@ -13,6 +13,7 @@ import {
 } from "../../lib/fnb-store";
 import { useFrontOfficeStore } from "../../lib/front-office-store";
 import { printGuestCheck } from "../../lib/pos-thermal-print";
+import { filterPosScanItems, resolvePosScanHit } from "../../lib/pos-scan";
 import { TipPoolWidget } from "./TipPoolWidget";
 
 /** Phone POS — menu owns the screen; tables / tip / room charge live in sheets. */
@@ -29,6 +30,8 @@ export function PosMobileView() {
   const category = useFnbStore((s) => s.category);
   const setCategory = useFnbStore((s) => s.setCategory);
   const menu = useFnbStore((s) => s.menu);
+  const search = useFnbStore((s) => s.search);
+  const setSearch = useFnbStore((s) => s.setSearch);
   const cart = useFnbStore((s) => s.cart);
   const addToCart = useFnbStore((s) => s.addToCart);
   const bumpQty = useFnbStore((s) => s.bumpQty);
@@ -48,8 +51,8 @@ export function PosMobileView() {
   const inHouse = stays.filter((s) => s.status === "checked_in");
 
   const filteredMenu = useMemo(
-    () => menu.filter((m) => m.category === category),
-    [menu, category],
+    () => filterPosScanItems(menu, search, category),
+    [menu, category, search],
   );
 
   const roomHits = useMemo(() => {
@@ -130,6 +133,29 @@ export function PosMobileView() {
           <MoreHorizontal className="size-5" strokeWidth={2.25} />
         </button>
       </div>
+
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.currentTarget.blur();
+            setSearch("");
+          }
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const hit = resolvePosScanHit(menu, search);
+            if (!hit) return;
+            const res = addToCart(hit.id);
+            if (res && res.ok === false) toast.error(res.error);
+            else setSearch("");
+          }
+        }}
+        placeholder="Scan barcode or SKU (Enter)"
+        className="min-h-11 shrink-0 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 font-mono text-sm"
+        autoComplete="off"
+      />
 
       {/* Categories */}
       <div className="-mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

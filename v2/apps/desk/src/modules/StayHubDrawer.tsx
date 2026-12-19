@@ -1332,25 +1332,94 @@ export function StayHubDrawer() {
             ) : null}
 
             {/* Dual stream skim — group stays show agency TOTAL (all rooms) + this-room share */}
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--hos-line)] bg-[var(--hos-line)]">
+            {/* 5-Color Smart Readiness Strip — read status in 0.2s */}
+            {(() => {
+              const idReady = assertGuestIdDocument(stay.passportOrCid).ok;
+              const stayRoom = stay.roomId ? rooms.find((r) => r.id === stay.roomId) : undefined;
+              const personalDue = due > PERSONAL_CHECKOUT_GATE_BTN;
+              const roomIsDirty = stayRoom?.hkStatus === "dirty";
+              const roomLabel = !stay.roomNumber
+                ? "No room"
+                : roomIsDirty
+                  ? `Rm ${stay.roomNumber} · Dirty`
+                  : stayRoom?.hkStatus === "clean" || stayRoom?.hkStatus === "inspected"
+                    ? `Rm ${stay.roomNumber} · Clean`
+                    : `Rm ${stay.roomNumber}`;
+              const roomCls = !stay.roomNumber
+                ? "bg-[var(--hos-tile-1,#f7e5b2)] text-[var(--hos-accent-ink,#1f1603)]"
+                : roomIsDirty
+                  ? "bg-[var(--hos-tile-4,#f3dccf)] text-[var(--hos-ruby,#b3261b)]"
+                  : stayRoom?.hkStatus === "clean" || stayRoom?.hkStatus === "inspected"
+                    ? "bg-[var(--hos-tile-2,#dce8da)] text-[var(--hos-emerald,#17744a)]"
+                    : "bg-[var(--hos-tile-3,#d9e5f3)] text-[var(--hos-teal,#1f5bbd)]";
+              const statusCls =
+                stay.status === "checked_in"
+                  ? "bg-[var(--hos-tile-3,#d9e5f3)] text-[var(--hos-teal,#1f5bbd)]"
+                  : stay.status === "confirmed" || stay.status === "held"
+                    ? "bg-[var(--hos-tile-1,#f7e5b2)] text-[var(--hos-accent-ink,#1f1603)]"
+                    : "bg-[var(--hos-canvas-2)] text-[var(--hos-ink-3)]";
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusCls}`}>
+                    {stay.status.replace("_", " ")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab("controls")}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85 ${roomCls}`}
+                    title="Jump to Room & Controls"
+                  >
+                    {roomLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab("guests")}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85 ${
+                      idReady
+                        ? "bg-[var(--hos-tile-2,#dce8da)] text-[var(--hos-emerald,#17744a)]"
+                        : "bg-[var(--hos-tile-4,#f3dccf)] text-[var(--hos-ruby,#b3261b)]"
+                    }`}
+                    title="Jump to Guest ID / Passport"
+                  >
+                    {idReady ? "✓ ID Ready" : "Missing ID"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("streams");
+                      setStreamFocus("personal");
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85 ${
+                      personalDue
+                        ? "bg-[var(--hos-tile-4,#f3dccf)] text-[var(--hos-ruby,#b3261b)]"
+                        : "bg-[var(--hos-tile-2,#dce8da)] text-[var(--hos-emerald,#17744a)]"
+                    }`}
+                  >
+                    {personalDue ? `Guest Owes ${formatNu(due)}` : "✓ Guest Bill Clear"}
+                  </button>
+                </div>
+              );
+            })()}
+
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setTab("streams");
                   setStreamFocus("master");
                 }}
-                className={`px-2.5 py-1.5 text-left ${
+                className={`rounded-[14px] border px-3 py-2 text-left transition ${
                   streamFocus === "master" && tab === "streams"
-                    ? "bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))]"
-                    : "bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_5%,var(--hos-cell))]"
+                    ? "border-[var(--hos-teal,#1f5bbd)]/40 bg-[var(--hos-tile-3,#d9e5f3)] shadow-[var(--hos-card-shadow)]"
+                    : "border-[var(--hos-line)] bg-[var(--hos-tile-3,#d9e5f3)]/60 hover:bg-[var(--hos-tile-3,#d9e5f3)]"
                 }`}
               >
-                <div className="text-[9px] font-medium uppercase tracking-[0.06em] text-[var(--hos-ink-3)]">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.04em] text-[var(--hos-teal,#1f5bbd)]">
                   {stay.groupId
-                    ? `Agency · ${peers.length || 1} rooms`
-                    : "Agency · this room"}
+                    ? `Agent / Master · ${peers.length || 1} rm`
+                    : "Agent / Master (Later)"}
                 </div>
-                <div className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]">
+                <div className="font-mono text-[14px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]">
                   {formatNu(
                     stay.groupId && groupRollup
                       ? groupRollup.master
@@ -1358,7 +1427,7 @@ export function StayHubDrawer() {
                   )}
                 </div>
                 {stay.groupId && groupRollup ? (
-                  <div className="mt-0.5 font-mono text-[9px] tabular-nums text-[var(--hos-ink-3)]">
+                  <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
                     This room {formatNu(master?.balance ?? 0)}
                   </div>
                 ) : null}
@@ -1369,56 +1438,66 @@ export function StayHubDrawer() {
                   setTab("streams");
                   setStreamFocus("personal");
                 }}
-                className={`px-2.5 py-1.5 text-left ${
-                  streamFocus === "personal" && tab === "streams"
-                    ? "bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))]"
-                    : "bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_5%,var(--hos-cell))]"
+                className={`rounded-[14px] border px-3 py-2 text-left transition ${
+                  due > PERSONAL_CHECKOUT_GATE_BTN
+                    ? streamFocus === "personal" && tab === "streams"
+                      ? "border-[var(--hos-ruby,#b3261b)]/40 bg-[var(--hos-tile-4,#f3dccf)] shadow-[var(--hos-card-shadow)]"
+                      : "border-[var(--hos-line)] bg-[var(--hos-tile-4,#f3dccf)]/65 hover:bg-[var(--hos-tile-4,#f3dccf)]"
+                    : streamFocus === "personal" && tab === "streams"
+                      ? "border-[var(--hos-emerald,#17744a)]/40 bg-[var(--hos-tile-2,#dce8da)] shadow-[var(--hos-card-shadow)]"
+                      : "border-[var(--hos-line)] bg-[var(--hos-tile-2,#dce8da)]/65 hover:bg-[var(--hos-tile-2,#dce8da)]"
                 }`}
               >
-                <div className="text-[9px] font-medium uppercase tracking-[0.06em] text-[var(--hos-ink-3)]">
-                  {stay.groupId ? "Guest extras · room" : "Guest due"}
-                </div>
                 <div
-                  className={`font-mono text-[13px] font-semibold tabular-nums tracking-tight ${
-                    due > PERSONAL_CHECKOUT_GATE_BTN ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
+                  className={`text-[10px] font-semibold uppercase tracking-[0.04em] ${
+                    due > PERSONAL_CHECKOUT_GATE_BTN
+                      ? "text-[var(--hos-ruby,#b3261b)]"
+                      : "text-[var(--hos-emerald,#17744a)]"
                   }`}
                 >
-                  {formatNu(due)}
+                  {stay.groupId ? "Guest Pays · Room" : "Guest Pays Now"}
+                </div>
+                <div
+                  className={`font-mono text-[14px] font-semibold tabular-nums tracking-tight ${
+                    due > PERSONAL_CHECKOUT_GATE_BTN ? "text-[var(--hos-ruby,#b3261b)]" : "text-[var(--hos-emerald,#17744a)]"
+                  }`}
+                >
+                  {due > PERSONAL_CHECKOUT_GATE_BTN ? formatNu(due) : "Cleared"}
                 </div>
                 {stay.groupId && groupRollup && groupRollup.personal > PERSONAL_CHECKOUT_GATE_BTN ? (
-                  <div className="mt-0.5 font-mono text-[9px] tabular-nums text-[var(--hos-ink-3)]">
+                  <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
                     All rooms {formatNu(groupRollup.personal)}
                   </div>
                 ) : null}
               </button>
             </div>
 
-            <div className="relative flex gap-0.5 overflow-x-auto border-b border-[var(--hos-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="relative flex gap-1 overflow-x-auto border-b border-[var(--hos-line)] pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {tabs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
                   className={[
-                    "relative whitespace-nowrap px-2 py-1 text-[12px] font-medium transition-colors",
+                    "relative whitespace-nowrap px-2.5 py-2 text-[12.5px] font-semibold transition-colors",
                     tab === t.id
-                      ? "text-[var(--hos-primary)]"
+                      ? "text-[var(--hos-ink)]"
                       : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink-2)]",
                   ].join(" ")}
                 >
                   {t.label}
                   {t.id === "notes" && stay.notes ? (
-                    <span className="ml-1 inline-block size-1 rounded-full bg-[var(--hos-primary)]" />
+                    <span className="ml-1 inline-block size-1.5 rounded-full bg-[var(--hos-accent)]" />
                   ) : null}
                   {t.id === "group" && peers.length > 0 ? (
-                    <span className="ml-1 font-mono text-[10px] text-[var(--hos-ink-3)]">
+                    <span className="ml-1 rounded-full bg-[var(--hos-canvas-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--hos-ink-2)]">
                       {peers.length}
                     </span>
                   ) : null}
                   {tab === t.id ? (
                     <motion.span
                       layoutId="stayHubTabPill"
-                      className="absolute inset-x-1 -bottom-px h-0.5 rounded-full bg-[var(--hos-primary)]"
+                      className="absolute inset-x-1 -bottom-px h-[2.5px] rounded-full bg-[var(--hos-accent)]"
                       transition={{ type: "spring", stiffness: 480, damping: 34 }}
                     />
                   ) : null}

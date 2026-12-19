@@ -40,6 +40,7 @@ import {
   parseAttlogBody,
   pickShiftForPunch,
   quoteNight,
+  cleanAgentDisplayName,
 } from "@hos-v2/domain";
 import {
   closeDb,
@@ -741,7 +742,7 @@ app.get<{ Querystring: { propertyId?: string } }>(
         propertyId: parsed.data,
         agents: (agents ?? []).map((a) => ({
           id: a.id,
-          name: a.name,
+          name: cleanAgentDisplayName(a.name) || a.name,
           code: a.code,
           creditLimit: Number(a.credit_limit) || 0,
           creditHold: Boolean(a.credit_hold),

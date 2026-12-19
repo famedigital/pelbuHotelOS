@@ -1527,7 +1527,16 @@ registerCommand("night_audit.run", async (raw, ctx) => {
   const denied =
     assertPermission(ctx.actor, permission("night_audit", "run")) ??
     assertProperty(ctx.actor, input.propertyId);
-  if (denied) return denied;
+  if (denied) {
+    if (!denied.ok && denied.code === "FORBIDDEN") {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        error: `This login cannot close the day (role ${ctx.actor.role}). Night audit needs GM, owner, property admin, FO manager, or night auditor.`,
+      };
+    }
+    return denied;
+  }
 
   const prop = store.ensureDemoProperty(input.propertyId);
   const businessDate = prop.currentBusinessDate;

@@ -25,6 +25,10 @@ import {
   useCommercialStore,
 } from "../lib/commercial-store";
 import {
+  formatAgentPickerLabel,
+  properAgentDirectory,
+} from "@hos-v2/domain";
+import {
   normalizeRoomTypeCode,
   rateSheetTypeMeta,
   sellableTypeOptionsFromRooms,
@@ -182,6 +186,11 @@ export function FastBookModal() {
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const rooms = useFrontOfficeStore((s) => s.rooms);
   const agents = useCommercialStore((s) => s.agents);
+  const bookingAgents = useMemo(
+    () => properAgentDirectory(agents.filter((a) => a.active)),
+    [agents],
+  );
+  const [agentQuery, setAgentQuery] = useState("");
   const rateCards = useCommercialStore((s) => s.rateCards);
   const cells = useCommercialStore((s) => s.cells);
   const season = useCommercialStore((s) => s.season);
@@ -203,9 +212,14 @@ export function FastBookModal() {
     { key: string; typeCode: RoomTypeCode; roomId: string }[]
   >([{ key: "r0", typeCode: "deluxe_twin", roomId: "" }]);
   const [mealPlan, setMealPlan] = useState<MealPlan>("MAP");
-  const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id ?? "");
+  const [selectedAgentId, setSelectedAgentId] = useState(
+    bookingAgents[0]?.id ?? "",
+  );
   const [rateCardId, setRateCardId] = useState(
-    () => agents[0]?.rateCardId ?? rateCards.find((c) => c.code === "PUBLIC")?.id ?? "",
+    () =>
+      bookingAgents[0]?.rateCardId ??
+      rateCards.find((c) => c.code === "PUBLIC")?.id ??
+      "",
   );
   const [voucherNo, setVoucherNo] = useState("");
   const [asHold, setAsHold] = useState(false);
@@ -262,6 +276,15 @@ export function FastBookModal() {
       setUniformNightlyNet(0);
     }
   }, [open, prefill, businessDate]);
+
+  useEffect(() => {
+    if (!open || profile !== "agent") return;
+    if (bookingAgents.some((a) => a.id === selectedAgentId)) return;
+    const first = bookingAgents[0];
+    if (!first) return;
+    setSelectedAgentId(first.id);
+    setRateCardId(first.rateCardId);
+  }, [open, profile, bookingAgents, selectedAgentId]);
 
   /** Agent bookings always get the control; walk-in/corporate when 2+ rooms. */
   const showUniformRate = profile === "agent" || roomsCount >= 2;
@@ -497,7 +520,12 @@ export function FastBookModal() {
     setSubmitting(true);
     void (async () => {
       try {
-        const agent = agents.find((a) => a.id === selectedAgentId);
+        const agent = bookingAgents.find((a) => a.id === selectedAgentId);
+        if (profile === "agent" && !agent) {
+          toast.error("Select a tour operator");
+          setSubmitting(false);
+          return;
+        }
         const created = await createBooking({
           guestName,
           guestPhone,
@@ -680,7 +708,8 @@ export function FastBookModal() {
                       if (p.id === "agent") {
                         setUniformRate(true);
                         const ag =
-                          agents.find((a) => a.id === selectedAgentId) ?? agents[0];
+                          bookingAgents.find((a) => a.id === selectedAgentId) ??
+                          bookingAgents[0];
                         if (ag) {
                           setSelectedAgentId(ag.id);
                           setRateCardId(ag.rateCardId);
@@ -1076,30 +1105,55 @@ export function FastBookModal() {
                     <span className="text-[11px] font-semibold text-[var(--hos-ink)]">
                       Tour operator
                     </span>
-                    {agents.length === 0 ? (
+                    {bookingAgents.length === 0 ? (
                       <p className="m-0 rounded-xl border border-dashed border-[var(--hos-line)] px-3 py-2 text-[12px] text-[var(--hos-ink-3)]">
                         No agents hydrated — PIN into the live hotel so the partners
                         vault can load from Postgres.
                       </p>
                     ) : (
-                      <select
-                        value={selectedAgentId}
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          setSelectedAgentId(id);
-                          const ag = agents.find((a) => a.id === id);
-                          if (ag) setRateCardId(ag.rateCardId);
-                        }}
-                        className={fieldClass}
-                      >
-                        {[...agents]
-                          .sort((a, b) => a.name.localeCompare(b.name))
-                          .map((ag) => (
-                            <option key={ag.id} value={ag.id}>
-                              {ag.name} ({ag.code})
-                            </option>
-                          ))}
-                      </select>
+                      <div className="grid gap-1.5">
+                        <input
+                          type="search"
+                          value={agentQuery}
+                          onChange={(e) => setAgentQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.currentTarget.blur();
+                              setAgentQuery("");
+                            }
+                          }}
+                          placeholder="Search tour operator…"
+                          className={fieldClass}
+                          autoComplete="off"
+                        />
+                        <select
+                          value={selectedAgentId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setSelectedAgentId(id);
+                            const ag = bookingAgents.find((a) => a.id === id);
+                            if (ag) setRateCardId(ag.rateCardId);
+                          }}
+                          className={fieldClass}
+                          aria-label="Tour operator"
+                        >
+                          <option value="">Select tour operator…</option>
+                          {bookingAgents
+                            .filter((ag) => {
+                              const q = agentQuery.trim().toLowerCase();
+                              if (!q || ag.id === selectedAgentId) return true;
+                              return (
+                                ag.name.toLowerCase().includes(q) ||
+                                ag.code.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((ag) => (
+                              <option key={ag.id} value={ag.id}>
+                                {formatAgentPickerLabel(ag)}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
                     )}
                   </label>
                   <input

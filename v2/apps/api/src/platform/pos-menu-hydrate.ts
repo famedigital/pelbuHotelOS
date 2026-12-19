@@ -61,6 +61,7 @@ type V2MenuRow = {
   station: string | null;
   sell_size: string | null;
   inventory_sku_code: string | null;
+  barcode: string | null;
 };
 
 const SELL_SIZES = new Set(["pek", "bottle", "single", "case"]);
@@ -98,7 +99,7 @@ export async function hydratePosMenuFromPublicDb(
   try {
     const v2rows = (await queryRaw(
       `SELECT id::text AS id, name, category, net_price, outlet_id::text AS outlet_id, active,
-              station, sell_size, inventory_sku_code
+              station, sell_size, inventory_sku_code, barcode
        FROM v2.menu_items
        WHERE property_id = ${sqlLit(propertyId)}
          AND coalesce(active, true) = true
@@ -121,6 +122,7 @@ export async function hydratePosMenuFromPublicDb(
           eightySixed: r.active === false,
           sellSize: mapSellSize(r.sell_size),
           inventorySkuCode: r.inventory_sku_code?.trim() || null,
+          barcode: r.barcode?.trim() || null,
         };
       });
       store.replacePosMenu(propertyId, mapped);

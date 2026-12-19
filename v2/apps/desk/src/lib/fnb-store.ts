@@ -223,6 +223,8 @@ export type MenuItem = {
   /** Bar pour packs — pek drains pour ml; bottle drains full bottle. */
   sellSize?: "pek" | "bottle" | "single" | "case";
   inventorySkuId?: string;
+  inventorySkuCode?: string;
+  barcode?: string;
   bottleSizeMl?: number;
   pourMl?: number;
 };
@@ -874,6 +876,7 @@ export const useFnbStore = create<FnbState>((set, get) => ({
         eightySixed?: boolean;
         sellSize?: "pek" | "bottle" | "single" | "case" | null;
         inventorySkuCode?: string | null;
+        barcode?: string | null;
       }[],
     ) => {
       const localById = new Map(MENU.map((m) => [m.id, m]));
@@ -902,6 +905,8 @@ export const useFnbStore = create<FnbState>((set, get) => ({
             alcoholAbv: local?.alcoholAbv,
             sellSize: sellSize || undefined,
             inventorySkuId: sku?.id ?? local?.inventorySkuId,
+            inventorySkuCode: code || local?.inventorySkuCode,
+            barcode: (m.barcode ?? local?.barcode ?? "").trim() || undefined,
             bottleSizeMl: sku?.bottleSizeMl ?? local?.bottleSizeMl,
             pourMl: sku?.standardPourMl ?? local?.pourMl,
           };
@@ -928,6 +933,9 @@ export const useFnbStore = create<FnbState>((set, get) => ({
           station: string;
           netPrice: number;
           eightySixed: boolean;
+          sellSize?: "pek" | "bottle" | "single" | "case" | null;
+          inventorySkuCode?: string | null;
+          barcode?: string | null;
         }[];
         shift: PosShift | null;
       }>(`/v1/pos/catalog?propertyId=${sessionPropertyId()}`);

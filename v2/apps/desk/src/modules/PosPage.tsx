@@ -32,6 +32,7 @@ import { useFrontOfficeStore } from "../lib/front-office-store";
 import { useInventoryStore } from "../lib/inventory-store";
 import { DEFAULT_PEK_ML, formatMenuStockLabel } from "@hos-v2/domain";
 import { printGuestCheck } from "../lib/pos-thermal-print";
+import { filterPosScanItems, resolvePosScanHit } from "../lib/pos-scan";
 import { EndOfShiftBriefing } from "../components/EndOfShiftBriefing";
 import { PosMobileView } from "./mobile/PosMobileView";
 import { PosTabletView } from "./mobile/PosTabletView";
@@ -118,18 +119,29 @@ export function PosPage() {
   const invSkus = useInventoryStore((s) => s.skus);
   const inHouse = stays.filter((s) => s.status === "checked_in" && s.roomNumber);
 
-  const items = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return menu.filter((m) => {
-      if (m.category !== category) return false;
-      if (!q) return true;
-      return (
-        m.name.toLowerCase().includes(q) ||
-        m.dietary.some((d) => DIET_LABEL[d].toLowerCase().includes(q)) ||
-        (m.portion ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [menu, category, search]);
+  const items = useMemo(
+    () => filterPosScanItems(menu, search, category),
+    [menu, category, search],
+  );
+  const scanHits = useMemo(
+    () => (search.trim() ? items.slice(0, 8) : []),
+    [items, search],
+  );
+
+  const ringScanHit = (query: string) => {
+    const hit = resolvePosScanHit(menu, query);
+    if (!hit) {
+      toast.error("No product for that scan");
+      return;
+    }
+    if (!shiftOpen) {
+      toast.error("Open shift first");
+      return;
+    }
+    const res = addToCart(hit.id);
+    if (res && res.ok === false) toast.error(res.error);
+    else setSearch("");
+  };
 
   const totals = getCartTotals(cart);
   const selectedStay = inHouse.find((s) => s.id === selectedStayId) ?? null;
@@ -290,7 +302,7 @@ export function PosPage() {
   return (
     <ModuleFrame
       fill
-      title="Touch POS"
+      title="POS Counter"
       description={`${tableLabel} · ${lineCount} pcs · ${formatNu(totals.total)}`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
@@ -498,13 +510,64 @@ export function PosPage() {
               onChange={setCategory}
               items={CATEGORIES.map((c) => ({ id: c.id, label: c.label }))}
             />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search menu…"
-              className="shrink-0 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2.5 text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
-            />
+            <div className="relative shrink-0">
+              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
+                Scan
+              </label>
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.currentTarget.blur();
+                    setSearch("");
+                  }
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    ringScanHit(search);
+                  }
+                }}
+                placeholder="Scan barcode or SKU (Enter)"
+                className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2.5 font-mono text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
+                autoFocus
+                autoComplete="off"
+                data-testid="pos-barcode"
+              />
+              {scanHits.length > 0 ? (
+                <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-lg">
+                  {scanHits.map((hit) => (
+                    <li key={hit.id}>
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--hos-canvas)]"
+                        onClick={() => {
+                          if (!shiftOpen) {
+                            toast.error("Open shift first");
+                            return;
+                          }
+                          const res = addToCart(hit.id);
+                          if (res && res.ok === false) toast.error(res.error);
+                          else setSearch("");
+                        }}
+                      >
+                        <span className="min-w-0 truncate font-semibold text-[var(--hos-ink)]">
+                          {hit.name}
+                          {hit.barcode ? (
+                            <span className="ml-2 font-mono text-[10px] text-[var(--hos-ink-3)]">
+                              {hit.barcode}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 tabular-nums font-bold">
+                          {formatNu(hit.netPrice)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
             {!shiftOpen ? (
               <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--hos-warning,#F59E0B)]/40 bg-[var(--hos-warning,#F59E0B)]/10 px-3 py-2">
                 <p className="text-xs font-medium text-[var(--hos-ink)]">
@@ -532,10 +595,36 @@ export function PosPage() {
                 </Button>
               </div>
             ) : null}
+            {cart.length > 0 ? (
+              <div className="hos-scrollbar-slim max-h-[34%] shrink-0 overflow-auto rounded-lg border border-[var(--hos-line)]">
+                <table className="w-full text-left text-xs" data-testid="pos-scan-lines">
+                  <thead className="sticky top-0 bg-[var(--hos-cell)] text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
+                    <tr>
+                      <th className="px-2 py-1.5">Item</th>
+                      <th className="px-2 py-1.5 text-right">Qty</th>
+                      <th className="px-2 py-1.5 text-right">Rate</th>
+                      <th className="px-2 py-1.5 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cart.map((line) => (
+                      <tr key={line.key} className="border-t border-[var(--hos-line)] bg-[var(--hos-canvas)]">
+                        <td className="px-2 py-1.5 font-semibold text-[var(--hos-ink)]">{line.name}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{line.qty}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{formatNu(line.netUnit)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums font-bold">
+                          {formatNu(line.netUnit * line.qty)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
             {items.length === 0 ? (
               <EmptyState
                 title="No items"
-                description="Try another category or clear search. If every tab is empty, refresh after opening a shift."
+                description="Scan a barcode or pick another category. If every tab is empty, refresh after opening a shift."
                 action={
                   <Button size="sm" variant="secondary" onClick={() => setSearch("")}>
                     Clear search

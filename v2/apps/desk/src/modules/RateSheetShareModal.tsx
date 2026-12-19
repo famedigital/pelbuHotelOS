@@ -7,6 +7,7 @@ import {
   type MealPlan,
   type Season,
 } from "../lib/commercial-store";
+import { formatAgentPickerLabel, properAgentDirectory } from "@hos-v2/domain";
 import { getPropertyBrand } from "../lib/property-brand";
 import {
   absoluteShareUrl,
@@ -60,7 +61,7 @@ export function RateSheetShareModal({
     setMouCodeHint("");
   }, [open, initialAudience, initialAgentId, agents]);
 
-  const mouAgents = agents.filter((a) => a.active);
+  const mouAgents = properAgentDirectory(agents.filter((a) => a.active));
   const selectedAgent = mouAgents.find((a) => a.id === agentId) ?? mouAgents[0];
   const agentCard = rateCardById(activeCards, selectedAgent?.rateCardId);
 
@@ -298,7 +299,7 @@ export function RateSheetShareModal({
                 const card = rateCardById(activeCards, a.rateCardId);
                 return (
                   <option key={a.id} value={a.id}>
-                    {a.code} · {a.name} → {card?.code ?? "NO CARD"}
+                    {formatAgentPickerLabel(a)} → {card?.code ?? "NO CARD"}
                   </option>
                 );
               })}

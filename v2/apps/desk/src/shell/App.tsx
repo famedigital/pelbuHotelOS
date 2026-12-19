@@ -80,6 +80,7 @@ import {
   Button,
   CommandPalette,
   CurrencyCell,
+  InnoraLoader,
   InnoraLogo,
   KeycapBadge,
   LedBeacon,
@@ -90,7 +91,7 @@ import {
   type CommandItem,
 } from "@hos-v2/ui";
 import { ModuleIcon } from "./module-icons";
-import { openPosTillTab, posTillHref } from "../lib/open-pos-till";
+import { openPosTillTab, posTillHref, writePosTabHandoff } from "../lib/open-pos-till";
 import {
   stayOnDate,
   useFrontOfficeStore,
@@ -337,14 +338,7 @@ const PrintStudioPage = lazy(() =>
 );
 
 function RouteFallback() {
-  return (
-    <div className="flex min-h-[40vh] items-center justify-center">
-      <div className="hos-glass-card flex items-center gap-2 rounded-full px-4 py-2 text-xs text-[var(--hos-ink-3)]">
-        <span className="hos-live-dot" data-status="connecting" aria-hidden />
-        Loading module…
-      </div>
-    </div>
-  );
+  return <InnoraLoader label="Loading module…" hint="Syncing live property view" />;
 }
 
 const TITLE: Record<string, string> = {
@@ -359,7 +353,7 @@ const TITLE: Record<string, string> = {
   laundry: "Laundry",
   floormap: "Floor Map",
   pos: "POS",
-  menu: "Menu",
+  menu: "Products",
   tables: "Tables",
   standees: "Standees",
   kds: "KDS",
@@ -373,8 +367,8 @@ const TITLE: Record<string, string> = {
   registry: "Guides & Fleet",
   finance: "Finance",
   gst: "GST",
-  purchases: "Purchases",
-  stock: "Stock",
+  purchases: "Purchase bills",
+  stock: "Stock lots",
   "stock-add": "Add items",
   "new-spirit": "New spirit",
   "bank-recon": "Bank recon",
@@ -896,8 +890,8 @@ export function App() {
       },
       {
         id: "menu",
-        label: "Menu catalog",
-        hint: "F&B",
+        label: "Products",
+        hint: "F&B · barcode · cost · stock",
         group: "F&B",
         onSelect: () => navigate("/menu"),
       },
@@ -1314,13 +1308,14 @@ export function App() {
                         key={id}
                         href={posTillHref()}
                         target="_blank"
-                        rel="noopener noreferrer"
+                        rel="opener"
                         title="POS · opens full-screen till in a new tab"
                         className={[
                           "relative mb-0.5 flex h-10 items-center truncate rounded-[14px] text-[13.5px] font-semibold transition-colors",
                           railCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
                           "text-[var(--hos-ink-2)] hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]",
                         ].join(" ")}
+                        onPointerDown={() => writePosTabHandoff()}
                         onClick={(e) => {
                           e.preventDefault();
                           openPosTillTab();

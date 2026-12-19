@@ -126,6 +126,7 @@ export function PurchasesPage() {
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
   const [filterSupplier, setFilterSupplier] = useState("");
+  const [filterBill, setFilterBill] = useState("");
   const [filterCategory, setFilterCategory] = useState<PurchaseCategoryId | "all">("all");
 
   const [billNo, setBillNo] = useState("");
@@ -259,6 +260,15 @@ export function PurchasesPage() {
       list = list.filter((p) =>
         p.supplierName.toLowerCase().includes(filterSupplier.trim().toLowerCase()),
       );
+    if (filterBill.trim()) {
+      const needle = filterBill.trim().toLowerCase();
+      list = list.filter(
+        (p) =>
+          p.billNo.toLowerCase().includes(needle) ||
+          p.journalNo.toLowerCase().includes(needle) ||
+          p.supplierName.toLowerCase().includes(needle),
+      );
+    }
     if (filterDateFrom)
       list = list.filter((p) => p.billDate >= filterDateFrom);
     if (filterDateTo) list = list.filter((p) => p.billDate <= filterDateTo);
@@ -268,6 +278,7 @@ export function PurchasesPage() {
     filter,
     filterCategory,
     filterSupplier,
+    filterBill,
     filterDateFrom,
     filterDateTo,
   ]);
@@ -314,8 +325,8 @@ export function PurchasesPage() {
 
   return (
     <ModuleFrame
-      title="Purchases"
-      description="Centenary market float · AP journal · till-synced cash bills"
+      title="Purchase bills"
+      description="Gokora-style purchase register · supplier bills · GRN into stock · AP"
       eyebrow="Procurement · Bhutan GST"
       actions={
         <>
@@ -357,7 +368,7 @@ export function PurchasesPage() {
             </span>
             <div>
               <strong className="block text-sm font-extrabold tracking-tight text-[var(--hos-ink)]">
-                Purchase ledger cockpit
+                Purchase bills
               </strong>
               <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
                 Supplier bills · CFM float · dual-axis ledgers
@@ -447,6 +458,22 @@ export function PurchasesPage() {
                 />
               </label>
               <label className="grid gap-1 text-[10px] font-medium lg:col-span-2">
+                Search bill / supplier
+                <input
+                  type="search"
+                  value={filterBill}
+                  onChange={(e) => setFilterBill(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.currentTarget.blur();
+                      setFilterBill("");
+                    }
+                  }}
+                  placeholder="Bill no, journal, supplier…"
+                  className={fieldClass()}
+                />
+              </label>
+              <label className="grid gap-1 text-[10px] font-medium">
                 Supplier contains
                 <input
                   value={filterSupplier}
@@ -1285,6 +1312,8 @@ function PurchaseBillsTable({
     billDate: string;
     supplierName: string;
     category: PurchaseCategoryId;
+    taxableBtn: number;
+    gstBtn: number;
     grandTotalBtn: number;
     paymentMode: PurchasePaymentMode;
     journalNo: string;
@@ -1311,6 +1340,8 @@ function PurchaseBillsTable({
               <th className="px-3 py-2.5">Date</th>
               <th className="px-3 py-2.5">Supplier</th>
               <th className="px-3 py-2.5">Category</th>
+              <th className="px-3 py-2.5 text-right">Taxable</th>
+              <th className="px-3 py-2.5 text-right">GST</th>
               <th className="px-3 py-2.5 text-right">G.total</th>
               <th className="px-3 py-2.5">Pay</th>
               <th className="px-3 py-2.5">Jrno</th>
@@ -1326,6 +1357,12 @@ function PurchaseBillsTable({
                 <td className="px-3 py-2.5">{p.supplierName}</td>
                 <td className="px-3 py-2.5">
                   <Badge tone="muted">{purchaseCategoryLabel(p.category)}</Badge>
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                  {formatNu(p.taxableBtn)}
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                  {formatNu(p.gstBtn)}
                 </td>
                 <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums">
                   {formatNu(p.grandTotalBtn)}

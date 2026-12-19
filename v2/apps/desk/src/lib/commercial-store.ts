@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { cleanAgentDisplayName } from "@hos-v2/domain";
 import { setPropertyTaxPolicy } from "./property-tax-policy";
 
 export type MealPlan = "EP" | "CP" | "MAP" | "AP";
@@ -615,7 +616,7 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
         }
         return {
           id: row.id,
-          name: row.name,
+          name: cleanAgentDisplayName(row.name) || row.name,
           code: row.code,
           contact: row.contact || prev?.contact || "",
           creditLimit: row.creditLimit,

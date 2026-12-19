@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { SIDEBAR_GROUPS, springButter, springPress } from "@hos-v2/ui";
 import { ModuleIcon } from "./module-icons";
-import { openPosTillTab, posTillHref } from "../lib/open-pos-till";
+import { openPosTillTab, posTillHref, writePosTabHandoff } from "../lib/open-pos-till";
 
 const TITLE: Record<string, string> = {
   desk: "Desk",
@@ -91,9 +91,10 @@ export function MobileNav({ moreOpen, onMoreOpenChange }: MobileNavProps) {
                 key={id}
                 href={posTillHref()}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="opener"
                 aria-label="POS · new tab"
                 className="hos-dock-tab relative z-10 flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-medium tracking-normal text-[var(--hos-ink-3)]"
+                onPointerDown={() => writePosTabHandoff()}
                 onClick={(e) => {
                   e.preventDefault();
                   openPosTillTab();
