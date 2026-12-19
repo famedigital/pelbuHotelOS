@@ -100,6 +100,8 @@ scripts/cutover/_xlsx-*
 scripts/cutover/_reservation-*
 v2/apps/api/_uat-*.json
 v2/apps/api/_uat-*.mjs
+v2/packages/db/_tmp*
+v2/packages/db/_uat*
 .hos-v2-deploy.lock
 tmp-deploy/
 v2/apps/desk/test-results/
