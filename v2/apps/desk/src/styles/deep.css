@@ -28,16 +28,19 @@
 
 .tabs button {
   border: 1px solid var(--hos-line);
-  background: var(--hos-cell);
-  border-radius: 8px;
-  padding: 0.4rem 0.7rem;
+  background: var(--hos-canvas-2);
+  border-radius: 9px;
+  padding: 0.42rem 0.78rem;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
   color: var(--hos-ink-2);
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .tabs button.active {
-  background: rgba(37, 99, 235, 0.12);
-  color: var(--hos-primary);
+  background: var(--hos-accent, #f2b01e);
+  color: var(--hos-accent-ink, #1f1603);
   border-color: transparent;
 }
 
@@ -78,4 +81,26 @@ table.data th {
 
 .alert {
   padding: 0.65rem 0.85rem;
+}
+
+/* —— Levena Urbanist Base Typography & Surface Override —— */
+html,
+body,
+#root {
+  font-family:
+    "Urbanist",
+    Figtree,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif !important;
+  font-variant-numeric: tabular-nums;
+  background: var(--hos-canvas, #f2f2f1);
+  color: var(--hos-ink, #19191a);
+  -webkit-font-smoothing: antialiased;
+}
+
+.hos-glass-shell {
+  background: var(--hos-canvas, #f2f2f1) !important;
 }

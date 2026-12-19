@@ -75,11 +75,11 @@ pnpm cutover:go-no-go                      # HOLD until manual □s + e2e green;
 pnpm --filter @hos-v2/desk test:e2e:fo     # needs API :4200 + desk :5174 (reuses if up)
 ```
 
-### Next execution (continue deep, not hollow)
+### Next execution (FO recovery freeze — see [FO-RECOVERY-FREEZE.md](./FO-RECOVERY-FREEZE.md))
 
-1. Expand Playwright §5.1 agent group / §5.3 POS / §5.4 cancel; keep §5.2+§5.5 green on CI
-2. Shadow diffs + finish CUTOVER manual □s (do **not** set `V2_DESK_CUTOVER` until green)
-3. Dense Wave A UI against real PG queries; Wave B assign with row locks under load
-4. Realtime outbox → desk folio delta after POS room charge (boot hydrate + REST enrich already land lines)
+1. FO money loop on Coolify `desk-v2`: create → edit rate → cancel persist → CI → folio → tax INV API → CO
+2. High Contrast default for old hotel LCDs; FO phone only (Reservations / Fast Book / StayHub / StayView)
+3. Keep §5.2+§5.5 green; expand cancel / fiscal UI e2e when Phase 2 heals land
+4. Do **not** set `V2_DESK_CUTOVER` until go/no-go; freeze Travel Agent / guide / POS redesign / Wave C–H
 
 Doctrine: every PR cites a [SOURCE-MAP](./SOURCE-MAP.md) row. Never port Wave snapshot/RAM money. **Never flip `V2_DESK_CUTOVER` until CUTOVER go/no-go is green.**

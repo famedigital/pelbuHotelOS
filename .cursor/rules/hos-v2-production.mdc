@@ -1,0 +1,30 @@
+---
+description: Production desk and API are Hotel OS v2 (hos-v2-desk / hos-v2-api) — not v1/web
+alwaysApply: true
+---
+
+# Production = Hotel OS `v2/`
+
+- **Live desk UI** = **`hos-v2-desk`** (Vite SPA on `https://desk.innorahotel.com`, local dev `:5174`).
+- **Live API** = **`hos-v2-api`** (Fastify, local dev `:4200`).
+- **Public web** = **`hos-v2-web`** (`https://innorahotel.com`).
+- **`v1/web/`** is the **frozen archive** (and root legacy `apps/*` / Wave packages are not the ship path). Do not extend `v1/web/` or assume redeploying it updates production desk flows (front office, StayView, StayHub, POS/KOT, Hermes Telegram, PIN gateway, partner portal).
+
+## Before and after any `v2/` ship
+
+1. Run local gates first:
+   ```bash
+   pnpm typecheck:v2
+   pnpm --dir v2 test
+   ```
+   (Plus `pnpm --dir v2 test:e2e:fo` when FO money paths changed.)
+2. Push `main` and deploy via Coolify (or the repository's tarball/SSH workflow when droplet HTTPS git has no deploy key).
+3. Never flip `V2_DESK_CUTOVER` without `pnpm --dir v2 cutover:go-no-go` green and explicit approval.
+
+**Multi-agent:** one deploy at a time — see `hos-v2-deploy-lock.mdc`. Wait for an in-flight deploy or take over explicitly to ship the latest tree. Never run parallel `scp`/builds.
+
+Hard-refresh `https://desk.innorahotel.com` after a `hos-v2-desk` deploy (new Vite asset hashes). Local `:5174` / `:4200` alone do **not** prove production is updated.
+
+## Canon
+
+- `AGENTS.md` · `docs/v2/ENTERPRISE-SPEC.md` · `docs/v2/IMPLEMENTATION.md` · `docs/v2/CUTOVER.md`

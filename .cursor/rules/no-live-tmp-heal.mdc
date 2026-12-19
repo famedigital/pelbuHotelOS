@@ -1,0 +1,10 @@
+---
+description: Refuse new live-hotel _tmp heal scripts — use product desks and atomic RPCs
+alwaysApply: true
+---
+
+# No live `_tmp` heals
+
+- Do not add `scripts/_tmp-*.mjs` (or ad-hoc SQL scripts under `scripts/cutover/`) that mutate live hotel bookings, folios, invoices, stock, purchases, or POS sales.
+- Heal via the proper product desk or atomic Fastify/Postgres RPC: reversal/credit notes (`voidFolioLineWithReversal`), stock journal/reconcile, or purchase undo gates.
+- Backup and confirm first (`live-hotel-data-ops.mdc`). Never wipe sales, folios, or invoices to fix closing stock or balances.

@@ -31,7 +31,7 @@ export type BudgetLine = {
 
 export type TripStaySlice = {
   id: string;
-  propertyId: string;
+  propertyId: string | null;
   propertyName: string;
   roomTypeName: string;
   roomNumbers: string[];
@@ -39,6 +39,11 @@ export type TripStaySlice = {
   checkOut: string;
   mealPlan: "EP" | "CP" | "MAP" | "AP" | string;
   nightlyNetRateChh: number | null;
+  source?: string;
+  holdStatus?: string;
+  confirmationNo?: string | null;
+  dzongkhag?: string | null;
+  roomsCount?: number;
 };
 
 export type TripDaySlice = {

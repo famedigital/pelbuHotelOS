@@ -106,7 +106,7 @@ export function StaySheet({
               </div>
               <Drawer.Close
                 aria-label="Close StayHub"
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[var(--hos-ink-3)] hover:bg-[color-mix(in_srgb,var(--hos-ink)_8%,transparent)] hover:text-[var(--hos-ink)]"
+                className="inline-flex size-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--hos-ink-3)] hover:bg-[color-mix(in_srgb,var(--hos-ink)_8%,transparent)] hover:text-[var(--hos-ink)]"
               >
                 <span className="text-[18px] leading-none" aria-hidden>
                   ×

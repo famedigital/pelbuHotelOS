@@ -11,8 +11,23 @@ export type Db = ReturnType<typeof createDb>;
 let singleton: Db | null = null;
 let sqlClient: ReturnType<typeof postgres> | null = null;
 
+function stripQuotes(raw: string): string {
+  const s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
 export function getDatabaseUrl(): string | undefined {
-  const url = process.env.DATABASE_URL?.trim();
+  const internal = process.env.SUPABASE_INTERNAL_URL;
+  if (internal) {
+    const url = stripQuotes(internal);
+    if (url) return url;
+  }
+  const raw = process.env.DATABASE_URL;
+  if (!raw) return undefined;
+  const url = stripQuotes(raw);
   return url || undefined;
 }
 
@@ -47,12 +62,47 @@ export function requireDb(): RequireDbResult {
   return { ok: true, db: singleton };
 }
 
-/** Raw SQL runner for ADR-001 public.bookings guard. */
+/** Raw SQL runner for ADR-001 public.bookings guard and legacy queries. */
 export async function queryRaw(sqlText: string): Promise<unknown> {
   if (!sqlClient) {
     throw new Error("DATABASE_REQUIRED");
   }
   return sqlClient.unsafe(sqlText);
+}
+
+/** Parameterized SQL runner ($1, $2, ...) — preferred over string interpolation. */
+export async function queryParams<T = Record<string, unknown>>(
+  sqlText: string,
+  params: ReadonlyArray<unknown> = [],
+): Promise<T[]> {
+  if (!sqlClient) {
+    throw new Error("DATABASE_REQUIRED");
+  }
+  return (await sqlClient.unsafe(sqlText, params as never[])) as T[];
+}
+
+export type TxQueryFn = <T = Record<string, unknown>>(
+  sqlText: string,
+  params?: ReadonlyArray<unknown>,
+) => Promise<T[]>;
+
+/** Execute a callback inside a single atomic PostgreSQL transaction. */
+export async function withSqlTransaction<R>(fn: (txQuery: TxQueryFn) => Promise<R>): Promise<R> {
+  if (!sqlClient) {
+    throw new Error("DATABASE_REQUIRED");
+  }
+  return (await sqlClient.begin(async (tx) => {
+    const run: TxQueryFn = async <T = Record<string, unknown>>(
+      sqlText: string,
+      params: ReadonlyArray<unknown> = [],
+    ) => {
+      return (await (tx as unknown as typeof sqlClient & { unsafe: Function }).unsafe(
+        sqlText,
+        params as never[],
+      )) as T[];
+    };
+    return fn(run);
+  })) as R;
 }
 
 export async function closeDb(): Promise<void> {

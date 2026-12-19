@@ -21,7 +21,7 @@ function hkTone(s: HkStatus) {
     return "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300";
   if (s === "dirty") return "bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300";
   if (s === "ooo") return "bg-slate-500/20 border-slate-500/40 text-slate-600 dark:text-slate-300";
-  return "bg-blue-500/15 border-blue-500/40 text-blue-700 dark:text-blue-300";
+  return "bg-[color-mix(in_srgb,var(--hos-teal)_15%,transparent)] border-[color-mix(in_srgb,var(--hos-teal)_40%,transparent)] text-[var(--hos-teal)]";
 }
 
 export function HousekeepingPage() {

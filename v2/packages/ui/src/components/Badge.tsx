@@ -3,20 +3,20 @@ import type { HTMLAttributes } from "react";
 import { cn } from "../lib/cn.js";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em]",
+  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-[0.01em]",
   {
     variants: {
       tone: {
         default:
-          "border-[color-mix(in_srgb,var(--hos-primary)_45%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_18%,transparent)] text-[var(--hos-primary)]",
-        vip: "border-[color-mix(in_srgb,var(--hos-brass)_55%,transparent)] bg-[color-mix(in_srgb,var(--hos-brass)_22%,transparent)] text-[var(--hos-brass-ink)]",
+          "border-transparent bg-[var(--hos-tile-1,#f7e5b2)] text-[var(--hos-accent-ink,#1f1603)]",
+        vip: "border-transparent bg-[var(--hos-accent,#f2b01e)] text-[var(--hos-accent-ink,#1f1603)]",
         success:
-          "border-[color-mix(in_srgb,var(--hos-emerald)_50%,transparent)] bg-[color-mix(in_srgb,var(--hos-emerald)_18%,transparent)] text-[var(--hos-emerald)]",
+          "border-transparent bg-[var(--hos-tile-2,#dce8da)] text-[var(--hos-emerald)]",
         danger:
-          "border-[color-mix(in_srgb,var(--hos-ruby)_50%,transparent)] bg-[color-mix(in_srgb,var(--hos-ruby)_18%,transparent)] text-[var(--hos-ruby)]",
+          "border-transparent bg-[var(--hos-tile-4,#f3dccf)] text-[var(--hos-ruby)]",
         muted:
-          "border-[var(--hos-line)] bg-[rgba(15,23,42,0.06)] text-[var(--hos-ink-2)]",
-        teal: "border-[color-mix(in_srgb,var(--hos-teal)_50%,transparent)] bg-[color-mix(in_srgb,var(--hos-teal)_18%,transparent)] text-[var(--hos-teal)]",
+          "border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)]",
+        teal: "border-transparent bg-[var(--hos-tile-3,#d9e5f3)] text-[var(--hos-teal)]",
       },
     },
     defaultVariants: { tone: "default" },

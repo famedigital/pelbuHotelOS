@@ -30,11 +30,11 @@ const DEPTS = [
   },
   {
     code: "DEPT-FO",
-    name: "Front Office",
-    deskRole: "fo",
+    name: "Karma Dorji",
+    deskRole: "owner",
     home: "/desk",
     pin: "1111",
-    role: "fo",
+    role: "owner",
   },
   {
     code: "DEPT-FNB",

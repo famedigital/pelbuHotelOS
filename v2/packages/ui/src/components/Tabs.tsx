@@ -47,7 +47,7 @@ export function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        "hos-glass-card inline-flex flex-wrap items-center gap-1 p-1",
+        "levena-seg-track inline-flex flex-wrap items-center gap-1 p-1",
         className,
       )}
       {...props}
@@ -69,10 +69,10 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       value={value}
       className={cn(
-        "relative rounded-[8px] px-3 py-1.5 text-sm font-medium text-[var(--hos-ink-2)] transition-colors",
-        "data-[state=active]:text-[var(--hos-primary)]",
-        !ctx.morph && "data-[state=active]:bg-[rgba(37,99,235,0.12)]",
-        "hover:text-[var(--hos-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hos-primary)]",
+        "relative rounded-[9px] px-3 py-1.5 text-[13px] font-semibold text-[var(--hos-ink-3)] transition-colors",
+        "data-[state=active]:text-[var(--hos-ink)]",
+        !ctx.morph && "data-[state=active]:bg-[var(--hos-cell)] data-[state=active]:shadow-sm",
+        "hover:text-[var(--hos-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hos-accent)]",
         className,
       )}
       {...props}
@@ -80,7 +80,7 @@ export function TabsTrigger({
       {active ? (
         <motion.span
           layoutId={ctx.glowId}
-          className="absolute inset-0 rounded-[8px] border border-[var(--hos-primary)]/30 bg-[rgba(37,99,235,0.12)]"
+          className="levena-seg-thumb absolute inset-0"
           transition={
             reduce
               ? { duration: 0 }

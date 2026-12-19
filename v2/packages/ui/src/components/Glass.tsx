@@ -43,14 +43,13 @@ export function GlassPanel({ className, children, as: Tag = "div", ...rest }: Gl
   );
 }
 
-/** Elevated floating sheet / modal chrome. */
+/** Elevated floating sheet / modal chrome — crisp paper surface. */
 export function GlassElevated({ className, children, as: Tag = "div", ...rest }: GlassProps) {
   return (
     <Tag
       className={cn(
-        "hos-surface-glass rounded-[var(--hos-radius-lg)] [transform:translateZ(0)]",
+        "rounded-[var(--hos-radius-lg,18px)] border border-[var(--hos-line)] bg-[var(--hos-cell)] [transform:translateZ(0)]",
         "shadow-[var(--hos-elevated-shadow)]",
-        "backdrop-blur-[28px]",
         className,
       )}
       {...rest}

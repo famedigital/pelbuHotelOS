@@ -12,7 +12,10 @@ import {
   ClipboardList,
   LayoutGrid,
   Percent,
+  Settings,
+  LogOut,
   Truck,
+  UserRound,
   Wallet,
 } from "lucide-react";
 import { Badge, Button, cn } from "@hos-v2/ui";
@@ -24,12 +27,15 @@ export type PartnerNavId =
   | "calendar"
   | "inventory"
   | "bookings"
+  | "trips"
   | "rooming"
   | "changes"
   | "rates"
   | "money"
   | "fleet"
-  | "menus";
+  | "menus"
+  | "guides"
+  | "settings";
 
 type NavItem = {
   id: PartnerNavId;
@@ -73,6 +79,7 @@ export function PartnerShell({
       label: "Operate",
       items: [
         { id: "dashboard", label: "Home", icon: LayoutGrid, count: counts.dashboard },
+        { id: "trips", label: "Trips", icon: CalendarRange, count: counts.trips },
         { id: "book", label: "Book", icon: BookOpen },
         { id: "calendar", label: "Calendar", icon: CalendarRange },
         { id: "inventory", label: "Inventory", icon: BedDouble },
@@ -96,12 +103,18 @@ export function PartnerShell({
       ],
     },
     {
-      id: "field",
-      label: "Field",
+      id: "resources",
+      label: "Resources",
       items: [
-        { id: "fleet", label: "Guides & cars", icon: Truck },
+        { id: "guides", label: "Guides", icon: UserRound },
+        { id: "fleet", label: "Fleet", icon: Truck },
         { id: "menus", label: "Menus", icon: BookOpen },
       ],
+    },
+    {
+      id: "account",
+      label: "Account",
+      items: [{ id: "settings", label: "Organisation", icon: Settings }],
     },
   ];
 
@@ -196,10 +209,13 @@ export function PartnerShell({
           <Button
             size="sm"
             variant="ghost"
-            className="w-full !justify-start !rounded-xl"
+            className="w-full !justify-start !rounded-xl !text-[var(--hos-ruby)]"
             onClick={onSignOut}
+            data-testid="partner-sign-out"
+            aria-label="Sign out"
           >
-            {!collapsed ? "Sign out" : "⎋"}
+            <LogOut className="size-3.5 shrink-0" />
+            {!collapsed ? <span className="ml-2">Sign out</span> : null}
           </Button>
         </div>
       </aside>
@@ -242,10 +258,13 @@ export function PartnerShell({
           <Button
             size="sm"
             variant="ghost"
-            className="!rounded-full md:hidden"
+            className="!rounded-full !text-[var(--hos-ruby)] md:hidden"
             onClick={onSignOut}
+            data-testid="partner-sign-out-mobile"
+            aria-label="Sign out"
           >
-            Sign out
+            <LogOut className="size-4" />
+            <span className="sr-only">Sign out</span>
           </Button>
         </header>
 

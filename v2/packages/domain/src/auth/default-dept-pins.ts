@@ -23,8 +23,9 @@ export const DEFAULT_DEPT_PINS: readonly DefaultDeptPin[] = [
   },
   {
     employeeCode: "DEPT-FO",
-    displayName: "Front Office",
-    deskRole: "fo",
+    /** PIN 1111 — Karma / FO pad; owner grants so POS + full desk unlock. */
+    displayName: "Karma Dorji",
+    deskRole: "owner",
     homeRoute: "/desk",
     pin: "1111",
     roleLabel: "FO",

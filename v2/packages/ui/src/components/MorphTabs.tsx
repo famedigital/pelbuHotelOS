@@ -35,7 +35,7 @@ export function MorphTabs<T extends string>({
     <div
       role="tablist"
       className={cn(
-        "hos-glass-card relative flex flex-wrap gap-1 p-1",
+        "levena-seg-track relative inline-flex flex-wrap items-center gap-1 p-1",
         className,
       )}
     >
@@ -48,31 +48,37 @@ export function MorphTabs<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(item.id)}
-            whileHover={reduce ? undefined : { scale: 1.03 }}
-            whileTap={reduce ? undefined : { scale: 0.96 }}
+            whileTap={reduce ? undefined : { scale: 0.98 }}
             transition={SPRING}
             className={cn(
-              "hos-btn-tactile relative font-semibold transition-colors",
-              size === "sm" ? "px-2.5 py-1.5 text-[11px]" : "px-3 py-2 text-xs",
-              !active && "hover:text-[var(--hos-primary)]",
+              "relative rounded-[9px] font-semibold transition-colors",
+              size === "sm" ? "px-3 py-1.5 text-[12px]" : "px-3.5 py-2 text-[13px]",
+              !active && "hover:text-[var(--hos-ink)]",
             )}
           >
             {active ? (
               <motion.span
                 layoutId={glowId}
-                className="absolute inset-0 rounded-md border border-[var(--hos-primary)]/35 bg-[rgba(37,99,235,0.14)]"
+                className="levena-seg-thumb absolute inset-0"
                 transition={reduce ? { duration: 0 } : SPRING}
               />
             ) : null}
             <span
               className={cn(
-                "relative z-10 inline-flex items-center gap-1",
-                active ? "text-[var(--hos-primary)]" : "text-[var(--hos-ink-2)]",
+                "relative z-10 inline-flex items-center gap-1.5",
+                active ? "text-[var(--hos-ink)]" : "text-[var(--hos-ink-3)]",
               )}
             >
               {item.label}
               {item.count != null ? (
-                <span className="rounded-full bg-[rgba(59,130,246,0.14)] px-1.5 font-mono text-[10px] font-bold tabular-nums">
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                    active
+                      ? "bg-[var(--hos-accent)] text-[var(--hos-accent-ink,#1f1603)]"
+                      : "bg-[var(--hos-solid-2,var(--hos-canvas-2))] text-[var(--hos-ink-2)]",
+                  )}
+                >
                   {item.count}
                 </span>
               ) : null}

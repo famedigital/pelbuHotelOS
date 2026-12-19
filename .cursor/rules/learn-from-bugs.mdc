@@ -1,0 +1,68 @@
+---
+description: Anti-regression lessons from P0 desk, purchase, inventory, and hospitality POS bugs
+alwaysApply: true
+---
+
+# Learn from bugs (Hotel OS Bhutan)
+
+Concrete failures to never reintroduce.
+
+## Nested dialogs / inline asks
+
+- When a parent sheet (`StayHubDrawer`, `StaySheet`, or modal) can close on focus/outside, set a **ref synchronously** before `setState` when opening a sub-prompt, and check refs + state in the close handler. Lock on native `<select>` focus/`pointerDown` because OS option menus render outside the dialog DOM.
+- **Do not** stack a second modal/Dialog overlay for a quick inline ask (e.g. pack/unit qty or confirmation). Mount an **absolute in-sheet panel** inside the parent `relative` container so real mouse selects cannot orphan the prompt.
+- Scrims: keep them flat and fast — no heavy `backdrop-blur` on large overlays or scrims over grids.
+
+## Placeholders and typing
+
+- Never commit placeholder text into saved values (e.g. a batch or room note must never save as `"Batch"`).
+- Amount / qty inputs: accept raw digits and `.` only while typing — no live comma insertion. Display totals use `MoneyText` / `.hos-num` tabular formatting; inputs stay raw.
+
+## Conversion / units
+
+- Auto-fill base-unit qty from unit conversion metadata when factor `> 1`. Prompt and save only when missing, then refresh local catalog state.
+- When converting a case/pack and navigating to putaway/receiving, do not assert the open-bill qty changed before leaving the view.
+
+## Purchase drafts / duplicates
+
+- Draft save may collapse identical lines. In tests for duplicate removal, keep lines unequal through save, equalize after reopen, save edits, then trigger drop/dedupe.
+
+## Guest QR vs POS menu
+
+- Guest table QR ordering (`/t/{token}` / `GuestTableOrderPage`) must only expose items explicitly marked available **and** guest-orderable. Staff/internal items and day plans stay desk/POS-only unless specified.
+- Never dump the full internal menu or catalog onto the guest QR surface.
+
+## Hotkeys
+
+- Remapping keyboard chords requires updating `.cursor/rules/pos-keyboard.mdc`, the POS footer legend, and Playwright tests in the same change.
+- Search/find fields must have an `Esc` blur/close path; never trap arrow keys with no exit.
+- Capture-phase listeners need stable dependencies — never a bare `useEffect` that rebinds on every render.
+
+## Hold / local UI / money truth
+
+- Clearing local ticket/check state is **not** closing or settling a guest check or folio on the server. Never fake Hold or optimistic payment success.
+- Money actions (folio charge, payment, night audit, KOT/BOT fire) must be fail-closed: pending → server ack → success. Offline blocks money.
+
+## E2E isolation
+
+- Reset test state between specs using dedicated `demo-hotel` / e2e fixtures; never touch real properties.
+- One Playwright FO runner at a time on `:5174` / `:4200`. If one is alive, queue or wait — never start a second suite against the same server.
+
+## Live properties
+
+- Follow `no-property-wipe.mdc` and `live-hotel-data-ops.mdc`. Never wipe real properties because a chat sounds ready.
+
+## Stock shelf vs move ledger
+
+- **Shelf truth** is current batch/lot on-hand quantity. Never "fix" stock discrepancies by wiping POS sales or folios.
+- After set-qty, stock count, journal, or purchase undo/return, every touched lot must reconcile so `sum(moves) = qty`. If physical stock is right and moves are high, **journal the gap** rather than deleting purchase history.
+- Tell staff clearly after reconcile (shelf set · ledger balanced · do not wipe sales).
+
+## Partial/slim catalog & stock pulls
+
+- A slim/incremental pull must **replace** cached lots/items for every pulled product ID (including clearing items that now have **zero** rows in DB), or list views and POS will disagree.
+
+## Cash-first tender & quiet saves
+
+- In POS/tender e2e, explicitly select the tender (e.g. Cash) before asserting completion when payment-mode chips race.
+- In production, quiet background polling during Save/Settle so polls do not starve the commit request.

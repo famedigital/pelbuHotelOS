@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import {
   DEV_DESK_JWT_SECRET,
@@ -32,8 +32,8 @@ describe("desk token M01", () => {
       JSON.stringify({ ...base, iat: nowSec }),
     ).toString("base64url");
     const secret = process.env.DESK_JWT_SECRET ?? DEV_DESK_JWT_SECRET;
-    const sig = createHash("sha256")
-      .update(`${body}:${secret}`)
+    const sig = createHmac("sha256", secret)
+      .update(body)
       .digest("base64url");
     assert.equal(verifyDeskToken(`${body}.${sig}`), null);
   });
@@ -55,6 +55,28 @@ describe("desk token M01", () => {
       delete process.env.DESK_JWT_SECRET;
       delete process.env.ALLOW_DEV_DESK_JWT_SECRET;
       assert.throws(() => assertDeskJwtSecretConfigured(), /DESK_JWT_SECRET/);
+    } finally {
+      process.env.NODE_ENV = prevNode;
+      if (prevSecret === undefined) delete process.env.DESK_JWT_SECRET;
+      else process.env.DESK_JWT_SECRET = prevSecret;
+      if (prevAllow === undefined) delete process.env.ALLOW_DEV_DESK_JWT_SECRET;
+      else process.env.ALLOW_DEV_DESK_JWT_SECRET = prevAllow;
+    }
+  });
+
+  it("assert_secret_throws_in_production_with_change_me_or_short", () => {
+    const prevNode = process.env.NODE_ENV;
+    const prevSecret = process.env.DESK_JWT_SECRET;
+    const prevAllow = process.env.ALLOW_DEV_DESK_JWT_SECRET;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.ALLOW_DEV_DESK_JWT_SECRET;
+      process.env.DESK_JWT_SECRET = "hos-v2-desk-change-me";
+      assert.throws(() => assertDeskJwtSecretConfigured(), /DESK_JWT_SECRET/);
+      process.env.DESK_JWT_SECRET = "too-short-secret";
+      assert.throws(() => assertDeskJwtSecretConfigured(), /DESK_JWT_SECRET/);
+      process.env.DESK_JWT_SECRET = "a-very-long-random-production-secret-32-chars-min";
+      assert.doesNotThrow(() => assertDeskJwtSecretConfigured());
     } finally {
       process.env.NODE_ENV = prevNode;
       if (prevSecret === undefined) delete process.env.DESK_JWT_SECRET;

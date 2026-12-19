@@ -196,6 +196,7 @@ export const agencyOrgs = v2.table(
     name: text("name").notNull(),
     brandJson: jsonb("brand_json").notNull().default({}),
     status: text("status").notNull().default("active"),
+    tripSeq: integer("trip_seq").notNull().default(0),
     createdAt: ts("created_at"),
     updatedAt: ts("updated_at"),
   },
@@ -246,6 +247,190 @@ export const agencyOrgHotelLinks = v2.table(
   ],
 );
 
+/** Travel Agent OS guide pool (M03) — not hotel v2.guides. */
+export const agencyGuides = v2.table(
+  "agency_guides",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    fullName: text("full_name").notNull(),
+    licenseNo: text("license_no"),
+    languages: text("languages").array().notNull().default([]),
+    phone: text("phone"),
+    preferred: boolean("preferred").notNull().default(false),
+    status: text("status").notNull().default("active"),
+    nationalGuideId: uuid("national_guide_id"),
+    notes: text("notes"),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [
+    index("agency_guides_org_status_idx").on(t.agencyOrgId, t.status),
+  ],
+);
+
+/** Travel Agent OS driver pool (M04) — not hotel dorm / fleet. */
+export const agencyDrivers = v2.table(
+  "agency_drivers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    fullName: text("full_name").notNull(),
+    phone: text("phone"),
+    licenseNo: text("license_no"),
+    preferred: boolean("preferred").notNull().default(false),
+    status: text("status").notNull().default("active"),
+    notes: text("notes"),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [
+    index("agency_drivers_org_status_idx").on(t.agencyOrgId, t.status),
+  ],
+);
+
+/** Travel Agent OS vehicle pool (M04) — not v2.fleet_vehicles. */
+export const agencyVehicles = v2.table(
+  "agency_vehicles",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    plate: text("plate").notNull(),
+    vehicleType: text("vehicle_type").notNull().default("suv"),
+    seats: integer("seats").notNull().default(7),
+    defaultDriverId: uuid("default_driver_id").references(() => agencyDrivers.id, {
+      onDelete: "set null",
+    }),
+    preferred: boolean("preferred").notNull().default(false),
+    status: text("status").notNull().default("active"),
+    rstaExpiry: date("rsta_expiry"),
+    insuranceExpiry: date("insurance_expiry"),
+    notes: text("notes"),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [
+    index("agency_vehicles_org_status_idx").on(t.agencyOrgId, t.status),
+  ],
+);
+
+/** Off-network + matched Innora hotels for Trips studio (T1). */
+export const agencyCatalogHotels = v2.table(
+  "agency_catalog_hotels",
+  {
+    id: uuid("id").primaryKey(),
+    kind: text("kind").notNull().default("hotel"),
+    name: text("name").notNull(),
+    dzongkhag: text("dzongkhag").notNull(),
+    city: text("city").notNull(),
+    phone: text("phone"),
+    email: text("email"),
+    url: text("url"),
+    subtype: text("subtype"),
+    innoraPropertyId: uuid("innora_property_id").references(() => properties.id, {
+      onDelete: "set null",
+    }),
+    active: boolean("active").notNull().default(true),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [index("agency_catalog_hotels_dzongkhag_idx").on(t.dzongkhag, t.name)],
+);
+
+/** Platform + org itinerary templates (T1). */
+export const agencyTripTemplates = v2.table(
+  "agency_trip_templates",
+  {
+    id: uuid("id").primaryKey(),
+    agencyOrgId: uuid("agency_org_id").references(() => agencyOrgs.id, {
+      onDelete: "cascade",
+    }),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    subtype: text("subtype").notNull().default(""),
+    route: text("route").notNull().default(""),
+    dayCount: integer("day_count").notNull(),
+    nights: integer("nights").notNull().default(0),
+    vehicleLabel: text("vehicle_label"),
+    meals: text("meals"),
+    entryGateway: text("entry_gateway"),
+    daysJson: jsonb("days_json").notNull().default({}),
+    staysJson: jsonb("stays_json").notNull().default({}),
+    guestPriceJson: jsonb("guest_price_json").notNull().default({}),
+    internalCostJson: jsonb("internal_cost_json").notNull().default({}),
+    isPlatform: boolean("is_platform").notNull().default(false),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [index("agency_trip_templates_org_idx").on(t.agencyOrgId, t.slug)],
+);
+
+/** Travel Agent OS trip spine (M05) + studio fields (T1). */
+export const agencyTrips = v2.table(
+  "agency_trips",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    clientName: text("client_name").notNull(),
+    paxAdults: integer("pax_adults").notNull().default(1),
+    paxChildren: integer("pax_children").notNull().default(0),
+    dietaryNotes: text("dietary_notes"),
+    arrivalFlight: text("arrival_flight"),
+    status: text("status").notNull().default("draft"),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date").notNull(),
+    clientGrossSellChh: bigint("client_gross_sell_chh", { mode: "number" }),
+    sdfTotalChh: bigint("sdf_total_chh", { mode: "number" }),
+    templateId: uuid("template_id"),
+    contentJson: jsonb("content_json").notNull().default({}),
+    landSellChh: bigint("land_sell_chh", { mode: "number" }),
+    sdfSellChh: bigint("sdf_sell_chh", { mode: "number" }),
+    vehicleLabel: text("vehicle_label"),
+    entryGateway: text("entry_gateway"),
+    brandSnapshot: jsonb("brand_snapshot").notNull().default({}),
+    version: integer("version").notNull().default(1),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [
+    index("agency_trips_org_status_start_idx").on(t.agencyOrgId, t.status, t.startDate),
+  ],
+);
+
+export const agencyTripDays = v2.table(
+  "agency_trip_days",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => agencyTrips.id, { onDelete: "cascade" }),
+    dayIndex: integer("day_index").notNull(),
+    date: date("date").notNull(),
+    title: text("title").notNull().default(""),
+    narrative: text("narrative").notNull().default(""),
+    overnightDzongkhag: text("overnight_dzongkhag"),
+    move: text("move").notNull().default(""),
+    sights: text("sights").array().notNull().default([]),
+    meals: text("meals").notNull().default(""),
+    driveHoursHint: numeric("drive_hours_hint", { precision: 4, scale: 1 }),
+    activityIds: text("activity_ids").array().notNull().default([]),
+    stayId: uuid("stay_id"),
+    overnightCatalogHotelId: uuid("overnight_catalog_hotel_id"),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [index("agency_trip_days_trip_idx").on(t.tripId, t.dayIndex)],
+);
+
 export const groups = v2.table("groups", {
   id: uuid("id").defaultRandom().primaryKey(),
   propertyId: uuid("property_id")
@@ -270,6 +455,8 @@ export const bookings = v2.table("bookings", {
   checkOut: date("check_out").notNull(),
   source: text("source").notNull().default("desk"),
   notes: text("notes"),
+  /** standard | complementary (FOC) | no_bill — survives desk hydrate. */
+  billingMode: text("billing_mode").notNull().default("standard"),
   /** Optional sharing guest on the same room (desk Guests & Docs). */
   companionName: text("companion_name"),
   companionPassportOrCid: text("companion_passport_or_cid"),
@@ -297,6 +484,130 @@ export const bookingLines = v2.table("booking_lines", {
   mealPlan: text("meal_plan").notNull().default("EP"),
   version: integer("version").notNull().default(1),
 });
+
+/** M06–M10 trip graph + T1 dual-source stays */
+export const agencyTripStays = v2.table(
+  "agency_trip_stays",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => agencyTrips.id, { onDelete: "cascade" }),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    propertyId: uuid("property_id").references(() => properties.id),
+    agentId: uuid("agent_id").references(() => agents.id),
+    roomTypeId: uuid("room_type_id"),
+    roomTypeName: text("room_type_name").notNull().default("TBD"),
+    propertyName: text("property_name").notNull().default(""),
+    checkIn: date("check_in").notNull(),
+    checkOut: date("check_out").notNull(),
+    mealPlan: text("meal_plan").notNull().default("MAP"),
+    roomsCount: integer("rooms_count").notNull().default(1),
+    nightlyNetChh: bigint("nightly_net_chh", { mode: "number" }),
+    bookingId: uuid("booking_id").references(() => bookings.id, {
+      onDelete: "set null",
+    }),
+    holdStatus: text("hold_status").notNull().default("planned"),
+    confirmationNo: text("confirmation_no"),
+    notes: text("notes"),
+    source: text("source").notNull().default("innora"),
+    catalogHotelId: uuid("catalog_hotel_id"),
+    dzongkhag: text("dzongkhag"),
+    voucherHtml: text("voucher_html"),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [index("agency_trip_stays_trip_idx").on(t.tripId, t.checkIn)],
+);
+
+export const agencyTripStaff = v2.table("agency_trip_staff", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tripId: uuid("trip_id")
+    .notNull()
+    .references(() => agencyTrips.id, { onDelete: "cascade" }),
+  agencyOrgId: uuid("agency_org_id")
+    .notNull()
+    .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+  guideId: uuid("guide_id").references(() => agencyGuides.id, {
+    onDelete: "set null",
+  }),
+  driverId: uuid("driver_id").references(() => agencyDrivers.id, {
+    onDelete: "set null",
+  }),
+  vehicleId: uuid("vehicle_id").references(() => agencyVehicles.id, {
+    onDelete: "set null",
+  }),
+  notes: text("notes"),
+  createdAt: ts("created_at"),
+  updatedAt: ts("updated_at"),
+});
+
+export const agencyTripBudgetLines = v2.table(
+  "agency_trip_budget_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => agencyTrips.id, { onDelete: "cascade" }),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    label: text("label").notNull(),
+    qty: integer("qty").notNull().default(1),
+    unitChh: bigint("unit_chh", { mode: "number" }).notNull().default(0),
+    amountChh: bigint("amount_chh", { mode: "number" }).notNull().default(0),
+    isClientVisible: boolean("is_client_visible").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [index("agency_trip_budget_trip_idx").on(t.tripId, t.sortOrder)],
+);
+
+export const agencyTripDocuments = v2.table(
+  "agency_trip_documents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => agencyTrips.id, { onDelete: "cascade" }),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    docKind: text("doc_kind").notNull(),
+    title: text("title").notNull(),
+    contentHtml: text("content_html").notNull().default(""),
+    status: text("status").notNull().default("draft"),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [index("agency_trip_documents_trip_idx").on(t.tripId)],
+);
+
+export const agencyShareLinks = v2.table(
+  "agency_share_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => agencyTrips.id, { onDelete: "cascade" }),
+    agencyOrgId: uuid("agency_org_id")
+      .notNull()
+      .references(() => agencyOrgs.id, { onDelete: "cascade" }),
+    tier: text("tier").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    label: text("label"),
+    propertyIdFilter: uuid("property_id_filter").references(() => properties.id),
+    hideRates: boolean("hide_rates").notNull().default(true),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: ts("created_at"),
+  },
+  (t) => [uniqueIndex("agency_share_links_token_uidx").on(t.tokenHash)],
+);
 
 /** Active assignments only participate in exclusion — REINVENT. */
 export const roomAssignments = v2.table(
@@ -393,6 +704,9 @@ export const payments = v2.table("payments", {
   amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
   currency: text("currency").notNull().default("BTN"),
   fxRate: numeric("fx_rate", { precision: 14, scale: 6 }),
+  fiscalDocId: uuid("fiscal_doc_id"),
+  externalRef: text("external_ref"),
+  receiptDocNo: text("receipt_doc_no"),
   idempotencyKey: uuid("idempotency_key").notNull(),
   createdAt: ts("created_at"),
 });
@@ -407,7 +721,22 @@ export const fiscalDocs = v2.table(
     folioId: uuid("folio_id").references(() => folios.id),
     kind: text("kind").notNull(),
     docNo: text("doc_no").notNull(),
+    /** Lifecycle: issued | void | superseded */
     status: text("status").notNull().default("issued"),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull().default("0"),
+    settlementStatus: text("settlement_status").notNull().default("unpaid"),
+    party: text("party"),
+    partyType: text("party_type"),
+    guestName: text("guest_name"),
+    stayRef: text("stay_ref"),
+    bookingId: uuid("booking_id"),
+    voidReason: text("void_reason"),
+    supersededBy: uuid("superseded_by"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    rcpDocNo: text("rcp_doc_no"),
+    externalRef: text("external_ref"),
+    tender: text("tender"),
+    idempotencyKey: uuid("idempotency_key"),
     createdAt: ts("created_at"),
   },
   (t) => [uniqueIndex("fiscal_docs_property_no").on(t.propertyId, t.docNo)],
@@ -490,7 +819,30 @@ export const menuItems = v2.table("menu_items", {
   netPrice: numeric("net_price", { precision: 12, scale: 2 }).notNull(),
   active: boolean("active").notNull().default(true),
   version: integer("version").notNull().default(1),
+  station: text("station"),
+  sellSize: text("sell_size"),
+  inventorySkuCode: text("inventory_sku_code"),
+  sellOnline: boolean("sell_online").notNull().default(true),
 });
+
+/** Restaurant floor — Counter / T-xx with guest QR tokens. */
+export const diningTables = v2.table(
+  "dining_tables",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id").notNull(),
+    outletId: uuid("outlet_id"),
+    label: text("label").notNull(),
+    seats: integer("seats").notNull().default(2),
+    status: text("status").notNull().default("free"),
+    qrToken: text("qr_token"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [uniqueIndex("dining_tables_property_label_uidx").on(t.propertyId, t.label)],
+);
 
 export const posOrders = v2.table("pos_orders", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -849,11 +1201,91 @@ export const bankStatementLines = v2.table(
     externalRef: text("external_ref"),
     fingerprint: text("fingerprint"),
     status: text("status").notNull().default("open"),
+    gstMatchStatus: text("gst_match_status").notNull().default("unmatched"),
+    gstMatchRef: text("gst_match_ref").notNull().default(""),
+    gstRemarkCode: text("gst_remark_code").notNull().default(""),
+    gstRemarkNote: text("gst_remark_note").notNull().default(""),
   },
   (t) => [
     uniqueIndex("bank_statement_lines_fingerprint")
       .on(t.propertyId, t.fingerprint)
       .where(sql`${t.fingerprint} is not null`),
+  ],
+);
+
+/** Monthly DRC GST filing (property-scoped; COPY from GoKora POS). */
+export const gstFilings = v2.table(
+  "gst_filings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    periodYm: text("period_ym").notNull(),
+    fromDay: date("from_day").notNull(),
+    toDay: date("to_day").notNull(),
+    status: text("status").notNull().default("open"),
+    outputSalesNu: numeric("output_sales_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    outputGstNu: numeric("output_gst_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    outputExemptNu: numeric("output_exempt_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    inputPurchaseNu: numeric("input_purchase_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    inputGstNu: numeric("input_gst_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    inputExemptNu: numeric("input_exempt_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    manualAdjOutputNu: numeric("manual_adj_output_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    manualAdjInputNu: numeric("manual_adj_input_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    corrections: jsonb("corrections").notNull().default([]),
+    netPayableNu: numeric("net_payable_nu", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
+    rrno: text("rrno"),
+    filedAt: timestamp("filed_at", { withTimezone: true }),
+    filedBy: text("filed_by"),
+    snapshot: jsonb("snapshot"),
+    version: integer("version").notNull().default(1),
+    createdAt: ts("created_at"),
+    updatedAt: ts("updated_at"),
+  },
+  (t) => [uniqueIndex("gst_filings_property_ym").on(t.propertyId, t.periodYm)],
+);
+
+/** GST remitted to DRC (Payment Advice / RRNO). */
+export const gstRemittances = v2.table(
+  "gst_remittances",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    periodYm: text("period_ym").notNull(),
+    amountBtn: numeric("amount_btn", { precision: 14, scale: 2 }).notNull(),
+    paidOn: date("paid_on").notNull(),
+    rrno: text("rrno"),
+    reference: text("reference"),
+    note: text("note"),
+    bankLineId: uuid("bank_line_id").references(() => bankStatementLines.id),
+    staffId: uuid("staff_id").references(() => staff.id),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: ts("created_at"),
+    version: integer("version").notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex("gst_remittances_property_idem").on(t.propertyId, t.idempotencyKey),
   ],
 );
 
@@ -900,27 +1332,34 @@ export const telegramPairTokens = v2.table("telegram_pair_tokens", {
     .references(() => properties.id),
   token: text("token").notNull().unique(),
   role: text("role").notNull().default("fo"),
+  agentId: text("agent_id"),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
   usedChatId: bigint("used_chat_id", { mode: "number" }),
   createdAt: ts("created_at"),
 });
 
-export const telegramChats = v2.table("telegram_chats", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  propertyId: uuid("property_id")
-    .notNull()
-    .references(() => properties.id),
-  chatId: bigint("chat_id", { mode: "number" }).notNull(),
-  chatType: text("chat_type").notNull().default("private"),
-  role: text("role").notNull().default("fo"),
-  status: text("status").notNull().default("active"),
-  displayName: text("display_name"),
-  tgUsername: text("tg_username"),
-  pairedAt: ts("paired_at"),
-  revokedAt: timestamp("revoked_at", { withTimezone: true }),
-  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
-});
+export const telegramChats = v2.table(
+  "telegram_chats",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    chatId: bigint("chat_id", { mode: "number" }).notNull(),
+    chatType: text("chat_type").notNull().default("private"),
+    role: text("role").notNull().default("fo"),
+    status: text("status").notNull().default("active"),
+    displayName: text("display_name"),
+    tgUsername: text("tg_username"),
+    agentId: text("agent_id"),
+    activeMouPropertyId: uuid("active_mou_property_id"),
+    pairedAt: ts("paired_at"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("telegram_chats_property_chat").on(t.propertyId, t.chatId)],
+);
 
 export const telegramEvents = v2.table("telegram_events", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -949,3 +1388,35 @@ export const telegramDocDrafts = v2.table("telegram_doc_drafts", {
   createdAt: ts("created_at"),
   appliedAt: timestamp("applied_at", { withTimezone: true }),
 });
+
+export const telegramStaffLinks = v2.table(
+  "telegram_staff_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    tgUserId: bigint("tg_user_id", { mode: "number" }).notNull(),
+    staffName: text("staff_name").notNull(),
+    role: text("role").notNull(),
+    linkedAt: ts("linked_at"),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [uniqueIndex("telegram_staff_links_property_user").on(t.propertyId, t.tgUserId)],
+);
+
+export const telegramTopics = v2.table(
+  "telegram_topics",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    chatId: bigint("chat_id", { mode: "number" }).notNull(),
+    threadId: bigint("thread_id", { mode: "number" }).notNull(),
+    kind: text("kind").notNull(),
+  },
+  (t) => [
+    uniqueIndex("telegram_topics_property_chat_kind").on(t.propertyId, t.chatId, t.kind),
+  ],
+);

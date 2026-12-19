@@ -1,0 +1,49 @@
+---
+description: Backup + explicit confirm before any live-hotel booking, folio, invoice, or stock delete/restore
+alwaysApply: true
+---
+
+# Live hotel data ops (backup + confirm)
+
+Applies to all real properties (every `property_id` except `demo-hotel` or dedicated throwaway e2e slugs).
+
+## Before any destructive step
+
+1. **Stop and confirm with the user** in chat. Do not backup, archive, delete, restore, or run wipe/cleanup RPCs until they reply with an explicit go-ahead naming:
+   - property slug (e.g. `<property-slug>`)
+   - exact scope (bookings / folio_lines / invoices / POS tickets / purchases / stock)
+   - date range or "all"
+2. **Backup first** after confirmation, before any delete:
+   - Export affected rows (`bookings`, `folio_lines`, payments, invoices, POS orders, stock movements) to a dated, restore-able file under a local gitignored path (`backups/`), or via an approved archive procedure.
+   - Never rely on "Coolify has a backup" alone without writing a restore-able artifact for this operation.
+3. **Delete or reverse only after backup succeeds** and the user confirms row counts and Nu totals match what they intend.
+
+## Allowed paths
+
+- Prefer approved reversal RPCs (`voidFolioLineWithReversal`, credit notes, purchase undo, stock journals) over raw `DELETE`/`TRUNCATE`.
+- One-off scripts must target the named `<property-slug>` / `property_id` only, refuse other properties, and refuse without `HOS_ALLOW_PROPERTY_WIPE=<exact-slug>` when deleting.
+- Never run `db reset` on live Coolify Postgres (`supabase-envoy`).
+
+## Purchase undo & stock reversal
+
+- Register **outward ≠ sold** (returns, undos, kitchen issues, and journals all count).
+- After reversing a stored purchase, every touched item/batch must end at **qty 0** before removing the draft/unposted record; otherwise leftover moves create phantom closing stock.
+- If physical shelf/store count is correct and system count is high: backup → **journal the gap**. Do not wipe folios, POS sales, or invoices to "fix" stock.
+- Sequence: backup → unstore lines → clear leftover batch qty → assert on-hand → only then finalize removal.
+
+## Never
+
+- Delete live bookings, folios, invoices, or stock because a chat "sounds ready" without a fresh confirm in that turn.
+- Mix `property_id` rows, fake success, or restore an older dump over newer desk/till data without a separate confirm.
+- Skip backup "because we will archive anyway" — still report counts and totals before running.
+- Delete a stored purchase while its batches still hold qty.
+
+## Confirm template (agent → user)
+
+```
+Property: <property-slug> (<name>)
+Scope: <bookings | folio_lines | invoices | …> · <all | from–to>
+Approx: <N rows/bills> · Nu <total>
+Backup: <backups/... or archive target>
+Action: only after you reply YES with the slug
+```

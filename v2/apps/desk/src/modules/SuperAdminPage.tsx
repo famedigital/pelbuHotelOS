@@ -7,7 +7,9 @@ import {
   StatusLegend,
 } from "@hos-v2/ui";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { API_BASE } from "../lib/api";
 import { formatNu } from "../lib/front-office-store";
 
 type TenantRow = {
@@ -22,16 +24,6 @@ type TenantRow = {
 };
 
 type TenantsPayload = { tenants: TenantRow[] };
-
-function apiBase(): string {
-  const raw =
-    (import.meta as ImportMeta & { env?: Record<string, string> }).env
-      ?.VITE_HOTEL_OS_API_URL ||
-    (import.meta as ImportMeta & { env?: Record<string, string> }).env
-      ?.VITE_API_URL ||
-    "";
-  return String(raw).replace(/\/$/, "") || "http://127.0.0.1:4100";
-}
 
 function platformAdminToken(): string | null {
   try {
@@ -52,18 +44,29 @@ function platformAdminToken(): string | null {
  * Mock TENANTS arrays are banned here.
  */
 export function SuperAdminPage() {
+  const navigate = useNavigate();
   const [, start] = useTransition();
   const [tenants, setTenants] = useState<TenantRow[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bypassProperty, setBypassProperty] = useState("");
+  const [subTier, setSubTier] = useState<"standard" | "pro" | "enterprise">("standard");
+  const [subStatus, setSubStatus] = useState<"trial" | "active" | "past_due" | "suspended" | "cancelled">("trial");
+  const [subMrr, setSubMrr] = useState("0");
+  const [subPaidThrough, setSubPaidThrough] = useState("");
+  const [subGraceUntil, setSubGraceUntil] = useState("");
   const [tokens, setTokens] = useState<{ code: string; property: string; expires: string }[]>([]);
+  const [newName, setNewName] = useState("");
+  const [newSlug, setNewSlug] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newOwner, setNewOwner] = useState("");
+  const [newPin, setNewPin] = useState("");
 
   const load = useCallback(() => {
     start(async () => {
       try {
         setLoadError(null);
         const token = platformAdminToken();
-        const res = await fetch(`${apiBase()}/v1/superadmin/tenants`, {
+        const res = await fetch(`${API_BASE}/v1/superadmin/tenants`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!res.ok) {
@@ -90,16 +93,39 @@ export function SuperAdminPage() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    const sel = tenants.find((t) => t.propertyId === bypassProperty);
+    if (!sel) return;
+    setSubTier(
+      sel.tier === "pro" || sel.tier === "enterprise" ? sel.tier : "standard",
+    );
+    setSubStatus(
+      sel.status === "active" ||
+        sel.status === "past_due" ||
+        sel.status === "suspended" ||
+        sel.status === "cancelled"
+        ? sel.status
+        : "trial",
+    );
+    setSubMrr(String(sel.mrrBtn ?? 0));
+    setSubPaidThrough(sel.paidThrough ? sel.paidThrough.slice(0, 10) : "");
+    setSubGraceUntil(sel.graceUntil ? sel.graceUntil.slice(0, 10) : "");
+  }, [bypassProperty, tenants]);
+
   const mrr = useMemo(
     () =>
       tenants
-        .filter((t) => t.status === "active" || t.status === "grace")
+        .filter((t) => t.status === "active" || t.status === "grace" || t.status === "past_due")
         .reduce((s, t) => s + Number(t.mrrBtn || 0), 0),
     [tenants],
   );
   const arr = mrr * 12;
   const pastDue = tenants.filter(
-    (t) => t.status === "soft_lock" || t.status === "hard_lock",
+    (t) =>
+      t.status === "past_due" ||
+      t.status === "suspended" ||
+      t.status === "soft_lock" ||
+      t.status === "hard_lock",
   ).length;
 
   return (
@@ -148,6 +174,58 @@ export function SuperAdminPage() {
             </div>
           </GlassPanel>
         ) : null}
+
+        <GlassPanel className="flex flex-col gap-2 p-3.5">
+          <strong className="text-sm text-[var(--hos-ink)]">Provision hotel tenant</strong>
+          <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
+            Creates org, property, sequences, owner staff, and default restaurant outlet. PIN is hashed server-side.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Hotel name" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+            <input value={newSlug} onChange={(e) => setNewSlug(e.target.value)} placeholder="slug-like-kangku-resort" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs" />
+            <input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Owner email" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+            <input value={newOwner} onChange={(e) => setNewOwner(e.target.value)} placeholder="Owner name" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+            <input value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="Owner PIN" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+          </div>
+          <Button
+            size="sm"
+            onClick={() => {
+              start(async () => {
+                try {
+                  const token = platformAdminToken();
+                  const res = await fetch(`${API_BASE}/v1/superadmin/tenants`, {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    },
+                    body: JSON.stringify({
+                      name: newName,
+                      slug: newSlug,
+                      ownerEmail: newEmail,
+                      ownerName: newOwner,
+                      ownerPin: newPin,
+                    }),
+                  });
+                  const json = (await res.json()) as { ok?: boolean; error?: string; propertyId?: string };
+                  if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+                  toast.success("Tenant provisioned", { description: json.propertyId });
+                  setNewName("");
+                  setNewSlug("");
+                  setNewEmail("");
+                  setNewOwner("");
+                  setNewPin("");
+                  load();
+                } catch (err) {
+                  console.error("[SuperAdminPage] create tenant", err);
+                  toast.error(err instanceof Error ? err.message : "Provision failed");
+                }
+              });
+            }}
+          >
+            Create tenant
+          </Button>
+        </GlassPanel>
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
           <GlassPanel className="overflow-x-auto p-3.5">
@@ -204,6 +282,115 @@ export function SuperAdminPage() {
           </GlassPanel>
 
           <div className="flex flex-col gap-4">
+            <GlassPanel className="flex flex-col gap-2 p-3.5">
+              <strong className="text-sm text-[var(--hos-ink)]">Subscription & billing</strong>
+              <select
+                value={bypassProperty}
+                onChange={(e) => setBypassProperty(e.target.value)}
+                className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs"
+              >
+                {tenants.map((t) => (
+                  <option key={t.propertyId} value={t.propertyId}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={subTier}
+                  onChange={(e) => setSubTier(e.target.value as "standard" | "pro" | "enterprise")}
+                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+                >
+                  <option value="standard">Standard</option>
+                  <option value="pro">Pro</option>
+                  <option value="enterprise">Enterprise</option>
+                </select>
+                <select
+                  value={subStatus}
+                  onChange={(e) =>
+                    setSubStatus(
+                      e.target.value as "trial" | "active" | "past_due" | "suspended" | "cancelled",
+                    )
+                  }
+                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+                >
+                  <option value="trial">Trial</option>
+                  <option value="active">Active</option>
+                  <option value="past_due">Past due</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+              <input
+                inputMode="decimal"
+                value={subMrr}
+                onChange={(e) => setSubMrr(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder="MRR (Nu)"
+                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-0.5 text-[10px] text-[var(--hos-ink-3)]">
+                  Paid through
+                  <input
+                    type="date"
+                    value={subPaidThrough}
+                    onChange={(e) => setSubPaidThrough(e.target.value)}
+                    className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs text-[var(--hos-ink)]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[10px] text-[var(--hos-ink-3)]">
+                  Grace until
+                  <input
+                    type="date"
+                    value={subGraceUntil}
+                    onChange={(e) => setSubGraceUntil(e.target.value)}
+                    className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs text-[var(--hos-ink)]"
+                  />
+                </label>
+              </div>
+              <Button
+                size="sm"
+                disabled={!bypassProperty}
+                onClick={() => {
+                  const mrrNum = Number(subMrr);
+                  if (!Number.isFinite(mrrNum) || mrrNum < 0) {
+                    toast.error("Enter a valid non-negative MRR amount");
+                    return;
+                  }
+                  start(async () => {
+                    try {
+                      const token = platformAdminToken();
+                      const res = await fetch(
+                        `${API_BASE}/v1/superadmin/tenants/${encodeURIComponent(bypassProperty)}/subscription`,
+                        {
+                          method: "POST",
+                          headers: {
+                            "Content-Type": "application/json",
+                            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                          },
+                          body: JSON.stringify({
+                            tier: subTier,
+                            status: subStatus,
+                            mrrBtn: mrrNum,
+                            billingCycle: "monthly",
+                            paidThrough: subPaidThrough || null,
+                            graceUntil: subGraceUntil || null,
+                          }),
+                        },
+                      );
+                      if (!res.ok) throw new Error(await res.text());
+                      toast.success("Subscription saved");
+                      load();
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Could not save subscription");
+                    }
+                  });
+                }}
+              >
+                Save subscription
+              </Button>
+            </GlassPanel>
+
             <GlassPanel className="p-3.5">
               <strong className="text-sm text-[var(--hos-ink)]">48h emergency bypass</strong>
               <p className="mt-1 text-[11px] text-[var(--hos-ink-3)]">
@@ -228,7 +415,7 @@ export function SuperAdminPage() {
                   start(async () => {
                     try {
                       const token = platformAdminToken();
-                      const res = await fetch(`${apiBase()}/v1/superadmin/bypass-token`, {
+                      const res = await fetch(`${API_BASE}/v1/superadmin/bypass-token`, {
                         method: "POST",
                         headers: {
                           "Content-Type": "application/json",
@@ -275,21 +462,26 @@ export function SuperAdminPage() {
             </GlassPanel>
 
             <GlassPanel className="p-3.5">
-              <strong className="text-sm text-[var(--hos-ink)]">Platform /admin</strong>
+              <strong className="text-sm text-[var(--hos-ink)]">Property Controls</strong>
               <p className="mt-1 text-[11px] text-[var(--hos-ink-3)]">
-                OTA commissions, MoU registry, Innora Bot fleet, vault, and licence controls live on the
-                Innora Next admin console — not mock data here.
+                Configure hotel tax rates, business date, MoU registry, Innora Bot fleet, and room types in Settings or Owner Home.
               </p>
-              <Button
-                className="mt-2"
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  window.open("/admin", "_blank", "noopener,noreferrer");
-                }}
-              >
-                Open /admin
-              </Button>
+              <div className="mt-2 flex gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => navigate("/settings")}
+                >
+                  Open Settings
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => navigate("/owner")}
+                >
+                  Owner Home
+                </Button>
+              </div>
             </GlassPanel>
           </div>
         </div>

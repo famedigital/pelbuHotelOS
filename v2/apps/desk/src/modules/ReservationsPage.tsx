@@ -101,6 +101,7 @@ export function ReservationsPage() {
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
   const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const checkOut = useFrontOfficeStore((s) => s.checkOut);
   const agents = useCommercialStore((s) => s.agents);
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
@@ -385,7 +386,7 @@ export function ReservationsPage() {
           ? "border-[rgba(239,68,68,0.5)] bg-[rgba(239,68,68,0.12)] text-[var(--hos-ruby)]"
           : tone === "brass"
             ? "border-[rgba(245,158,11,0.5)] bg-[rgba(245,158,11,0.14)] text-[var(--hos-brass-ink)]"
-            : "border-[rgba(37,99,235,0.45)] bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+            : "border-[color-mix(in_srgb,var(--hos-primary)_45%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
         : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
     }`;
 
@@ -732,21 +733,67 @@ export function ReservationsPage() {
                           </div>
                           <PaidUnpaidBar paid={paid} unpaid={bal} showLabels={false} />
                         </button>
-                        {s.source === "agent" && bal > 0.5 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {["confirmed", "held"].includes(s.status) && s.roomId ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="!min-h-11 flex-1"
+                              onClick={() => {
+                                void (async () => {
+                                  const res = await checkIn(s.id);
+                                  if (!res.ok) toast.error(res.error);
+                                  else
+                                    toast.success(
+                                      `Checked in · Rm ${s.roomNumber}`,
+                                    );
+                                })();
+                              }}
+                            >
+                              Check-in
+                            </Button>
+                          ) : null}
+                          {s.status === "checked_in" ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="!min-h-11 flex-1"
+                              onClick={() => {
+                                void (async () => {
+                                  const res = await checkOut(s.id);
+                                  if (!res.ok) toast.error(res.error);
+                                  else toast.success("Checked out");
+                                })();
+                              }}
+                            >
+                              Check-out
+                            </Button>
+                          ) : null}
                           <Button
                             size="sm"
-                            variant="secondary"
-                            onClick={() =>
-                              navigate(
-                                `/agents?filter=unpaid&agent=${encodeURIComponent(
-                                  s.agencyName ?? "",
-                                )}&print=1`,
-                              )
-                            }
+                            variant="ghost"
+                            className="!min-h-11 flex-1"
+                            onClick={() => openStay(s.id)}
                           >
-                            Print statement
+                            Folio
                           </Button>
-                        ) : null}
+                          {s.source === "agent" && bal > 0.5 ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="!min-h-11"
+                              onClick={() =>
+                                navigate(
+                                  `/agents?filter=unpaid&agent=${encodeURIComponent(
+                                    s.agencyName ?? "",
+                                  )}&print=1`,
+                                )
+                              }
+                            >
+                              Statement
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
                     </li>
                   );
@@ -777,7 +824,7 @@ export function ReservationsPage() {
                       return (
                         <tr
                           key={s.id}
-                          className="group hover:bg-[rgba(37,99,235,0.04)]"
+                          className="group hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]"
                         >
                           <td className="px-3 py-2.5">
                             <div className="flex items-center gap-2.5">
@@ -807,7 +854,7 @@ export function ReservationsPage() {
                           </td>
                           <td className="px-3 py-2.5">
                             {s.roomNumber ? (
-                              <span className="rounded-md bg-[rgba(37,99,235,0.1)] px-2 py-0.5 font-mono font-bold text-[var(--hos-primary)]">
+                              <span className="rounded-md bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] px-2 py-0.5 font-mono font-bold text-[var(--hos-primary)]">
                                 {s.roomNumber}
                               </span>
                             ) : (

@@ -136,7 +136,7 @@ function FastBookShell({
       <Drawer.Root open={open} onOpenChange={onOpenChange}>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-[80] bg-[rgba(9,13,22,0.55)]" />
-          <Drawer.Content className="hos-surface-glass fixed inset-x-0 bottom-0 z-[90] flex h-[min(94dvh,100%)] max-h-[94dvh] flex-col rounded-t-[22px] border border-[var(--hos-glass-border)] shadow-[var(--hos-elevated-shadow)] outline-none [transform:translateZ(0)] [backdrop-filter:blur(var(--hos-blur-l3))]">
+          <Drawer.Content className="hos-cell fixed inset-x-0 bottom-0 z-[90] flex h-[min(94dvh,100%)] max-h-[94dvh] flex-col rounded-t-[22px] border border-[var(--hos-line)] shadow-[var(--hos-elevated-shadow)] outline-none [transform:translateZ(0)] [backdrop-filter:none]">
             <div
               className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-[rgba(60,60,67,0.28)]"
               aria-hidden
@@ -634,7 +634,7 @@ export function FastBookModal() {
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="hos-module-chrome relative shrink-0 overflow-hidden rounded-none border-x-0 border-t-0 px-3.5 py-2.5 md:px-5 md:py-3">
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[rgba(17,17,17,0.04)] via-transparent to-[rgba(37,99,235,0.06)]" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[rgba(17,17,17,0.04)] via-transparent to-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]" />
           <div className="relative flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#111] text-white shadow-[0_8px_18px_-10px_#111] md:size-9">
@@ -773,7 +773,7 @@ export function FastBookModal() {
                   />
                 </label>
               </div>
-              <div className="grid grid-cols-3 gap-2.5 border-t border-[var(--hos-line)] pt-3">
+              <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--hos-line)] pt-3 min-[360px]:grid-cols-3">
                 <Stepper
                   label="Rooms"
                   value={roomsCount}
@@ -854,10 +854,10 @@ export function FastBookModal() {
                       }}
                       className={`hos-btn-tactile relative flex flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-shadow ${
                         isSel
-                          ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.1)] shadow-[0_0_0_1px_rgba(37,99,235,0.25),0_8px_20px_-12px_rgba(37,99,235,0.45)]"
+                          ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--hos-primary)_25%,transparent),0_8px_20px_-12px_color-mix(in_srgb,var(--hos-primary)_45%,transparent)]"
                           : inMix
                             ? "border-[color-mix(in_srgb,var(--hos-primary)_40%,var(--hos-line))] bg-[var(--hos-cell)]"
-                            : "border-[var(--hos-line)] bg-[var(--hos-cell)] hover:border-[rgba(37,99,235,0.35)]"
+                            : "border-[var(--hos-line)] bg-[var(--hos-cell)] hover:border-[color-mix(in_srgb,var(--hos-primary)_35%,transparent)]"
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-1">
@@ -914,7 +914,7 @@ export function FastBookModal() {
                       }}
                       className={`grid gap-1.5 rounded-xl border p-2.5 ${
                         isActive
-                          ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.06)]"
+                          ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]"
                           : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
                       }`}
                     >
@@ -991,7 +991,7 @@ export function FastBookModal() {
                 <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
                   Meal plan
                 </span>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                   {MEALS.map((m) => {
                     const isSel = mealPlan === m.id;
                     return (
@@ -1260,9 +1260,9 @@ export function FastBookModal() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:px-5 md:py-2.5 md:pb-2.5">
+          <div className="sticky bottom-0 z-[2] flex shrink-0 items-center justify-between gap-2 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] px-3.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:static md:border-0 md:px-5 md:py-2.5 md:pb-2.5">
             <CloseTag asChild>
-              <Button variant="ghost" size="sm" className="!min-h-9 !rounded-xl">
+              <Button variant="ghost" size="sm" className="!min-h-11 !rounded-xl md:!min-h-9">
                 Cancel
               </Button>
             </CloseTag>
@@ -1272,7 +1272,7 @@ export function FastBookModal() {
               data-testid="fast-book-submit"
               disabled={submitting || !guestName.trim() || nights < 1}
               onClick={submit}
-              className="hos-btn-ink hos-btn-spring !min-h-9 flex-1 gap-1.5 !rounded-xl px-4 text-[13px] font-bold md:flex-none"
+              className="hos-btn-ink hos-btn-spring !min-h-11 flex-1 gap-1.5 !rounded-xl px-4 text-[13px] font-bold md:!min-h-9 md:flex-none"
             >
               <Zap className="size-3.5" strokeWidth={2.25} />
               {submitting

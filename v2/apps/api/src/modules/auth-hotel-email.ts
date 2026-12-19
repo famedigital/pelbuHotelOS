@@ -37,7 +37,13 @@ type MemberRow = {
   last_property_id: string | null;
 };
 
-type PropertyRow = { id: string; slug: string; name: string; organization_id: string };
+type PropertyRow = {
+  id: string;
+  slug: string;
+  name: string;
+  organization_id: string;
+  room_count?: number | string;
+};
 
 export async function registerAuthHotelEmailRoutes(app: FastifyInstance) {
   app.post("/v1/auth/hotel/login", async (req, reply) => {
@@ -73,20 +79,15 @@ export async function registerAuthHotelEmailRoutes(app: FastifyInstance) {
 
       // Live hotels only in the picker — hide demo / seed-archive shells.
       const properties = (await queryRaw(
-        `SELECT id, slug, name, organization_id
-         FROM v2.properties
-         WHERE organization_id = ${sqlLiteral(member.organization_id)}
-           AND slug <> 'demo-hotel'
-           AND lower(name) NOT IN ('demo', 'demo hotel')
-           AND slug NOT LIKE '%seed%'
-           AND name NOT ILIKE '%seed archive%'
-         ORDER BY
-           CASE
-             WHEN slug = 'pelbu-olakha' THEN 0
-             WHEN slug ILIKE '%pelbu%' OR name ILIKE '%pelbu%' THEN 1
-             ELSE 2
-           END,
-           name`,
+        `SELECT p.id, p.slug, p.name, p.organization_id,
+                (SELECT count(*)::int FROM v2.rooms r WHERE r.property_id = p.id) AS room_count
+         FROM v2.properties p
+         WHERE p.organization_id = ${sqlLiteral(member.organization_id)}
+           AND p.slug <> 'demo-hotel'
+           AND lower(p.name) NOT IN ('demo', 'demo hotel')
+           AND p.slug NOT LIKE '%seed%'
+           AND p.name NOT ILIKE '%seed archive%'
+         ORDER BY p.name ASC`,
       )) as PropertyRow[];
       if (!properties?.length) {
         return reply.code(404).send({ ok: false, error: "No live properties for this organization" });
@@ -113,24 +114,22 @@ export async function registerAuthHotelEmailRoutes(app: FastifyInstance) {
         homeRoute: "/pin",
       });
 
+      const mapProp = (p: PropertyRow) => ({
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        organization_id: p.organization_id,
+        roomCount: Number(p.room_count ?? 0),
+      });
+
       return {
         ok: true,
         token,
         homeRoute: "/pin",
         email: member.email,
         orgRole: member.role,
-        property: {
-          id: property.id,
-          slug: property.slug,
-          name: property.name,
-          organization_id: property.organization_id,
-        },
-        properties: properties.map((p) => ({
-          id: p.id,
-          slug: p.slug,
-          name: p.name,
-          organization_id: p.organization_id,
-        })),
+        property: mapProp(property),
+        properties: properties.map(mapProp),
       };
     } catch (err) {
       if (err instanceof z.ZodError) {
@@ -158,10 +157,14 @@ export async function registerAuthHotelEmailRoutes(app: FastifyInstance) {
       }
       const properties = (await queryRaw(
         body.propertyId
-          ? `SELECT id, slug, name, organization_id FROM v2.properties
-             WHERE id = ${sqlLiteral(body.propertyId!)} LIMIT 1`
-          : `SELECT id, slug, name, organization_id FROM v2.properties
-             WHERE slug = ${sqlLiteral(body.propertySlug!)} LIMIT 1`,
+          ? `SELECT p.id, p.slug, p.name, p.organization_id,
+                    (SELECT count(*)::int FROM v2.rooms r WHERE r.property_id = p.id) AS room_count
+             FROM v2.properties p
+             WHERE p.id = ${sqlLiteral(body.propertyId!)} LIMIT 1`
+          : `SELECT p.id, p.slug, p.name, p.organization_id,
+                    (SELECT count(*)::int FROM v2.rooms r WHERE r.property_id = p.id) AS room_count
+             FROM v2.properties p
+             WHERE p.slug = ${sqlLiteral(body.propertySlug!)} LIMIT 1`,
       )) as PropertyRow[];
       const property = properties?.[0];
       if (!property) {
@@ -170,16 +173,18 @@ export async function registerAuthHotelEmailRoutes(app: FastifyInstance) {
       if (property.organization_id !== claims.organizationId) {
         return reply.code(403).send({ ok: false, error: "Hotel is outside your organization" });
       }
+      const switched = {
+        id: property.id,
+        slug: property.slug,
+        name: property.name,
+        organization_id: property.organization_id,
+        roomCount: Number(property.room_count ?? 0),
+      };
       if (property.id === claims.propertyId) {
         return {
           ok: true,
           token: bearerToken(req.headers.authorization),
-          property: {
-            id: property.id,
-            slug: property.slug,
-            name: property.name,
-            organization_id: property.organization_id,
-          },
+          property: switched,
         };
       }
       await queryRaw(
@@ -202,12 +207,7 @@ export async function registerAuthHotelEmailRoutes(app: FastifyInstance) {
       return {
         ok: true,
         token,
-        property: {
-          id: property.id,
-          slug: property.slug,
-          name: property.name,
-          organization_id: property.organization_id,
-        },
+        property: switched,
       };
     } catch (err) {
       if (err instanceof z.ZodError) {

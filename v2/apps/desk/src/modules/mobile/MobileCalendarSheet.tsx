@@ -225,9 +225,9 @@ export function MobileCalendarSheet({
                   className={[
                     "relative mx-auto flex aspect-square w-full max-w-[44px] flex-col items-center justify-center rounded-full text-[15px] font-semibold tabular-nums transition",
                     active
-                      ? "bg-[var(--hos-primary)] text-white shadow-[0_8px_20px_-10px_rgba(37,99,235,0.7)]"
+                      ? "bg-[var(--hos-primary)] text-white shadow-[0_8px_20px_-10px_color-mix(in_srgb,var(--hos-primary)_70%,transparent)]"
                       : isToday
-                        ? "bg-[rgba(37,99,235,0.12)] font-bold text-[var(--hos-primary)]"
+                        ? "bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] font-bold text-[var(--hos-primary)]"
                         : "text-[var(--hos-ink)] hover:bg-[rgba(15,23,42,0.05)]",
                   ].join(" ")}
                 >

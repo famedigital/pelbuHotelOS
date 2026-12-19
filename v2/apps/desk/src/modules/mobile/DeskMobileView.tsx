@@ -461,7 +461,7 @@ export function DeskMobileView() {
                   return (
                     <tr
                       key={s.id}
-                      className="active:bg-[rgba(37,99,235,0.06)]"
+                      className="active:bg-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]"
                       onClick={() => openStay(s.id)}
                     >
                       <td className="max-w-[9rem] px-2.5 py-2.5">

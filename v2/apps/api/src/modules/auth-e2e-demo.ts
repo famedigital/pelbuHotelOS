@@ -45,6 +45,11 @@ const DEMO_STAFF = {
 type StaffKey = keyof typeof DEMO_STAFF;
 
 function e2eEnabled(): boolean {
+  const isProd =
+    String(process.env.NODE_ENV ?? "").toLowerCase() === "production" ||
+    String(process.env.VERCEL_ENV ?? "").toLowerCase() === "production" ||
+    String(process.env.HOS_FORCE_PROD_GATES ?? "") === "1";
+  if (isProd) return false;
   return String(process.env.ALLOW_E2E_DEMO_AUTH ?? "") === "1";
 }
 

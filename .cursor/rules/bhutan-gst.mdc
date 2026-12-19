@@ -1,0 +1,18 @@
+---
+description: Bhutan GST 5% DRC invoices — gapless serials, FY, TPIN, not Indian GSTR
+globs: "**/*{invoice,tax,gst,report,folio}*"
+alwaysApply: false
+---
+
+# Bhutan GST
+
+- Default rate is **5%**. Items/services may be exempt or zero-rated. Inclusive or exclusive pricing follows the property setting.
+- Gapless serial tax invoice numbers (`INV-YYYY-####`) per `property_id` per fiscal year via PostgreSQL `property_sequences` — **never** compute purely in memory or gap a serial. FY = **1 Jul–30 Jun**.
+- Required fields: seller TPIN, buyer TPIN (when B2B / tour operator), taxable value, GST amount, total in **Nu**.
+- Keep room/folio tax, SDF handling, and DRC e-invoicing compliant with Bhutan rules.
+- Never use Indian tax layouts: no CGST/SGST/IGST, e-waybill, IRN, or GSTR-1.
+
+```text
+✅ GST 5% on Nu 350 → Nu 17.50 if exclusive (total Nu 367.50), or extract Nu 16.67 if inclusive
+❌ Split CGST 2.5% / SGST 2.5%
+```

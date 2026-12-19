@@ -576,7 +576,7 @@ export class StillWaterEngine {
 export function readStillWaterColors(el: Element): StillWaterColors {
   const cs = getComputedStyle(el);
   const canvas = cs.getPropertyValue("--hos-canvas").trim() || "#f0f4f9";
-  const primary = cs.getPropertyValue("--hos-primary-mid").trim() || "#1a73e8";
+  const primary = cs.getPropertyValue("--hos-primary-mid").trim() || "#d97706";
   const teal = cs.getPropertyValue("--hos-teal").trim() || "#007b83";
   const brass = cs.getPropertyValue("--hos-brass").trim() || "#e37400";
   const isDark =

@@ -1,4 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import {
+  getDb,
+  revokeTelegramChatPersist,
+  upsertPairTokenPersist,
+  upsertTelegramDocDraftPersist,
+  upsertTelegramStaffLinkPersist,
+  upsertTelegramTopicPersist,
+} from "@hos-v2/db";
 import { permission } from "@hos-v2/domain";
 import { z } from "zod";
 import {
@@ -69,6 +77,14 @@ registerCommand("hermes.createPairToken", async (raw, ctx) => {
     createdAt: new Date().toISOString(),
   };
   store.telegramPairTokens.push(row);
+  const db = getDb();
+  if (db) {
+    const persisted = await upsertPairTokenPersist(db, row);
+    if (!persisted.ok) {
+      store.telegramPairTokens = store.telegramPairTokens.filter((t) => t.id !== row.id);
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
   const deepLink = pairingDeepLink(token);
   ctx.audit({
     action: "hermes.createPairToken",
@@ -109,6 +125,13 @@ registerCommand("hermes.linkStaff", async (raw, ctx) => {
   if (existing) {
     existing.role = input.role;
     existing.staffName = input.staffName;
+    const dbExisting = getDb();
+    if (dbExisting) {
+      const persisted = await upsertTelegramStaffLinkPersist(dbExisting, existing);
+      if (!persisted.ok) {
+        return { ok: false, error: persisted.error, code: "PERSIST" };
+      }
+    }
     return { ok: true, data: { link: existing } };
   }
   const link = {
@@ -121,6 +144,14 @@ registerCommand("hermes.linkStaff", async (raw, ctx) => {
     active: true,
   };
   store.telegramStaffLinks.push(link);
+  const db = getDb();
+  if (db) {
+    const persisted = await upsertTelegramStaffLinkPersist(db, link);
+    if (!persisted.ok) {
+      store.telegramStaffLinks = store.telegramStaffLinks.filter((l) => l.id !== link.id);
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
   ctx.audit({
     action: "hermes.linkStaff",
     entityType: "telegram_staff_link",
@@ -175,6 +206,13 @@ registerCommand("hermes.bindTopic", async (raw, ctx) => {
   );
   if (existing) {
     existing.threadId = input.threadId;
+    const dbTopic = getDb();
+    if (dbTopic) {
+      const persisted = await upsertTelegramTopicPersist(dbTopic, existing);
+      if (!persisted.ok) {
+        return { ok: false, error: persisted.error, code: "PERSIST" };
+      }
+    }
     return { ok: true, data: { topic: existing } };
   }
   const topic = {
@@ -185,6 +223,14 @@ registerCommand("hermes.bindTopic", async (raw, ctx) => {
     kind: input.kind as HermesTopicKind,
   };
   store.telegramTopics.push(topic);
+  const db = getDb();
+  if (db) {
+    const persisted = await upsertTelegramTopicPersist(db, topic);
+    if (!persisted.ok) {
+      store.telegramTopics = store.telegramTopics.filter((t) => t.id !== topic.id);
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
   return { ok: true, data: { topic } };
 });
 
@@ -302,6 +348,17 @@ registerCommand("hermes.revokeChat", async (raw, ctx) => {
   if (!chat) return { ok: false, error: "Chat not found", code: "NOT_FOUND" };
   chat.status = "revoked";
   chat.revokedAt = new Date().toISOString();
+  const dbRevoke = getDb();
+  if (dbRevoke) {
+    const persisted = await revokeTelegramChatPersist(dbRevoke, {
+      id: chat.id,
+      propertyId: chat.propertyId,
+      revokedAt: chat.revokedAt,
+    });
+    if (!persisted.ok) {
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
   ctx.audit({
     action: "hermes.revokeChat",
     entityType: "telegram_chat",
@@ -345,6 +402,16 @@ registerCommand("hermes.discardDocDraft", async (raw, ctx) => {
   );
   if (!draft) return { ok: false, error: "Draft not found", code: "NOT_FOUND" };
   draft.status = "discarded";
+  const dbDiscard = getDb();
+  if (dbDiscard) {
+    const persisted = await upsertTelegramDocDraftPersist(dbDiscard, {
+      ...draft,
+      ocr: draft.ocr as Record<string, unknown>,
+    });
+    if (!persisted.ok) {
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
   return { ok: true, data: { id: draft.id, status: draft.status } };
 });
 
@@ -377,6 +444,16 @@ registerCommand("hermes.applyDocDraft", async (raw, ctx) => {
   draft.status = "applied";
   draft.appliedStayId = input.bookingId;
   draft.appliedAt = new Date().toISOString();
+  const dbApply = getDb();
+  if (dbApply) {
+    const persisted = await upsertTelegramDocDraftPersist(dbApply, {
+      ...draft,
+      ocr: draft.ocr as Record<string, unknown>,
+    });
+    if (!persisted.ok) {
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
   ctx.audit({
     action: "hermes.applyDocDraft",
     entityType: "telegram_doc_draft",
@@ -452,6 +529,17 @@ registerCommand("hermes.ocrDocument", async (raw, ctx) => {
       appliedAt: null,
     };
     store.telegramDocDrafts.unshift(draft);
+    const dbDraft = getDb();
+    if (dbDraft) {
+      const persisted = await upsertTelegramDocDraftPersist(dbDraft, {
+        ...draft,
+        ocr: draft.ocr as Record<string, unknown>,
+      });
+      if (!persisted.ok) {
+        store.telegramDocDrafts = store.telegramDocDrafts.filter((d) => d.id !== draft.id);
+        return { ok: false, error: persisted.error, code: "PERSIST" };
+      }
+    }
     draftId = draft.id;
   }
 

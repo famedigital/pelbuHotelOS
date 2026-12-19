@@ -21,6 +21,20 @@ test("fo deskRole can void/rebuild package charges", () => {
   assert.equal(roleAllows("fo_agent", permission("finance", "write")), true);
 });
 
+test("FO PIN 1111 (fo / fo_agent) can open POS shift", () => {
+  assert.equal(roleAllows("fo", permission("pos", "write")), true);
+  assert.equal(roleAllows("fo_agent", permission("pos", "write")), true);
+  assert.equal(roleAllows("front_desk", permission("pos", "write")), true);
+});
+
+test("reservations PIN can FOC (stayview + finance write)", () => {
+  assert.equal(normalizeActorRole("reservations"), "reservations");
+  assert.equal(normalizeActorRole("reservation"), "reservations");
+  assert.equal(roleAllows("reservations", permission("stayview", "write")), true);
+  assert.equal(roleAllows("reservations", permission("finance", "write")), true);
+  assert.equal(roleAllows("reservations", permission("groups", "write")), true);
+});
+
 test("permissions_agent_has_agency_org_read", () => {
   assert.equal(roleAllows("agent", permission("agency", "org.read")), true);
   assert.equal(roleAllows("partner", permission("agency", "org.read")), true);

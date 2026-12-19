@@ -2,7 +2,7 @@
  * Desk live sync — SSE outbox stream with poll fallback, multi-tab BroadcastChannel,
  * and visibility-aware backoff. Keeps FO boards fresh without thrashing renders.
  */
-import { apiAbsoluteUrl, sessionPropertyId } from "./api";
+import { apiAbsoluteUrl, sessionBearer, sessionPropertyId } from "./api";
 import { getQueryClient } from "./query";
 
 const TAB_CHANNEL = "hos-v2-desk-live";
@@ -205,6 +205,8 @@ function startSse(): void {
   const url = apiAbsoluteUrl("/v1/live/stream");
   url.searchParams.set("propertyId", sessionPropertyId());
   url.searchParams.set("since", String(cursor));
+  const tok = sessionBearer();
+  if (tok) url.searchParams.set("token", tok);
   const source = new EventSource(url.toString());
   es = source;
 

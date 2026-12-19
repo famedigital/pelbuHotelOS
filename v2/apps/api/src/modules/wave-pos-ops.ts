@@ -1,0 +1,428 @@
+/**
+ * Phase 2/3 Postgres-backed commands for:
+ * - Restaurant / Outlet profiles (v2.pos_outlets)
+ * - POS sales history (v2.pos_orders)
+ * - Inventory SKUs & append-only stock movements (v2.inventory_skus, v2.stock_movements)
+ * - Suppliers (v2.suppliers)
+ * - Print jobs queue with FOR UPDATE SKIP LOCKED claim (v2.print_jobs)
+ * - DOT HCS 2024 assessments & Compliance Vault (v2.dot_*, v2.property_compliance_documents)
+ * - Core HR leave & announcements (v2.staff_leave, v2.hr_announcements)
+ *
+ * All queries are parameterized ($1, $2, ...) and strictly scoped by property_id.
+ */
+import { queryParams, requireDb } from "@hos-v2/db";
+import { permission } from "@hos-v2/domain";
+import { z } from "zod";
+import { assertPermission, assertProperty, idempotencyKeySchema } from "../platform/command.js";
+import { registerCommand } from "./registry.js";
+
+function dbRequiredError() {
+  return { ok: false as const, error: "DATABASE_REQUIRED", code: "DATABASE_REQUIRED" };
+}
+
+/* ── Restaurant / Outlet Profiles ────────────────────────────────────────── */
+
+registerCommand("pos.outlets.list", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied = assertPermission(ctx.actor, permission("pos", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT * FROM v2.pos_outlets WHERE property_id = $1::uuid AND active = true ORDER BY name ASC`,
+    [input.propertyId],
+  );
+  return { ok: true, data: { outlets: rows } };
+});
+
+registerCommand("pos.outlets.upsert", async (raw, ctx) => {
+  const input = z
+    .object({
+      id: z.string().uuid().optional(),
+      propertyId: z.string().uuid(),
+      code: z.string().min(1).max(32),
+      name: z.string().min(1).max(120),
+      outletType: z.enum(["restaurant", "bar", "cafe", "room_service", "banquet"]).default("restaurant"),
+      logoUrl: z.string().nullable().optional(),
+      address: z.string().nullable().optional(),
+      phone: z.string().nullable().optional(),
+      tpn: z.string().nullable().optional(),
+      receiptHeader: z.string().nullable().optional(),
+      receiptFooter: z.string().nullable().optional(),
+      taxMode: z.enum(["gst_exclusive", "gst_inclusive", "exempt"]).default("gst_exclusive"),
+      scRate: z.number().min(0).max(0.5).default(0.1),
+      gstRate: z.number().min(0).max(0.5).default(0.05),
+      openingHours: z.string().nullable().optional(),
+      printerHost: z.string().nullable().optional(),
+      printerPort: z.number().int().min(1).max(65535).optional(),
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("settings", "write")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+
+  const id = input.id ?? crypto.randomUUID();
+  const rows = await queryParams(
+    `INSERT INTO v2.pos_outlets
+       (id, property_id, code, name, outlet_type, logo_url, address, phone, tpn,
+        receipt_header, receipt_footer, tax_mode, sc_rate, gst_rate, opening_hours,
+        printer_host, printer_port, updated_at)
+     VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now())
+     ON CONFLICT (property_id, code) DO UPDATE SET
+       name = EXCLUDED.name,
+       outlet_type = EXCLUDED.outlet_type,
+       logo_url = EXCLUDED.logo_url,
+       address = EXCLUDED.address,
+       phone = EXCLUDED.phone,
+       tpn = EXCLUDED.tpn,
+       receipt_header = EXCLUDED.receipt_header,
+       receipt_footer = EXCLUDED.receipt_footer,
+       tax_mode = EXCLUDED.tax_mode,
+       sc_rate = EXCLUDED.sc_rate,
+       gst_rate = EXCLUDED.gst_rate,
+       opening_hours = EXCLUDED.opening_hours,
+       printer_host = EXCLUDED.printer_host,
+       printer_port = EXCLUDED.printer_port,
+       active = true,
+       updated_at = now()
+     RETURNING *`,
+    [
+      id,
+      input.propertyId,
+      input.code.trim().toUpperCase(),
+      input.name.trim(),
+      input.outletType,
+      input.logoUrl ?? null,
+      input.address ?? null,
+      input.phone ?? null,
+      input.tpn ?? null,
+      input.receiptHeader ?? null,
+      input.receiptFooter ?? null,
+      input.taxMode,
+      input.scRate,
+      input.gstRate,
+      input.openingHours ?? null,
+      input.printerHost ?? null,
+      input.printerPort ?? 9100,
+    ],
+  );
+  return { ok: true, data: rows[0] };
+});
+
+/* ── POS Sales Register ──────────────────────────────────────────────────── */
+
+registerCommand("pos.sales.list", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      limit: z.number().int().min(1).max(500).default(100),
+      offset: z.number().int().min(0).max(100_000).default(0),
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("pos", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT * FROM v2.pos_orders
+     WHERE property_id = $1::uuid
+       AND ($2::date IS NULL OR business_date >= $2::date)
+       AND ($3::date IS NULL OR business_date <= $3::date)
+     ORDER BY created_at DESC
+     LIMIT $4 OFFSET $5`,
+    [input.propertyId, input.from ?? null, input.to ?? null, input.limit, input.offset],
+  );
+  return { ok: true, data: { orders: rows } };
+});
+
+/* ── Inventory SKUs & Append-Only Stock Movements ────────────────────────── */
+
+registerCommand("inventory.skus.list", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied = assertPermission(ctx.actor, permission("stock", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT * FROM v2.inventory_skus WHERE property_id = $1::uuid AND active = true ORDER BY name ASC`,
+    [input.propertyId],
+  );
+  return { ok: true, data: { skus: rows } };
+});
+
+registerCommand("inventory.skus.upsert", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      code: z.string().min(1).max(64),
+      name: z.string().min(1).max(160),
+      barcode: z.string().nullable().optional(),
+      category: z.string().default("general"),
+      baseUom: z.string().default("ea"),
+      packUom: z.string().nullable().optional(),
+      packSize: z.number().positive().nullable().optional(),
+      caseSize: z.number().positive().nullable().optional(),
+      pourMl: z.number().positive().nullable().optional(),
+      reorderLevel: z.number().nonnegative().default(0),
+      costPerBase: z.number().nonnegative().default(0),
+      gstRate: z.number().min(0).max(0.5).default(0.05),
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("stock", "write")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `INSERT INTO v2.inventory_skus
+       (property_id, code, name, barcode, category, base_uom, pack_uom, pack_size, case_size, pour_ml, reorder_level, cost_per_base, gst_rate, updated_at)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+     ON CONFLICT (property_id, code) DO UPDATE SET
+       name = EXCLUDED.name,
+       barcode = EXCLUDED.barcode,
+       category = EXCLUDED.category,
+       base_uom = EXCLUDED.base_uom,
+       pack_uom = EXCLUDED.pack_uom,
+       pack_size = EXCLUDED.pack_size,
+       case_size = EXCLUDED.case_size,
+       pour_ml = EXCLUDED.pour_ml,
+       reorder_level = EXCLUDED.reorder_level,
+       cost_per_base = EXCLUDED.cost_per_base,
+       gst_rate = EXCLUDED.gst_rate,
+       active = true,
+       updated_at = now()
+     RETURNING *`,
+    [
+      input.propertyId,
+      input.code.trim().toUpperCase(),
+      input.name.trim(),
+      input.barcode ?? null,
+      input.category,
+      input.baseUom,
+      input.packUom ?? null,
+      input.packSize ?? null,
+      input.caseSize ?? null,
+      input.pourMl ?? null,
+      input.reorderLevel,
+      input.costPerBase,
+      input.gstRate,
+    ],
+  );
+  return { ok: true, data: rows[0] };
+});
+
+registerCommand("inventory.move", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      skuId: z.string().uuid(),
+      kind: z.enum(["opening", "receive", "sale", "waste", "adjust", "count", "transfer"]),
+      qtyDelta: z.number().refine((n) => n !== 0, "qtyDelta cannot be zero"),
+      unitCost: z.number().nonnegative().nullable().optional(),
+      batchNo: z.string().nullable().optional(),
+      expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      note: z.string().max(300).nullable().optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("stock", "write")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+
+  const rows = await queryParams<{ movement_id: string; on_hand_qty: string | number }>(
+    `WITH ins AS (
+       INSERT INTO v2.stock_movements
+         (property_id, sku_id, kind, qty_delta, unit_cost, batch_no, expiry_date, note, idempotency_key, created_by_staff_id)
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::date, $8, $9, $10::uuid)
+       ON CONFLICT (property_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+       RETURNING id, qty_delta
+     )
+     UPDATE v2.inventory_skus s
+     SET on_hand_qty = s.on_hand_qty + ins.qty_delta, updated_at = now()
+     FROM ins
+     WHERE s.id = $2::uuid AND s.property_id = $1::uuid
+     RETURNING ins.id AS movement_id, s.on_hand_qty`,
+    [
+      input.propertyId,
+      input.skuId,
+      input.kind,
+      input.qtyDelta,
+      input.unitCost ?? null,
+      input.batchNo ?? null,
+      input.expiryDate ?? null,
+      input.note ?? null,
+      input.idempotencyKey,
+      /^[0-9a-f-]{36}$/i.test(ctx.actor.staffId) ? ctx.actor.staffId : null,
+    ],
+  );
+  if (rows.length === 0) {
+    return { ok: true, data: { idempotent: true } };
+  }
+  return {
+    ok: true,
+    data: { movementId: rows[0]?.movement_id, onHandQty: Number(rows[0]?.on_hand_qty ?? 0) },
+  };
+});
+
+/* ── Print Jobs Queue (FOR UPDATE SKIP LOCKED) ───────────────────────────── */
+
+registerCommand("print.jobs.enqueue", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      outletId: z.string().uuid().nullable().optional(),
+      jobType: z.enum(["kot", "receipt", "bill", "standee", "invoice"]),
+      printerTarget: z.string().default("default"),
+      payloadEscpos: z.string().nullable().optional(),
+      payloadHtml: z.string().nullable().optional(),
+    })
+    .parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `INSERT INTO v2.print_jobs (property_id, outlet_id, job_type, printer_target, payload_escpos, payload_html)
+     VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)
+     RETURNING id, status, created_at`,
+    [
+      input.propertyId,
+      input.outletId ?? null,
+      input.jobType,
+      input.printerTarget,
+      input.payloadEscpos ?? null,
+      input.payloadHtml ?? null,
+    ],
+  );
+  return { ok: true, data: rows[0] };
+});
+
+registerCommand("print.jobs.claim", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      agentId: z.string().min(1).max(120),
+    })
+    .parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `WITH next_job AS (
+       SELECT id FROM v2.print_jobs
+       WHERE property_id = $1::uuid AND status = 'queued'
+       ORDER BY created_at ASC
+       FOR UPDATE SKIP LOCKED
+       LIMIT 1
+     )
+     UPDATE v2.print_jobs j
+     SET status = 'claimed', claimed_by = $2, claimed_at = now(), attempts = attempts + 1
+     FROM next_job
+     WHERE j.id = next_job.id
+     RETURNING j.*`,
+    [input.propertyId, input.agentId],
+  );
+  return { ok: true, data: { job: rows[0] ?? null } };
+});
+
+/* ── DOT HCS 2024 & Compliance Vault ─────────────────────────────────────── */
+
+registerCommand("dot.assessments.list", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT * FROM v2.dot_assessments WHERE property_id = $1::uuid ORDER BY created_at DESC`,
+    [input.propertyId],
+  );
+  return { ok: true, data: { assessments: rows } };
+});
+
+registerCommand("dot.assessments.create", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      title: z.string().min(1).max(160),
+      starRating: z.union([z.literal(3), z.literal(4)]),
+    })
+    .parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `INSERT INTO v2.dot_assessments (property_id, title, star_rating, created_by_staff_id)
+     VALUES ($1::uuid, $2, $3, $4::uuid)
+     RETURNING *`,
+    [
+      input.propertyId,
+      input.title.trim(),
+      input.starRating,
+      /^[0-9a-f-]{36}$/i.test(ctx.actor.staffId) ? ctx.actor.staffId : null,
+    ],
+  );
+  return { ok: true, data: rows[0] };
+});
+
+registerCommand("compliance.docs.list", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT * FROM v2.property_compliance_documents WHERE property_id = $1::uuid ORDER BY expiry_date ASC NULLS LAST, title ASC`,
+    [input.propertyId],
+  );
+  return { ok: true, data: { documents: rows } };
+});
+
+/* ── Core HR: Leave & Announcements ──────────────────────────────────────── */
+
+registerCommand("hr.leave.list", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied = assertPermission(ctx.actor, permission("hr", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT l.*, s.display_name AS staff_name
+     FROM v2.staff_leave l
+     JOIN v2.staff s ON s.id = l.staff_id
+     WHERE l.property_id = $1::uuid
+     ORDER BY l.created_at DESC
+     LIMIT 200`,
+    [input.propertyId],
+  );
+  return { ok: true, data: { requests: rows } };
+});
+
+registerCommand("hr.leave.request", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      staffId: z.string().uuid(),
+      leaveType: z.string().min(1).max(32),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      days: z.number().positive().max(365),
+      reason: z.string().max(400).optional(),
+    })
+    .parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `INSERT INTO v2.staff_leave (property_id, staff_id, leave_type, start_date, end_date, days, reason)
+     VALUES ($1::uuid, $2::uuid, $3, $4::date, $5::date, $6, $7)
+     RETURNING *`,
+    [input.propertyId, input.staffId, input.leaveType, input.startDate, input.endDate, input.days, input.reason ?? null],
+  );
+  return { ok: true, data: rows[0] };
+});
+
+registerCommand("hr.announcements.list", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied = assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const rows = await queryParams(
+    `SELECT * FROM v2.hr_announcements WHERE property_id = $1::uuid ORDER BY created_at DESC LIMIT 50`,
+    [input.propertyId],
+  );
+  return { ok: true, data: { announcements: rows } };
+});

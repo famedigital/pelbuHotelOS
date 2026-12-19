@@ -13,6 +13,7 @@ import {
   folioTotals,
   groupMembers,
   nightsBetween,
+  stayBillingMode,
   useFrontOfficeStore,
   type FolioLine,
   type Stay,
@@ -96,9 +97,16 @@ export function GroupInvoiceModal({
     [stays],
   );
 
+  const focPeers = useMemo(
+    () => peers.filter((s) => stayBillingMode(s) === "complementary"),
+    [peers],
+  );
+
   const chargeLines = useMemo(() => {
     const out: { stay: Stay; line: FolioLine }[] = [];
     for (const s of peers) {
+      /* FOC rooms: do not print reversed package noise — shown as Complementary rows. */
+      if (stayBillingMode(s) === "complementary") continue;
       for (const l of s.folioLines) {
         if (l.stream !== "master" || l.voided || l.totalAmount < 0) continue;
         out.push({ stay: s, line: l });
@@ -110,6 +118,7 @@ export function GroupInvoiceModal({
   const paymentLines = useMemo(() => {
     const out: FolioLine[] = [];
     for (const s of peers) {
+      if (stayBillingMode(s) === "complementary") continue;
       for (const l of s.folioLines) {
         if (l.stream !== "master" || l.voided || l.totalAmount >= 0) continue;
         out.push(l);
@@ -355,7 +364,7 @@ export function GroupInvoiceModal({
                   </tr>
                 </thead>
                 <tbody>
-                  {chargeLines.length === 0 ? (
+                  {chargeLines.length === 0 && focPeers.length === 0 ? (
                     <tr>
                       <td
                         colSpan={7}
@@ -366,35 +375,68 @@ export function GroupInvoiceModal({
                       </td>
                     </tr>
                   ) : (
-                    chargeLines.map(({ stay, line }, i) => {
-                      const isRoom = line.kind === "room";
-                      const n = nightsBetween(stay.checkIn, stay.checkOut);
-                      return (
-                        <tr key={`${stay.id}-${line.id}-${i}`} className="align-top">
-                          <td className="border border-[#1a1410] px-1.5 py-1 font-medium">
-                            {stay.roomNumber ?? "—"}
-                          </td>
-                          <td className="border border-[#1a1410] px-1.5 py-1">
-                            {stay.guestName}
-                          </td>
-                          <td className="border border-[#1a1410] px-1.5 py-1">
-                            {lineDesc(line)}
-                          </td>
-                          <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
-                            {isRoom ? shortDate(stay.checkIn) : "—"}
-                          </td>
-                          <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
-                            {isRoom ? shortDate(stay.checkOut) : "—"}
-                          </td>
-                          <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
-                            {isRoom ? n || "—" : "—"}
-                          </td>
-                          <td className="border border-[#1a1410] px-1.5 py-1 text-right font-medium tabular-nums">
-                            {moneyPlain(line.totalAmount)}
-                          </td>
-                        </tr>
-                      );
-                    })
+                    <>
+                      {chargeLines.map(({ stay, line }, i) => {
+                        const isRoom = line.kind === "room";
+                        const n = nightsBetween(stay.checkIn, stay.checkOut);
+                        return (
+                          <tr
+                            key={`${stay.id}-${line.id}-${i}`}
+                            className="align-top"
+                          >
+                            <td className="border border-[#1a1410] px-1.5 py-1 font-medium">
+                              {stay.roomNumber ?? "—"}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1">
+                              {stay.guestName}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1">
+                              {lineDesc(line)}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
+                              {isRoom ? shortDate(stay.checkIn) : "—"}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
+                              {isRoom ? shortDate(stay.checkOut) : "—"}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
+                              {isRoom ? n || "—" : "—"}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 text-right font-medium tabular-nums">
+                              {moneyPlain(line.totalAmount)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {focPeers.map((stay) => {
+                        const n = nightsBetween(stay.checkIn, stay.checkOut);
+                        return (
+                          <tr key={`foc-${stay.id}`} className="align-top bg-[#f7f4ef]">
+                            <td className="border border-[#1a1410] px-1.5 py-1 font-medium">
+                              {stay.roomNumber ?? "—"}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1">
+                              {stay.guestName}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 font-semibold text-[#6e2c2c]">
+                              Complementary (FOC) · house guest · no tax invoice
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
+                              {shortDate(stay.checkIn)}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
+                              {shortDate(stay.checkOut)}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
+                              {n || "—"}
+                            </td>
+                            <td className="border border-[#1a1410] px-1.5 py-1 text-right font-medium tabular-nums">
+                              0
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </>
                   )}
                 </tbody>
                 <tfoot>

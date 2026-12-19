@@ -26,6 +26,11 @@ export function GuideCompanionPage() {
         actorName={actor.name}
       />
       <div className="mx-auto w-full max-w-lg px-3 pb-10">
+        <p className="mb-3 text-[12px] text-[var(--hos-ink-3)]">
+          Agency trip shares open at{" "}
+          <code className="text-[var(--hos-ink-2)]">/trip-share/&lt;token&gt;</code>{" "}
+          (guide tier — no rates).
+        </p>
         <button
           type="button"
           className="w-full rounded-xl border border-[var(--hos-line)] py-3 text-[13px] font-bold text-[var(--hos-ink-2)]"

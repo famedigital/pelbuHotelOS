@@ -172,10 +172,10 @@ export function buildConnectedHotels(input: {
           false)),
   );
   const arOutstanding = fiscal
-    .filter((d) => d.status !== "paid" && d.status !== "void")
+    .filter((d) => d.settlementStatus !== "paid" && d.status !== "void")
     .reduce((n, d) => n + d.amount, 0);
   const paidTotal = fiscal
-    .filter((d) => d.status === "paid")
+    .filter((d) => d.settlementStatus === "paid")
     .reduce((n, d) => n + d.amount, 0);
   const staysHeld = live.filter((s) => s.status === "held").length;
   const staysInHouse = live.filter((s) => s.status === "checked_in").length;
@@ -307,10 +307,10 @@ export function buildPartneredAgentRows(input: {
       utilPct,
       aging90: agent.aging.d90,
       arOutstanding: fiscal
-        .filter((d) => d.status !== "paid" && d.status !== "void")
+        .filter((d) => d.settlementStatus !== "paid" && d.status !== "void")
         .reduce((n, d) => n + d.amount, 0),
       paidTotal: fiscal
-        .filter((d) => d.status === "paid")
+        .filter((d) => d.settlementStatus === "paid")
         .reduce((n, d) => n + d.amount, 0),
       depositAwaiting: input.depositAwaitingByAgent[agent.id] ?? 0,
       staysHeld: live.filter((s) => s.status === "held").length,
@@ -430,8 +430,8 @@ export function buildAgentStatement(input: {
       stayDates: "—",
       nights: 0,
       amount: d.amount,
-      paid: d.status === "paid" ? d.amount : 0,
-      balance: d.status === "paid" ? 0 : d.amount,
+      paid: d.settlementStatus === "paid" ? d.amount : 0,
+      balance: d.settlementStatus === "paid" ? 0 : d.amount,
     });
   }
 

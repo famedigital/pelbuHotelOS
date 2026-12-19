@@ -475,13 +475,15 @@ export function DeskPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
-      <div className="flex h-7 shrink-0 items-center gap-2">
-        <h1 className="m-0 truncate text-sm font-semibold tracking-tight text-[var(--hos-ink)]">
-          Desk
-          <span className="ml-2 font-normal text-[var(--hos-ink-3)]">
+      <div className="flex shrink-0 items-center justify-between gap-2 py-0.5">
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          <h1 className="m-0 truncate text-[1.5rem] font-semibold leading-none tracking-[-0.025em] text-[var(--hos-ink)] lg:text-[1.75rem]">
+            Front Desk
+          </h1>
+          <span className="truncate text-[13px] font-medium text-[var(--hos-ink-3)]">
             {datePretty}
           </span>
-        </h1>
+        </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <EndOfShiftBriefing
             open={shiftBriefingOpen}
@@ -497,13 +499,13 @@ export function DeskPage() {
                 : `${auditReady.blockers} blocker(s) before close`
             }
             className={[
-              "hos-btn-tactile inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 text-[12px] font-medium tracking-tight text-[var(--hos-ink-2)]",
+              "levena-pill-btn inline-flex h-8 shrink-0 items-center gap-2 px-3 text-[12px] font-semibold",
               auditReady.blockers > 0 && auditReady.score < 50
                 ? "!border-[color-mix(in_srgb,var(--hos-ruby)_40%,transparent)] !text-[var(--hos-ruby)]"
                 : "",
             ].join(" ")}
           >
-            <MoonStar className="size-3.5 shrink-0 opacity-70" strokeWidth={2} aria-hidden />
+            <MoonStar className="size-3.5 shrink-0 opacity-75" strokeWidth={2} aria-hidden />
             <span>Audit</span>
             <span className="font-mono text-[12px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]">
               {auditReady.score}%
@@ -514,7 +516,7 @@ export function DeskPage() {
 
       <motion.div
         data-tour="kpis"
-        className="hos-desk-kpi-strip grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-line)] sm:grid-cols-4 xl:grid-cols-8"
+        className="hos-desk-kpi-strip grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8"
         variants={staggerChildren}
         initial={reduce ? false : "hidden"}
         animate="show"
@@ -731,27 +733,28 @@ export function DeskPage() {
             </div>
             <button
               type="button"
+              aria-pressed={vipOnly}
               onClick={() => setVipOnly((v) => !v)}
-              className={`hos-btn-tactile rounded-md border px-2.5 py-1.5 text-[11px] font-medium ${
+              className={`h-8 rounded-[9px] border px-3 text-[12px] font-semibold transition ${
                 vipOnly
-                  ? "border-[var(--hos-ink)] bg-[var(--hos-ink)] text-white"
-                  : "border-[var(--hos-line)] text-[var(--hos-ink-2)]"
+                  ? "border-transparent bg-[var(--hos-accent)] text-[var(--hos-accent-ink,#1f1603)] shadow-[var(--hos-accent-glow)]"
+                  : "border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
               }`}
             >
               VIP
             </button>
             <div
-              className="flex overflow-hidden rounded-md border border-[var(--hos-line)]"
+              className="levena-seg-track flex items-center gap-0.5 p-0.5"
               role="group"
               aria-label="List layout"
             >
               <button
                 type="button"
                 onClick={() => setListMode("table")}
-                className={`hos-btn-tactile inline-flex h-8 min-w-8 items-center justify-center px-2 ${
+                className={`inline-flex h-7 min-w-8 items-center justify-center rounded-[8px] px-2 transition ${
                   listMode === "table"
-                    ? "bg-[var(--hos-primary)] text-white"
-                    : "text-[var(--hos-ink-2)]"
+                    ? "levena-seg-thumb text-[var(--hos-ink)]"
+                    : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
                 }`}
                 aria-pressed={listMode === "table"}
                 aria-label="Table view"
@@ -762,10 +765,10 @@ export function DeskPage() {
               <button
                 type="button"
                 onClick={() => setListMode("cards")}
-                className={`hos-btn-tactile inline-flex h-8 min-w-8 items-center justify-center px-2 ${
+                className={`inline-flex h-7 min-w-8 items-center justify-center rounded-[8px] px-2 transition ${
                   listMode === "cards"
-                    ? "bg-[var(--hos-primary)] text-white"
-                    : "text-[var(--hos-ink-2)]"
+                    ? "levena-seg-thumb text-[var(--hos-ink)]"
+                    : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
                 }`}
                 aria-pressed={listMode === "cards"}
                 aria-label="Card view"

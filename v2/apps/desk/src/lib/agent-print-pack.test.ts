@@ -183,7 +183,8 @@ describe("buildAgentPrintPack", () => {
     party: "Soul Trips",
     partyType: "agent",
     amount: 36_000,
-    status: "paid",
+    status: "issued",
+    settlementStatus: "paid",
     at: "2026-10-15T10:00:00.000Z",
     guestName: "mBoB batch",
   };

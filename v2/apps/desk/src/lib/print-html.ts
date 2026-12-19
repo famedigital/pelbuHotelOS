@@ -42,17 +42,23 @@ export function printHtmlDocument(html: string, title = "Print"): void {
       win.focus();
       win.print();
     } finally {
-      // Delay remove so the print dialog can attach to the frame.
-      window.setTimeout(cleanup, 1000);
+      // Keep frame until dialog closes (POS thermal / Chrome on Windows AIO).
+      const detach = () => window.setTimeout(cleanup, 1500);
+      try {
+        win.addEventListener("afterprint", detach, { once: true });
+      } catch {
+        /* ignore */
+      }
+      window.setTimeout(cleanup, 120_000);
     }
   };
 
   // Images / fonts: print after load; fallback timer if load already fired.
   if (doc.readyState === "complete") {
-    window.setTimeout(trigger, 50);
+    window.setTimeout(trigger, 80);
   } else {
-    iframe.addEventListener("load", () => window.setTimeout(trigger, 50), { once: true });
-    window.setTimeout(trigger, 300);
+    iframe.addEventListener("load", () => window.setTimeout(trigger, 80), { once: true });
+    window.setTimeout(trigger, 400);
   }
 }
 

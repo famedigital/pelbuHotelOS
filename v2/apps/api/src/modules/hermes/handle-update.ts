@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import {
+  getDb,
+  insertTelegramEventPersist,
+  queryParams,
+  upsertPairTokenPersist,
+  upsertTelegramChatPersist,
+  upsertTelegramDocDraftPersist,
+} from "@hos-v2/db";
 import { store, type TelegramDocDraftRow } from "../../platform/memory-store.js";
 import {
   answerCallbackQuery,
@@ -59,6 +67,26 @@ export function rememberUpdateId(updateId: number | undefined): boolean {
   return false;
 }
 
+/**
+ * Deduplicate Telegram webhook updates across API restarts via v2.hermes_seen_updates
+ * when Postgres is bound (falls back cleanly to in-memory TTL if 0026 isn't applied).
+ */
+export async function rememberUpdateIdDurable(updateId: number | undefined): Promise<boolean> {
+  if (rememberUpdateId(updateId)) return true;
+  if (updateId == null || !Number.isFinite(updateId) || !getDb()) return false;
+  try {
+    const inserted = await queryParams<{ update_id: string | number }>(
+      `INSERT INTO v2.hermes_seen_updates (update_id) VALUES ($1::bigint)
+       ON CONFLICT (update_id) DO NOTHING
+       RETURNING update_id`,
+      [Math.trunc(updateId)],
+    );
+    return inserted.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 function logEvent(
   propertyId: string,
   chatId: number | null,
@@ -66,7 +94,7 @@ function logEvent(
   intent: string,
   payload: Record<string, unknown>,
 ) {
-  store.telegramEvents.unshift({
+  const row = {
     id: randomUUID(),
     propertyId,
     chatId,
@@ -74,8 +102,17 @@ function logEvent(
     intent,
     payload,
     createdAt: new Date().toISOString(),
-  });
+  };
+  store.telegramEvents.unshift(row);
   if (store.telegramEvents.length > 500) store.telegramEvents.length = 500;
+  const db = getDb();
+  if (db) {
+    void insertTelegramEventPersist(db, row).then((res) => {
+      if (!res.ok) {
+        console.error("[hermes] event persist failed", res.error);
+      }
+    });
+  }
 }
 
 function parseStartPair(text: string | undefined): string | null {
@@ -197,6 +234,23 @@ async function handlePair(
         agentId: row.agentId,
         status: "active",
       });
+    }
+  }
+  const db = getDb();
+  if (db) {
+    const tokenOk = await upsertPairTokenPersist(db, row);
+    if (!tokenOk.ok) {
+      console.error("[hermes] pair token persist failed", tokenOk.error);
+    }
+    if (existing && existing.propertyId !== row.propertyId) {
+      const revokeOk = await upsertTelegramChatPersist(db, existing);
+      if (!revokeOk.ok) {
+        console.error("[hermes] prior chat revoke persist failed", revokeOk.error);
+      }
+    }
+    const chatOk = await upsertTelegramChatPersist(db, chat);
+    if (!chatOk.ok) {
+      console.error("[hermes] chat pair persist failed", chatOk.error);
     }
   }
   const prop = store.ensureDemoProperty(row.propertyId);
@@ -403,7 +457,7 @@ async function handleTextCommand(
 export async function handleTelegramUpdate(
   update: TelegramUpdate,
 ): Promise<{ handled: boolean; detail?: string }> {
-  if (rememberUpdateId(update.update_id)) {
+  if (await rememberUpdateIdDurable(update.update_id)) {
     return { handled: true, detail: "deduped" };
   }
 
@@ -544,6 +598,15 @@ export async function handleTelegramUpdate(
       appliedAt: null,
     };
     store.telegramDocDrafts.unshift(draft);
+    const dbDraft = getDb();
+    if (dbDraft) {
+      void upsertTelegramDocDraftPersist(dbDraft, {
+        ...draft,
+        ocr: draft.ocr as Record<string, unknown>,
+      }).then((res) => {
+        if (!res.ok) console.error("[hermes] doc draft persist failed", res.error);
+      });
+    }
     store.hermesPendingAttach.set(String(chatId), {
       draftId: draft.id,
       propertyId: chat.propertyId,

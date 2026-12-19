@@ -1,0 +1,39 @@
+---
+description: Hotel desk & back-office views — pulse hubs vs opaque high-density registers
+globs: "v2/apps/desk/src/modules/**/*.{ts,tsx},v2/packages/ui/src/components/**/*.{ts,tsx}"
+alwaysApply: false
+---
+
+# Desk & office grids
+
+Hotel OS v2 desk (`v2/apps/desk`) follows the **Alpine Glass** design system (`v2-design-system.mdc`) — never stock purple SaaS gradients, Magic UI, or Aceternity.
+
+## Two surfaces (never mix)
+
+| Surface | Modules | Pattern |
+|---------|---------|---------|
+| **Pulse / hub** | Today / Dashboard, `IntelligenceHub`, `TelegramOverviewPage`, attention boards | Compact KPI cards, status badges (always with icon or label), clear primary CTA. One page job. |
+| **Operational register / grid** | `StayViewPage`, `ReservationsPage`, `FinancePage`, `BankReconPage`, `PurchasesPage`, `ReportsPage`, `NightAuditPage`, `AgentsPage`, `GuestsPage` | Calm, opaque, high-density list table or rack grid (`ResponsiveDataList`, sticky header, hairlines, tabular `MoneyText` / `.hos-num`). **No cards-as-reports.** |
+
+## Invariants
+
+- **StayHub is the only stay editor.** Rack, Today, reservations list, arrivals, POS, and laundry open `StayHubDrawer` / `StaySheet`. Tables are not a second inline stay editor.
+- **No `backdrop-filter` on grid cells or rack bars.** Outer chrome and floating toolbars may use `.hos-glass-1/2/3`; inner table rows, folio lines, and calendar cells stay **opaque** for 60fps and crisp contrast.
+- Use `var(--hos-*)` tokens and `hos-*` classes only (no Tailwind, no AG Grid / MUI DataGrid).
+- Comfortable dense rows (~36–40px). Columns auto-size to fill the viewport; scroll only when content overflows. Never crush guest name, room, booking ref, invoice number, or Nu amounts.
+- Filters: search/filter chips above the table first; quiet column sort/filter second.
+- Use `CommandPalette` / shell navigation consistently; do not duplicate title headers and breadcrumbs fighting the same action bar.
+- Lock viewport cleanly inside `ModuleFrame` so the table scrollport owns leftover height rather than the whole window.
+
+## Hard bans
+
+- Magic UI, Aceternity, purple SaaS gradients, cards-as-reports on financial registers.
+- Indian GSTR / CGST / SGST / e-waybill / IRN.
+- Fake bank confirmation, invented KPI/chart series, or hardcoded mock arrays (show an empty state when empty).
+- Full-table unpaginated dumps on large operational registers.
+
+## A11y & domain
+
+- Keep accessible form labels unique (e.g. one `getByLabel(...)` per distinct field).
+- Status colors (ok / info / warn / danger / group / vip / neutral) always pair with an icon or text label.
+- Currency **Nu** (`MoneyText` / `.hos-num`). GST **5%** DRC. FY **1 Jul–30 Jun**.

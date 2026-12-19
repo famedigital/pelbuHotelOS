@@ -18,7 +18,7 @@ export function apiAbsoluteUrl(path: string): URL {
   return new URL(p, origin);
 }
 
-function sessionBearer(): string | null {
+export function sessionBearer(): string | null {
   try {
     return (
       sessionStorage.getItem("hos.v2.desk.token") ||
@@ -32,10 +32,51 @@ function sessionBearer(): string | null {
 
 /** Fired when active `hos.v2.propertyId` changes (hotel switch / login). */
 export const HOS_PROPERTY_CHANGED_EVENT = "hos:v2:property-changed";
+const PROPERTY_CHANNEL_NAME = "hos-v2-property-changed";
+
+let propertyChannel: BroadcastChannel | null = null;
+function getPropertyChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return null;
+  if (!propertyChannel) {
+    propertyChannel = new BroadcastChannel(PROPERTY_CHANNEL_NAME);
+    propertyChannel.addEventListener("message", (ev) => {
+      const data = ev.data as { propertyId?: string } | null;
+      const incoming = data?.propertyId;
+      const current = sessionStorage.getItem("hos.v2.desk.property");
+      if (!incoming || !current) return;
+      try {
+        const parsed = JSON.parse(current) as { id?: string };
+        if (parsed.id && parsed.id !== incoming) {
+          /* Cross-tab tenant switch wipe (adapted from GoKora forget-shop-browser.ts). */
+          sessionStorage.removeItem("hos.v2.desk.token");
+          sessionStorage.removeItem("hos.v2.desk.staff");
+          sessionStorage.removeItem("hos.v2.desk.property");
+          window.dispatchEvent(new Event(HOS_PROPERTY_CHANGED_EVENT));
+          window.location.reload();
+        }
+      } catch {
+        /* ignore malformed stored JSON */
+      }
+    });
+  }
+  return propertyChannel;
+}
+
+if (typeof window !== "undefined") {
+  getPropertyChannel();
+}
 
 export function notifyPropertyChanged(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(HOS_PROPERTY_CHANGED_EVENT));
+  try {
+    const propertyId = localStorage.getItem("hos.v2.propertyId");
+    if (propertyId) {
+      getPropertyChannel()?.postMessage({ propertyId });
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 /** Active tenant from hotel login; falls back to local demo id only. */
@@ -133,9 +174,14 @@ export async function apiGet<T>(
   }
   const promise = (async () => {
     try {
+      const token = sessionBearer();
       const res = await fetchWithRetry(
         `${API_BASE}${path}`,
-        { method: "GET", signal: controller.signal },
+        {
+          method: "GET",
+          signal: controller.signal,
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        },
         { retries: opts?.retries ?? 2 },
       );
       if (!res.ok) {

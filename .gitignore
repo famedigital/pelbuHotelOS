@@ -98,6 +98,11 @@ scripts/cutover/_pelbu-*.sql
 scripts/cutover/_pelbu-*-payload.json
 scripts/cutover/_xlsx-*
 scripts/cutover/_reservation-*
+v2/apps/api/_uat-*.json
+v2/apps/api/_uat-*.mjs
+.hos-v2-deploy.lock
+tmp-deploy/
+v2/apps/desk/test-results/
 scripts/cutover/node_modules/
 v2/node_modules/
 v2/**/node_modules/

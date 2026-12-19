@@ -2,3 +2,8 @@ export * from "./types.js";
 export * from "./money.js";
 export * from "./project-share-tier.js";
 export * from "./claims.js";
+export * from "./guides.js";
+export * from "./fleet.js";
+export * from "./trips.js";
+export * from "./docs.js";
+export * from "./catalog/index.js";

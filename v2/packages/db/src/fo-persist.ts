@@ -26,6 +26,24 @@ function money(n: number): string {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+function normalizeBillingMode(
+  raw: string | null | undefined,
+  notes: string | null | undefined,
+): "standard" | "complementary" | "no_bill" {
+  if (raw === "complementary" || raw === "no_bill" || raw === "standard") {
+    return raw;
+  }
+  const n = notes?.toLowerCase() ?? "";
+  if (
+    n.includes("foc complementary") ||
+    n.includes("complementary — do not issue tax invoice") ||
+    n.includes("complementary - do not issue tax invoice")
+  ) {
+    return "complementary";
+  }
+  return "standard";
+}
+
 async function ensureProperty(db: Db, propertyId: string): Promise<void> {
   const existing = await db
     .select({ id: properties.id })
@@ -202,6 +220,45 @@ export async function updateBookingStatusPersist(
   }
 }
 
+/** Persist negotiated EP room net + meal plan on a booking line (pre-CI rate edits). */
+export async function updateBookingLinePersist(
+  db: Db,
+  input: {
+    propertyId: string;
+    bookingId: string;
+    lineId: string;
+    netAmount?: number;
+    mealPlan?: string;
+  },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    if (input.netAmount == null && input.mealPlan == null) {
+      return { ok: true };
+    }
+    await db
+      .update(bookingLines)
+      .set({
+        ...(input.netAmount != null && Number.isFinite(input.netAmount)
+          ? { netAmount: money(input.netAmount) }
+          : {}),
+        ...(input.mealPlan != null ? { mealPlan: input.mealPlan } : {}),
+        version: sql`${bookingLines.version} + 1`,
+      })
+      .where(
+        and(
+          eq(bookingLines.id, input.lineId),
+          eq(bookingLines.bookingId, input.bookingId),
+          eq(bookingLines.propertyId, input.propertyId),
+        ),
+      );
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] updateBookingLinePersist failed", { err: msg });
+    return { ok: false, error: "FO_BOOKING_LINE_PERSIST_FAILED" };
+  }
+}
+
 export async function updateBookingNotesPersist(
   db: Db,
   input: { propertyId: string; bookingId: string; notes: string | null },
@@ -221,6 +278,54 @@ export async function updateBookingNotesPersist(
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[fo-persist] updateBookingNotesPersist failed", { err: msg });
     return { ok: false, error: "FO_NOTES_PERSIST_FAILED" };
+  }
+}
+
+export async function updateBookingBillingModePersist(
+  db: Db,
+  input: {
+    propertyId: string;
+    bookingId: string;
+    billingMode: "standard" | "complementary" | "no_bill";
+    /** When FOC, also zero package rate on booking_lines so hydrate keeps Nu 0. */
+    zeroPackageRate?: boolean;
+  },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await db
+      .update(bookings)
+      .set({
+        billingMode: input.billingMode,
+        version: sql`${bookings.version} + 1`,
+      })
+      .where(
+        and(
+          eq(bookings.id, input.bookingId),
+          eq(bookings.propertyId, input.propertyId),
+        ),
+      );
+    if (input.zeroPackageRate) {
+      await db
+        .update(bookingLines)
+        .set({
+          netAmount: money(0),
+          mealPlan: "EP",
+          version: sql`${bookingLines.version} + 1`,
+        })
+        .where(
+          and(
+            eq(bookingLines.bookingId, input.bookingId),
+            eq(bookingLines.propertyId, input.propertyId),
+          ),
+        );
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] updateBookingBillingModePersist failed", {
+      err: msg,
+    });
+    return { ok: false, error: "FO_BILLING_MODE_PERSIST_FAILED" };
   }
 }
 
@@ -323,17 +428,24 @@ export async function postChargePersist(
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await db.insert(folioLines).values({
-      id: input.lineId,
-      propertyId: input.propertyId,
-      folioId: input.folioId,
-      kind: input.kind,
-      description: input.description,
-      netAmount: money(input.netAmount),
-      scAmount: money(input.scAmount),
-      gstAmount: money(input.gstAmount),
-      totalAmount: money(input.totalAmount),
-      idempotencyKey: input.idempotencyKey,
+    await db.transaction(async (tx) => {
+      await tx
+        .select({ id: folios.id })
+        .from(folios)
+        .where(and(eq(folios.id, input.folioId), eq(folios.propertyId, input.propertyId)))
+        .for("update");
+      await tx.insert(folioLines).values({
+        id: input.lineId,
+        propertyId: input.propertyId,
+        folioId: input.folioId,
+        kind: input.kind,
+        description: input.description,
+        netAmount: money(input.netAmount),
+        scAmount: money(input.scAmount),
+        gstAmount: money(input.gstAmount),
+        totalAmount: money(input.totalAmount),
+        idempotencyKey: input.idempotencyKey,
+      });
     });
     return { ok: true };
   } catch (err) {
@@ -357,6 +469,11 @@ export async function postPaymentPersist(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     await db.transaction(async (tx) => {
+      await tx
+        .select({ id: folios.id })
+        .from(folios)
+        .where(and(eq(folios.id, input.folioId), eq(folios.propertyId, input.propertyId)))
+        .for("update");
       await tx.insert(payments).values({
         id: input.paymentId,
         propertyId: input.propertyId,
@@ -650,6 +767,79 @@ export async function voidLineWithReversalPersist(
   }
 }
 
+/** Dual-write room type so StayView inventory survives API restart. */
+export async function upsertRoomTypePersist(
+  db: Db,
+  input: {
+    id: string;
+    propertyId: string;
+    code: string;
+    name: string;
+    baseOccupancy: number;
+  },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await ensureProperty(db, input.propertyId);
+    await db
+      .insert(roomTypes)
+      .values({
+        id: input.id,
+        propertyId: input.propertyId,
+        code: input.code,
+        name: input.name,
+        baseOccupancy: input.baseOccupancy,
+      })
+      .onConflictDoUpdate({
+        target: roomTypes.id,
+        set: {
+          code: input.code,
+          name: input.name,
+          baseOccupancy: input.baseOccupancy,
+          version: sql`${roomTypes.version} + 1`,
+        },
+      });
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] upsertRoomTypePersist failed", { err: msg });
+    return { ok: false, error: "FO_ROOM_TYPE_PERSIST_FAILED" };
+  }
+}
+
+/** Dual-write physical room so the rack is not wiped on Coolify redeploy. */
+export async function createRoomPersist(
+  db: Db,
+  input: {
+    id: string;
+    propertyId: string;
+    roomTypeId: string;
+    number: string;
+    floor: string | null;
+    hkStatus?: string;
+  },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await ensureProperty(db, input.propertyId);
+    await db
+      .insert(rooms)
+      .values({
+        id: input.id,
+        propertyId: input.propertyId,
+        roomTypeId: input.roomTypeId,
+        number: input.number,
+        floor: input.floor,
+        hkStatus: input.hkStatus ?? "clean",
+      })
+      .onConflictDoNothing();
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/unique|duplicate/i.test(msg)) return { ok: true };
+    console.error("[fo-persist] createRoomPersist failed", { err: msg });
+    return { ok: false, error: "FO_ROOM_PERSIST_FAILED" };
+  }
+}
+
 export type FoHydrateSnapshot = {
   properties: {
     id: string;
@@ -706,6 +896,7 @@ export type FoHydrateSnapshot = {
     checkOut: string;
     source: string;
     notes?: string | null;
+    billingMode?: "standard" | "complementary" | "no_bill";
     companionName?: string | null;
     companionPassportOrCid?: string | null;
     companionNationality?: string | null;
@@ -874,6 +1065,7 @@ export async function loadFrontOfficeSnapshot(
           checkOut: String(b.checkOut),
           source: b.source,
           notes: b.notes,
+          billingMode: normalizeBillingMode(b.billingMode, b.notes),
           companionName: b.companionName,
           companionPassportOrCid: b.companionPassportOrCid,
           companionNationality: b.companionNationality,

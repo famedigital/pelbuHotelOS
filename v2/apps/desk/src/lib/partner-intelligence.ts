@@ -83,21 +83,31 @@ export function buildPartnerInvoices(input: {
     .filter(
       (d) =>
         d.partyType === "agent" &&
+        (d.kind === "INV" || d.kind === "PSBN") &&
         (d.party.toLowerCase().includes(token) ||
           d.party.toLowerCase().includes(label) ||
           label.includes(d.party.toLowerCase().split(" ")[0] ?? "")),
     )
     .map((d) => ({
       id: d.id,
-      kind: d.kind,
+      kind: d.kind as "PSBN" | "INV",
       docNo: d.docNo,
       guest: d.guestName?.trim() || d.party,
       stayRef: d.stayRef ?? null,
       stayId: resolveStayId(input.stays, d.stayId, d.stayRef),
       amount: d.amount,
-      balance: d.status === "paid" || d.status === "void" ? 0 : d.amount,
+      balance:
+        d.settlementStatus === "paid" ||
+        d.status === "void" ||
+        d.status === "superseded"
+          ? 0
+          : d.amount,
       status:
-        d.status === "paid" ? "paid" : d.status === "void" ? "void" : "unpaid",
+        d.status === "void" || d.status === "superseded"
+          ? "void"
+          : d.settlementStatus === "paid"
+            ? "paid"
+            : "unpaid",
       at: d.at,
       source: "fiscal" as const,
     }));

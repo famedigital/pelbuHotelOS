@@ -13,11 +13,20 @@ import "./modules/wave-a.js";
 import "./modules/wave-b.js";
 import "./modules/wave-c.js";
 import "./modules/wave-d.js";
+import "./modules/wave-menu.js";
+import "./modules/wave-dining.js";
+import {
+  diningGuestOpen,
+  diningGuestOrder,
+} from "./modules/wave-dining.js";
 import "./modules/wave-e.js";
 import "./modules/wave-f.js";
 import "./modules/wave-g.js";
 import "./modules/wave-h.js";
 import "./modules/wave-i.js";
+import "./modules/wave-pos-ops.js";
+import "./modules/wave-hr-ops.js";
+import "./modules/wave-reports.js";
 import "./modules/hermes/wave-hermes.js";
 import {
   handleTelegramUpdate,
@@ -33,6 +42,7 @@ import {
   quoteNight,
 } from "@hos-v2/domain";
 import {
+  closeDb,
   getDatabaseUrl,
   getDb,
   getOpenTillBalance,
@@ -40,11 +50,14 @@ import {
   insertAttendancePunches,
   listAttendancePunches,
   loadFrontOfficeSnapshot,
+  loadHermesSnapshot,
+  queryParams,
   queryRaw,
   requireDb,
   resolveDefaultPropertyId,
 } from "@hos-v2/db";
 import { assertNoPublicBookingsAccess } from "./platform/public-guard.js";
+import { hydratePosMenuFromPublicDb } from "./platform/pos-menu-hydrate.js";
 import { getProcurementAdvances } from "./modules/wave-i.js";
 import { registerOpsRestRoutes } from "./modules/ops-rest.js";
 import { registerAuthPinRoutes } from "./modules/auth-pin.js";
@@ -53,16 +66,35 @@ import { registerAuthHotelEmailRoutes } from "./modules/auth-hotel-email.js";
 import { registerAuthPortalEmailRoutes } from "./modules/auth-portal-email.js";
 import { registerAuthE2eDemoRoutes } from "./modules/auth-e2e-demo.js";
 import { registerAuthUnifiedLoginRoutes } from "./modules/auth-unified-login.js";
+import { registerGstRoutes } from "./modules/gst.js";
+import { registerSuperadminRoutes } from "./modules/superadmin.js";
 import {
   assertDeskJwtSecretConfigured,
   bearerToken,
   verifyDeskToken,
+  type DeskTokenClaims,
 } from "./platform/desk-token.js";
 import "./modules/agency-org.js";
+import "./modules/agency-guides.js";
+import "./modules/agency-fleet.js";
+import "./modules/agency-trips.js";
+import "./modules/agency-trip-graph.js";
+import "./modules/agency-catalog.js";
 
 assertDeskJwtSecretConfigured();
 
-const auditBuffer: unknown[] = [];
+type AuditBufferEntry = {
+  action: string;
+  entityType: string;
+  entityId?: string;
+  before?: unknown;
+  after?: unknown;
+  reason?: string;
+  at: string;
+  actor: Actor;
+};
+const auditBuffer: AuditBufferEntry[] = [];
+const AUDIT_BUFFER_MAX = 2_000;
 
 function makeCtx(actor: Actor) {
   const pending: OutboxEvent[] = [];
@@ -81,25 +113,229 @@ function makeCtx(actor: Actor) {
         reason?: string;
       }) => {
         auditBuffer.push({ ...entry, at: new Date().toISOString(), actor });
+        if (auditBuffer.length > AUDIT_BUFFER_MAX) {
+          auditBuffer.splice(0, auditBuffer.length - AUDIT_BUFFER_MAX);
+        }
+        const db = getDb();
+        if (db && /^[0-9a-f-]{36}$/i.test(actor.propertyId)) {
+          const staffUuid = /^[0-9a-f-]{36}$/i.test(actor.staffId) ? actor.staffId : null;
+          const entityUuid =
+            entry.entityId && /^[0-9a-f-]{36}$/i.test(String(entry.entityId))
+              ? String(entry.entityId)
+              : null;
+          void queryParams(
+            `INSERT INTO v2.audit_log (property_id, actor_staff_id, actor_role, action, entity_type, entity_id, before, after, reason)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::uuid, $7::jsonb, $8::jsonb, $9)`,
+            [
+              actor.propertyId,
+              staffUuid,
+              actor.role,
+              entry.action,
+              entry.entityType,
+              entityUuid,
+              entry.before === undefined ? null : JSON.stringify(entry.before),
+              entry.after === undefined ? null : JSON.stringify(entry.after),
+              entry.reason ?? null,
+            ],
+          ).catch((err) => {
+            app.log.warn({ err, action: entry.action }, "audit_log persist failed");
+          });
+        }
       },
     },
     flush() {
+      const db = getDb();
+      const validProp = /^[0-9a-f-]{36}$/i.test(actor.propertyId);
       for (const event of pending) {
         globalOutbox.push(actor.propertyId, event);
+        if (db && validProp && /^[0-9a-f-]{36}$/i.test(String(event.aggregateId ?? ""))) {
+          void queryParams(
+            `INSERT INTO v2.events (property_id, type, aggregate_type, aggregate_id, payload)
+             VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb)`,
+            [
+              actor.propertyId,
+              event.type,
+              event.aggregateType,
+              event.aggregateId,
+              JSON.stringify(event.payload ?? {}),
+            ],
+          ).catch((err) => {
+            app.log.warn({ err, type: event.type }, "events outbox persist failed");
+          });
+        }
       }
       pending.length = 0;
     },
   };
 }
 
-const app = Fastify({ logger: true });
+const app = Fastify({ logger: true, trustProxy: true });
 
-await app.register(cors, { origin: true });
+app.setErrorHandler((err, req, reply) => {
+  if (err instanceof z.ZodError) {
+    return reply.code(400).send({
+      ok: false,
+      error: "VALIDATION_ERROR",
+      message: err.issues[0]?.message ?? "Invalid request payload",
+    });
+  }
+  const status = (err as { statusCode?: number }).statusCode ?? 500;
+  req.log.error({ err, url: req.url, method: req.method }, "unhandled route error");
+  const isProd = String(process.env.NODE_ENV ?? "").toLowerCase() === "production";
+  return reply.code(status).send({
+    ok: false,
+    error: status >= 500 && isProd ? "Internal server error" : (err instanceof Error ? err.message : "Request failed"),
+  });
+});
+
+const EXTRA_CORS_ORIGINS = new Set(
+  String(process.env.CORS_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
+
+const ALLOWED_SSLIP_HOSTS = new Set(
+  [
+    "desk-v2.165.22.211.20.sslip.io",
+    "zkggxjoxur9j8hxcghclplhw.165.22.211.20.sslip.io",
+    ...String(process.env.CORS_ALLOWED_HOSTS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ],
+);
+
+function isAllowedOrigin(origin: string): boolean {
+  if (EXTRA_CORS_ORIGINS.has(origin)) return true;
+  try {
+    const url = new URL(origin);
+    const h = url.hostname;
+    if (
+      h === "localhost" ||
+      h === "127.0.0.1" ||
+      h === "innorahotel.com" ||
+      h.endsWith(".innorahotel.com") ||
+      ALLOWED_SSLIP_HOSTS.has(h)
+    ) {
+      return true;
+    }
+  } catch {
+    /* invalid origin */
+  }
+  return false;
+}
+
+await app.register(cors, {
+  origin(origin, cb) {
+    if (!origin) return cb(null, true);
+    if (isAllowedOrigin(origin)) return cb(null, true);
+    return cb(new Error("CORS origin not allowed"), false);
+  },
+});
+
+app.addHook("onSend", async (_req, reply) => {
+  reply.header("X-Content-Type-Options", "nosniff");
+  reply.header("X-Frame-Options", "DENY");
+  reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  reply.header("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+});
+
+const authRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const AUTH_RATE_WINDOW_MS = 5 * 60 * 1000;
+const AUTH_RATE_MAX = 25;
+
+const RATE_LIMITED_AUTH_PATHS = new Set([
+  "/v1/auth/pin",
+  "/v1/auth/verify-manager-pin",
+  "/v1/auth/login",
+  "/v1/auth/hotel/unlock",
+  "/v1/auth/hotel/login",
+  "/v1/auth/portal/login",
+  "/v1/auth/portal/email-login",
+]);
+
+/** Explicit tiny allowlist of public /v1/* paths (everything else under /v1/ is default-deny). */
+const PUBLIC_V1_EXACT = new Set([
+  "/v1/auth/login",
+  "/v1/auth/hotels",
+  "/v1/auth/hotel/login",
+  "/v1/auth/hotel/unlock",
+  "/v1/auth/portal/login",
+  "/v1/auth/portal/email-login",
+  "/v1/auth/e2e/hotel-gate",
+  "/v1/auth/e2e/staff-pin",
+  "/v1/telegram/webhook",
+  "/v1/cron/tick",
+]);
+
+function isPublicV1Path(path: string): boolean {
+  if (PUBLIC_V1_EXACT.has(path)) return true;
+  if (path.startsWith("/v1/guest/table/")) return true;
+  if (path.startsWith("/v1/agency/share/")) return true;
+  return false;
+}
+
+app.addHook("onRequest", async (req, reply) => {
+  if (req.method === "OPTIONS") return;
+  const path = req.url.split("?")[0] ?? "";
+
+  if (req.method === "POST" && RATE_LIMITED_AUTH_PATHS.has(path)) {
+    const now = Date.now();
+    if (authRateBuckets.size > 5_000) {
+      for (const [k, v] of authRateBuckets) {
+        if (v.resetAt <= now) authRateBuckets.delete(k);
+      }
+    }
+    const key = `${req.ip}:${path}`;
+    const cur = authRateBuckets.get(key);
+    if (!cur || cur.resetAt <= now) {
+      authRateBuckets.set(key, { count: 1, resetAt: now + AUTH_RATE_WINDOW_MS });
+    } else {
+      cur.count += 1;
+      if (cur.count > AUTH_RATE_MAX) {
+        const retrySec = Math.max(1, Math.ceil((cur.resetAt - now) / 1000));
+        reply.header("Retry-After", String(retrySec));
+        return reply.code(429).send({
+          ok: false,
+          error: "Too many authentication attempts. Please wait and retry.",
+        });
+      }
+    }
+  }
+
+  /* Default-deny authentication for all /v1/* routes not explicitly allowlisted. */
+  if (!path.startsWith("/v1/") || isPublicV1Path(path)) return;
+
+  const query = (req.query ?? {}) as { propertyId?: string; token?: string };
+  const rawToken =
+    bearerToken(req.headers.authorization) ??
+    (path === "/v1/live/stream" && typeof query.token === "string" ? query.token : null);
+  const claims = verifyDeskToken(rawToken);
+  if (!claims) {
+    return reply.code(401).send({ ok: false, error: "Authentication required" });
+  }
+  (req as unknown as { deskClaims?: DeskTokenClaims }).deskClaims = claims;
+
+  /* Enforce propertyId scoping whenever supplied in query string. */
+  if (
+    typeof query.propertyId === "string" &&
+    query.propertyId.trim().length > 0 &&
+    claims.role !== "super_admin" &&
+    !(claims.role === "owner" && (path === "/v1/auth/staff" || path.startsWith("/v1/gst/")))
+  ) {
+    if (query.propertyId !== claims.propertyId) {
+      return reply.code(403).send({ ok: false, error: "Property does not match active session" });
+    }
+  }
+});
 await registerAuthPinRoutes(app);
 await registerAuthPortalRoutes(app);
 await registerAuthHotelEmailRoutes(app);
 await registerAuthPortalEmailRoutes(app);
 await registerAuthUnifiedLoginRoutes(app);
+await registerGstRoutes(app);
+await registerSuperadminRoutes(app);
 registerAuthE2eDemoRoutes(app);
 
 app.addContentTypeParser(
@@ -110,17 +346,41 @@ app.addContentTypeParser(
   },
 );
 
-app.get("/health", async () => ({
-  ok: true,
-  app: "hos-v2-api",
-  modules: MODULE_REGISTRY.length,
-  commands: commandHandlers.size,
-}));
+app.get("/health", async (_req, reply) => {
+  const db = getDb();
+  let dbOk: boolean | "unbound" = "unbound";
+  if (db) {
+    try {
+      await queryRaw("SELECT 1");
+      dbOk = true;
+    } catch {
+      dbOk = false;
+      return reply.code(503).send({
+        ok: false,
+        app: "hos-v2-api",
+        db: false,
+      });
+    }
+  }
+  return {
+    ok: true,
+    app: "hos-v2-api",
+    db: dbOk,
+    modules: MODULE_REGISTRY.length,
+    commands: commandHandlers.size,
+  };
+});
 
-/** Telegram Hermes webhook — secret via header `x-telegram-bot-api-secret-token`. */
+/** Telegram Hermes webhook — secret via header `x-telegram-bot-api-secret-token` (fail-closed). */
 app.post<{ Body: TelegramUpdate }>("/v1/telegram/webhook", async (req, reply) => {
   const expected = telegramWebhookSecret();
-  if (expected) {
+  const allowUnsigned = String(process.env.ALLOW_UNSIGNED_TELEGRAM_WEBHOOK ?? "") === "1";
+  const isProd = String(process.env.NODE_ENV ?? "").toLowerCase() === "production";
+  if (!expected) {
+    if (isProd || !allowUnsigned) {
+      return reply.code(503).send({ ok: false, error: "TELEGRAM_WEBHOOK_SECRET not configured" });
+    }
+  } else {
     const got = String(req.headers["x-telegram-bot-api-secret-token"] ?? "");
     if (got !== expected) {
       return reply.code(401).send({ ok: false, error: "Invalid webhook secret" });
@@ -144,6 +404,85 @@ app.get("/v1/commands", async () => ({
   commands: [...commandHandlers.keys()].sort(),
 }));
 
+/** Restaurant table QR — guest menu (token is the capability; no session). */
+app.get<{ Params: { token: string } }>("/v1/guest/table/:token", async (req, reply) => {
+  try {
+    const result = await diningGuestOpen(req.params.token);
+    if (!result.ok) {
+      return reply.code(404).send(result);
+    }
+    return result;
+  } catch (err) {
+    req.log.error({ err }, "guest table open failed");
+    return reply.code(400).send({
+      ok: false,
+      error: err instanceof Error ? err.message : "guest table error",
+    });
+  }
+});
+
+app.post<{
+  Params: { token: string };
+  Body: { menuItemId?: string; qty?: number; note?: string; idempotencyKey?: string };
+}>("/v1/guest/table/:token/order", async (req, reply) => {
+  const body = req.body ?? {};
+  const menuItemId = String(body.menuItemId ?? "");
+  const qty = Number(body.qty) || 1;
+  const idempotencyKey =
+    typeof body.idempotencyKey === "string" && body.idempotencyKey.length > 8
+      ? body.idempotencyKey
+      : crypto.randomUUID();
+  if (!/^[0-9a-f-]{36}$/i.test(menuItemId)) {
+    return reply.code(400).send({ ok: false, error: "menuItemId required" });
+  }
+  try {
+    const result = await diningGuestOrder({
+      token: req.params.token,
+      menuItemId,
+      qty: Math.min(20, Math.max(1, Math.floor(qty))),
+      note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
+      idempotencyKey,
+    });
+    if (!result.ok) {
+      return reply.code(400).send(result);
+    }
+    return result;
+  } catch (err) {
+    req.log.error({ err }, "guest table order failed");
+    return reply.code(400).send({
+      ok: false,
+      error: err instanceof Error ? err.message : "guest order error",
+    });
+  }
+});
+
+/** M10 — public trip share open (token is the capability; no session). */
+app.get<{ Params: { token: string } }>("/v1/agency/share/:token", async (req, reply) => {
+  const fn = commandHandlers.get("agency.trip.share.open");
+  if (!fn) return reply.code(500).send({ ok: false, error: "Share open unavailable" });
+  const actor: Actor = {
+    staffId: "public-share",
+    propertyId: "00000000-0000-0000-0000-000000000000",
+    tenantId: "public",
+    role: "fo_agent",
+  };
+  const { ctx } = makeCtx(actor);
+  try {
+    const result = await fn({ token: req.params.token }, ctx);
+    if (!result.ok) {
+      const code = result.code === "SHARE_EXPIRED" ? 410 : 404;
+      return reply.code(code).send(result);
+    }
+    return result;
+  } catch (err) {
+    req.log.error({ err }, "agency share open failed");
+    return reply.code(400).send({
+      ok: false,
+      error: err instanceof Error ? err.message : "share open error",
+    });
+  }
+});
+
 app.post<{
   Body: { command: string; input: unknown; actor: Actor };
 }>("/v1/command", async (req, reply) => {
@@ -153,7 +492,7 @@ app.post<{
   }
 
   const claims = verifyDeskToken(bearerToken(req.headers.authorization));
-  if (!claims || !["staff", "owner", "agent", "guide", "driver"].includes(claims.role)) {
+  if (!claims || !["staff", "owner", "agent", "guide", "driver", "super_admin"].includes(claims.role)) {
     return reply.code(401).send({ ok: false, error: "Valid desk/portal session required" });
   }
   if (claims.role === "hotel_desk") {
@@ -194,10 +533,18 @@ app.post<{
 
 app.get<{
   Querystring: { propertyId?: string; since?: string; limit?: string };
-}>("/v1/outbox", async (req) => {
+}>("/v1/outbox", async (req, reply) => {
   const since = Number(req.query.since ?? "0");
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? "50") || 50));
   const propertyId = req.query.propertyId;
+  if (!propertyId) {
+    return reply.code(400).send({ ok: false, error: "propertyId required" });
+  }
+  const token = bearerToken(req.headers.authorization);
+  const claims = verifyDeskToken(token);
+  if (!claims || (claims.role !== "super_admin" && claims.propertyId !== propertyId)) {
+    return reply.code(403).send({ ok: false, error: "Outbox property mismatch" });
+  }
   const events =
     Number.isFinite(since) && since > 0
       ? globalOutbox.since({
@@ -205,20 +552,18 @@ app.get<{
           afterSeq: since,
           limit,
         })
-      : propertyId
-        ? globalOutbox.events.filter((e) => e.propertyId === propertyId).slice(-limit)
-        : globalOutbox.events.slice(-limit);
+      : globalOutbox.events.filter((e) => e.propertyId === propertyId).slice(-limit);
   return {
     events,
     receipts: globalOutbox.receipts.size,
-    audit: auditBuffer.slice(-50),
+    audit: auditBuffer.filter((a) => a.actor.propertyId === propertyId).slice(-50),
     cursor: events.length ? events[events.length - 1]!.seq : since || 0,
     serverTime: new Date().toISOString(),
   };
 });
 
 /** Server-Sent Events — desk live board. Falls back to /v1/outbox poll on proxy issues. */
-app.get<{ Querystring: { propertyId?: string; since?: string } }>(
+app.get<{ Querystring: { propertyId?: string; since?: string; token?: string } }>(
   "/v1/live/stream",
   async (req, reply) => {
     const propertyId = req.query.propertyId;
@@ -228,19 +573,26 @@ app.get<{ Querystring: { propertyId?: string; since?: string } }>(
     let cursor = Number(req.query.since ?? "0");
     if (!Number.isFinite(cursor) || cursor < 0) cursor = 0;
 
+    const reqOrigin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    if (reqOrigin && !isAllowedOrigin(reqOrigin)) {
+      return reply.code(403).send({ ok: false, error: "CORS origin not allowed" });
+    }
+
     reply.hijack();
-    /* hijack bypasses @fastify/cors — EventSource needs explicit ACAO. */
-    const origin = typeof req.headers.origin === "string" ? req.headers.origin : "*";
-    reply.raw.writeHead(200, {
+    /* hijack bypasses @fastify/cors — EventSource needs explicit allowlisted ACAO. */
+    const headers: Record<string, string> = {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Credentials": "true",
       "Access-Control-Allow-Headers": "Cache-Control",
       Vary: "Origin",
-    });
+    };
+    if (reqOrigin) {
+      headers["Access-Control-Allow-Origin"] = reqOrigin;
+      headers["Access-Control-Allow-Credentials"] = "true";
+    }
+    reply.raw.writeHead(200, headers);
 
     const send = (event: string, data: unknown) => {
       reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -467,15 +819,7 @@ function enrichBooking(b: (typeof store.bookings)[number]) {
   const group = b.groupId
     ? store.groups.find((g) => g.id === b.groupId)
     : undefined;
-  const agencyName =
-    b.agencyName?.trim() ||
-    group?.name?.trim() ||
-    (b.source === "agent_portal" && /Yangphel/i.test(b.guestName)
-      ? "Yangphel Adventure Travel"
-      : b.source === "agent_portal" && /Druk/i.test(b.guestName)
-        ? "Druk Asia Tours & Treks"
-        : null) ||
-    null;
+  const agencyName = b.agencyName?.trim() || group?.name?.trim() || null;
   return {
     ...b,
     guestId: b.guestId,
@@ -799,7 +1143,30 @@ app.post<{
     );
     return OK;
   }
-  const propertyId = await resolveDefaultPropertyId(dbGate.db);
+  let propertyId: string | null = null;
+  if (sn && sn !== "UNKNOWN") {
+    try {
+      const mapped = await queryParams<{ property_id: string }>(
+        `SELECT property_id FROM v2.attendance_devices WHERE device_sn = $1 AND active = true LIMIT 1`,
+        [sn],
+      );
+      if (mapped[0]?.property_id) {
+        propertyId = mapped[0].property_id;
+        void queryParams(
+          `UPDATE v2.attendance_devices SET last_seen_at = now() WHERE device_sn = $1`,
+          [sn],
+        ).catch(() => {});
+      }
+    } catch {
+      /* 0025_dot_compliance_core_hr.sql not yet applied — fall through safely */
+    }
+  }
+  if (!propertyId) {
+    propertyId = await resolveDefaultPropertyId(dbGate.db);
+    if (propertyId && sn && sn !== "UNKNOWN") {
+      app.log.warn({ sn, propertyId }, "ADMS device SN not mapped in v2.attendance_devices — using default property");
+    }
+  }
   if (!propertyId) {
     app.log.error({ sn }, "ADMS ATTLOG dropped — no v2.properties row");
     return OK;
@@ -881,13 +1248,17 @@ app.get<{
   if (!propertyId) {
     return reply.code(400).send({ ok: false, error: "propertyId required" });
   }
+  const claims = (req as unknown as { deskClaims?: DeskTokenClaims }).deskClaims;
+  if (!claims || claims.role === "hotel_desk") {
+    return reply.code(403).send({ ok: false, error: "Staff PIN unlock required" });
+  }
   const asOfDate =
     req.query.asOfDate ?? new Date().toISOString().slice(0, 10);
   const { ctx, flush } = makeCtx({
-    staffId: "00000000-0000-4000-8000-0000000000aa",
-    role: "gm",
+    staffId: claims.staffId ?? claims.sub,
+    role: normalizeActorRole(claims.deskRole || claims.role),
     propertyId,
-    tenantId: propertyId,
+    tenantId: claims.organizationId ?? propertyId,
   });
   const fn = commandHandlers.get("compliance.immigrationManifest");
   if (!fn) {
@@ -914,11 +1285,16 @@ app.get<{ Querystring: { propertyId?: string } }>("/v1/pos/catalog", async (req,
     return reply.code(400).send({ ok: false, error: "propertyId required" });
   }
   const { outletId } = store.ensurePosCatalog(propertyId);
+  const hydrated = await hydratePosMenuFromPublicDb(propertyId);
   return {
     ok: true,
     outletId,
+    menuSource: hydrated.source,
+    menuCount: hydrated.count,
     outlets: store.outlets.filter((o) => o.propertyId === propertyId),
-    menu: store.menuItems.filter((m) => m.propertyId === propertyId),
+    menu: store.menuItems.filter(
+      (m) => m.propertyId === propertyId && m.active && !m.eightySixed,
+    ),
     shift:
       store.posShifts.find(
         (s) => s.propertyId === propertyId && s.status === "open",
@@ -944,6 +1320,57 @@ app.get<{ Querystring: { propertyId?: string } }>("/v1/kds/tickets", async (req,
   };
 });
 
+/** Cheap catalog revision poll (adapted from GoKora /api/v2/catalog/rev). */
+app.get<{ Querystring: { propertyId?: string } }>("/v1/catalog/rev", async (req, reply) => {
+  const propertyId = req.query.propertyId;
+  if (!propertyId) {
+    return reply.code(400).send({ ok: false, error: "propertyId required" });
+  }
+  const db = getDb();
+  if (!db) {
+    return { ok: true, propertyId, catalogRev: 1 };
+  }
+  try {
+    const rows = await queryParams<{ catalog_rev: string | number }>(
+      `SELECT catalog_rev FROM v2.properties WHERE id = $1::uuid LIMIT 1`,
+      [propertyId],
+    );
+    return { ok: true, propertyId, catalogRev: Number(rows[0]?.catalog_rev ?? 1) };
+  } catch {
+    return { ok: true, propertyId, catalogRev: 1 };
+  }
+});
+
+/** Fail-closed Coolify cron trigger (Bearer CRON_SECRET required). */
+app.post("/v1/cron/tick", async (req, reply) => {
+  const expected = (process.env.CRON_SECRET ?? "").trim();
+  if (!expected) {
+    return reply.code(503).send({ ok: false, error: "CRON_SECRET not configured" });
+  }
+  const got = bearerToken(req.headers.authorization);
+  if (!got || got !== expected) {
+    return reply.code(401).send({ ok: false, error: "Invalid cron secret" });
+  }
+  const db = getDb();
+  let expiringDocs = 0;
+  if (db) {
+    try {
+      const rows = await queryParams<{ cnt: string | number }>(
+        `SELECT count(*)::int AS cnt FROM v2.property_compliance_documents
+         WHERE status = 'active' AND expiry_date IS NOT NULL AND expiry_date <= (now()::date + 30)`,
+      );
+      expiringDocs = Number(rows[0]?.cnt ?? 0);
+    } catch {
+      /* 0025_dot_compliance_core_hr.sql not yet applied */
+    }
+  }
+  return {
+    ok: true,
+    ranAt: new Date().toISOString(),
+    expiringComplianceDocs30d: expiringDocs,
+  };
+});
+
 registerOpsRestRoutes(app, makeCtx);
 
 const port = Number(process.env.PORT ?? 4200);
@@ -966,6 +1393,81 @@ async function main() {
           "FO memory hydrated from Postgres (bookings/folios/lines/assignments)",
         );
       }
+      const hermes = await loadHermesSnapshot(db);
+      if (!hermes.ok) {
+        app.log.error({ err: hermes.error }, "Hermes PG boot hydrate failed");
+      } else {
+        const hermesCounts = store.applyHermesSnapshot({
+          pairTokens: hermes.data.pairTokens.map((t) => ({
+            ...t,
+            role: t.role as
+              | "fo"
+              | "manager"
+              | "hk"
+              | "kitchen"
+              | "gm"
+              | "agent",
+          })),
+          chats: hermes.data.chats.map((c) => ({
+            ...c,
+            chatType: (c.chatType === "group" || c.chatType === "supergroup"
+              ? c.chatType
+              : "private") as "private" | "group" | "supergroup",
+            role: c.role as
+              | "fo"
+              | "manager"
+              | "hk"
+              | "kitchen"
+              | "gm"
+              | "agent",
+            status: (c.status === "paused" || c.status === "revoked"
+              ? c.status
+              : "active") as "active" | "paused" | "revoked",
+          })),
+          events: hermes.data.events.map((e) => ({
+            ...e,
+            direction: (e.direction === "out" || e.direction === "system"
+              ? e.direction
+              : "in") as "in" | "out" | "system",
+          })),
+          docDrafts: hermes.data.docDrafts.map((d) => {
+            const kind = (d.kind === "sdf" ? "sdf" : "passport") as "passport" | "sdf";
+            const ocrRaw = d.ocr as {
+              kind?: "passport" | "sdf";
+              fullName?: string;
+              passportOrCid?: string;
+              nationality?: string;
+              sdfRef?: string;
+              confidence?: number;
+            };
+            return {
+              ...d,
+              kind,
+              status: (d.status === "applied" || d.status === "discarded"
+                ? d.status
+                : "pending") as "pending" | "applied" | "discarded",
+              ocr: {
+                ...ocrRaw,
+                kind: ocrRaw.kind === "sdf" || ocrRaw.kind === "passport" ? ocrRaw.kind : kind,
+              },
+            };
+          }),
+          staffLinks: hermes.data.staffLinks.map((l) => ({
+            ...l,
+            role: l.role as "fo" | "manager" | "hk" | "kitchen" | "gm",
+          })),
+          topics: hermes.data.topics.map((t) => ({
+            ...t,
+            kind: t.kind as
+              | "front_office"
+              | "housekeeping"
+              | "kitchen_pos"
+              | "management_audit"
+              | "guides_drivers",
+          })),
+        });
+        app.log.info(hermesCounts, "Hermes memory hydrated from Postgres");
+      }
     }
   } else {
     app.log.warn(
@@ -973,6 +1475,22 @@ async function main() {
     );
   }
   await app.listen({ port, host: "0.0.0.0" });
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    app.log.info({ signal }, "Shutting down hos-v2-api gracefully");
+    try {
+      await app.close();
+      await closeDb();
+    } catch (err) {
+      app.log.error({ err }, "Error during graceful shutdown");
+    }
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
 main().catch((err) => {

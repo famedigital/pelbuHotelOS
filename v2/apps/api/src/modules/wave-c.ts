@@ -1,8 +1,25 @@
-import { formatInv, formatPsbn, permission, quoteNight } from "@hos-v2/domain";
+import {
+  applySettlementPayment,
+  assertNightAuditFiscalBoundary,
+  buildGstSalesRows,
+  formatFiscalDocNo,
+  permission,
+  quoteNight,
+  reissueAfterVoid,
+  sequenceKindForFiscal,
+  voidSealedFiscalDoc,
+  type SealedFiscalDoc,
+} from "@hos-v2/domain";
 import {
   getDb,
+  issueFiscalDocPersist,
+  listFiscalDocsPersist,
   postChargePersist,
   postPaymentPersist,
+  queryParams,
+  requireDb,
+  settleFiscalDocPersist,
+  voidFiscalDocPersist,
   voidLineWithReversalPersist,
 } from "@hos-v2/db";
 import { z } from "zod";
@@ -420,12 +437,46 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
 
 const issueFiscalSchema = z.object({
   propertyId: z.string().uuid(),
-  folioId: z.string().uuid(),
+  folioId: z.string().uuid().nullable().optional(),
   kind: z.enum(["PSBN", "INV"]),
-  seq: z.number().int().positive(),
+  amount: z.number().positive(),
+  party: z.string().min(1).max(200),
+  partyType: z.enum(["guest", "agent"]),
+  guestName: z.string().max(200).optional(),
+  stayRef: z.string().max(80).optional(),
+  bookingId: z.string().uuid().optional(),
+  /** Credit invoices stay unpaid in sales until settleFiscalDoc. */
+  settlementStatus: z.enum(["unpaid", "partial", "paid"]).optional(),
   year: z.number().int().optional(),
   idempotencyKey: idempotencyKeySchema,
 });
+
+function memoryDocToSealed(
+  d: (typeof store.fiscalDocs)[number],
+): SealedFiscalDoc {
+  return {
+    id: d.id,
+    propertyId: d.propertyId,
+    folioId: d.folioId,
+    kind: d.kind,
+    docNo: d.docNo,
+    status: d.status,
+    settlementStatus: d.settlementStatus,
+    amount: d.amount,
+    party: d.party,
+    partyType: d.partyType,
+    guestName: d.guestName,
+    stayRef: d.stayRef,
+    bookingId: d.bookingId,
+    at: d.at,
+    paidAt: d.paidAt,
+    voidReason: d.voidReason,
+    supersededById: d.supersededById,
+    rcpDocNo: d.rcpDocNo,
+    externalRef: d.externalRef,
+    tender: d.tender,
+  };
+}
 
 registerCommand("finance.issueFiscalDoc", async (raw, ctx) => {
   const input = issueFiscalSchema.parse(raw);
@@ -434,23 +485,513 @@ registerCommand("finance.issueFiscalDoc", async (raw, ctx) => {
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
 
+  const replay = store.fiscalDocs.find(
+    (d) =>
+      d.propertyId === input.propertyId &&
+      d.idempotencyKey === input.idempotencyKey,
+  );
+  if (replay) {
+    return {
+      ok: true,
+      data: {
+        id: replay.id,
+        docNo: replay.docNo,
+        kind: replay.kind,
+        amount: replay.amount,
+        status: replay.status,
+        settlementStatus: replay.settlementStatus,
+        replay: true,
+      },
+    };
+  }
+
+  if (input.folioId) {
+    const folio = store.folios.find(
+      (f) => f.id === input.folioId && f.propertyId === input.propertyId,
+    );
+    if (!folio) {
+      return { ok: false, error: "Folio not found", code: "NOT_FOUND" };
+    }
+  }
+
   const year = input.year ?? new Date().getFullYear();
-  const docNo =
-    input.kind === "PSBN" ? formatPsbn(input.seq, year) : formatInv(input.seq, year);
   const id = crypto.randomUUID();
+  const settlementStatus = input.settlementStatus ?? "unpaid";
+  let docNo: string;
+  const db = getDb();
+  if (db) {
+    const persisted = await issueFiscalDocPersist(db, {
+      id,
+      propertyId: input.propertyId,
+      folioId: input.folioId ?? null,
+      kind: input.kind,
+      amount: input.amount,
+      party: input.party,
+      partyType: input.partyType,
+      guestName: input.guestName,
+      stayRef: input.stayRef,
+      bookingId: input.bookingId,
+      settlementStatus,
+      idempotencyKey: input.idempotencyKey,
+      year,
+    });
+    if (!persisted.ok) {
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+    docNo = persisted.docNo;
+  } else {
+    const seq = store.nextFiscalSeq(
+      input.propertyId,
+      sequenceKindForFiscal(input.kind),
+      year,
+    );
+    docNo = formatFiscalDocNo(input.kind, seq, year);
+  }
+
+  store.fiscalDocs.unshift({
+    id,
+    propertyId: input.propertyId,
+    folioId: input.folioId ?? null,
+    kind: input.kind,
+    docNo,
+    status: "issued",
+    settlementStatus,
+    amount: Math.round(input.amount * 100) / 100,
+    party: input.party,
+    partyType: input.partyType,
+    guestName: input.guestName,
+    stayRef: input.stayRef,
+    bookingId: input.bookingId,
+    at: new Date().toISOString(),
+    idempotencyKey: input.idempotencyKey,
+  });
+
   ctx.audit({
     action: "finance.issueFiscalDoc",
     entityType: "fiscal_doc",
     entityId: id,
-    after: { docNo, kind: input.kind },
+    after: { docNo, kind: input.kind, settlementStatus, amount: input.amount },
   });
   ctx.emit({
     type: "fiscal_doc.issued",
     aggregateType: "fiscal_doc",
     aggregateId: id,
-    payload: { docNo, kind: input.kind, folioId: input.folioId },
+    payload: {
+      docNo,
+      kind: input.kind,
+      folioId: input.folioId ?? null,
+      settlementStatus,
+      amount: input.amount,
+    },
   });
-  return { ok: true, data: { id, docNo, kind: input.kind } };
+  return {
+    ok: true,
+    data: {
+      id,
+      docNo,
+      kind: input.kind,
+      amount: Math.round(input.amount * 100) / 100,
+      status: "issued" as const,
+      settlementStatus,
+    },
+  };
+});
+
+registerCommand("finance.voidFiscalDoc", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      docId: z.string().uuid(),
+      reason: z.string().min(2).max(200),
+      managerPin: z.string().min(4).max(8).optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("finance", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const idx = store.fiscalDocs.findIndex(
+    (d) => d.id === input.docId && d.propertyId === input.propertyId,
+  );
+  if (idx < 0) {
+    return { ok: false, error: "Fiscal doc not found", code: "NOT_FOUND" };
+  }
+  const current = store.fiscalDocs[idx]!;
+  const voided = voidSealedFiscalDoc(memoryDocToSealed(current), input.reason);
+  if (!voided.ok) {
+    return { ok: false, error: voided.error, code: "STATE" };
+  }
+
+  store.fiscalDocs[idx] = {
+    ...current,
+    status: "void",
+    voidReason: input.reason.trim(),
+  };
+
+  const db = getDb();
+  if (db) {
+    const persisted = await voidFiscalDocPersist(db, {
+      propertyId: input.propertyId,
+      docId: input.docId,
+      reason: input.reason.trim(),
+    });
+    if (!persisted.ok) {
+      store.fiscalDocs[idx] = current;
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+
+  ctx.audit({
+    action: "finance.voidFiscalDoc",
+    entityType: "fiscal_doc",
+    entityId: input.docId,
+    reason: input.reason,
+    after: { docNo: current.docNo, status: "void" },
+  });
+  ctx.emit({
+    type: "fiscal_doc.voided",
+    aggregateType: "fiscal_doc",
+    aggregateId: input.docId,
+    payload: { docNo: current.docNo, reason: input.reason },
+  });
+  return {
+    ok: true,
+    data: {
+      id: input.docId,
+      docNo: current.docNo,
+      status: "void" as const,
+      amount: current.amount,
+    },
+  };
+});
+
+registerCommand("finance.reissueFiscalDoc", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      docId: z.string().uuid(),
+      reason: z.string().min(2).max(200),
+      managerPin: z.string().min(4).max(8).optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("finance", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const idx = store.fiscalDocs.findIndex(
+    (d) => d.id === input.docId && d.propertyId === input.propertyId,
+  );
+  if (idx < 0) {
+    return { ok: false, error: "Fiscal doc not found", code: "NOT_FOUND" };
+  }
+  let current = store.fiscalDocs[idx]!;
+  if (current.status === "issued") {
+    const voided = voidSealedFiscalDoc(memoryDocToSealed(current), input.reason);
+    if (!voided.ok) {
+      return { ok: false, error: voided.error, code: "STATE" };
+    }
+    current = {
+      ...current,
+      status: "void",
+      voidReason: input.reason.trim(),
+    };
+    store.fiscalDocs[idx] = current;
+  }
+
+  const year = new Date().getFullYear();
+  const newId = crypto.randomUUID();
+  let newDocNo: string;
+  const db = getDb();
+  if (db && (current.kind === "INV" || current.kind === "PSBN")) {
+    const persisted = await issueFiscalDocPersist(db, {
+      id: newId,
+      propertyId: input.propertyId,
+      folioId: current.folioId,
+      kind: current.kind,
+      amount: current.amount,
+      party: current.party,
+      partyType: current.partyType,
+      guestName: current.guestName,
+      stayRef: current.stayRef,
+      bookingId: current.bookingId,
+      settlementStatus: "unpaid",
+      idempotencyKey: input.idempotencyKey,
+      year,
+    });
+    if (!persisted.ok) {
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+    newDocNo = persisted.docNo;
+    await voidFiscalDocPersist(db, {
+      propertyId: input.propertyId,
+      docId: input.docId,
+      reason: input.reason.trim(),
+    });
+  } else if (current.kind === "INV" || current.kind === "PSBN") {
+    const seq = store.nextFiscalSeq(
+      input.propertyId,
+      sequenceKindForFiscal(current.kind),
+      year,
+    );
+    newDocNo = formatFiscalDocNo(current.kind, seq, year);
+  } else {
+    return { ok: false, error: "REISSUE_TAX_INVOICE_ONLY", code: "STATE" };
+  }
+
+  const pair = reissueAfterVoid(memoryDocToSealed(current), {
+    id: newId,
+    docNo: newDocNo,
+  });
+  if (!pair.ok) {
+    return { ok: false, error: pair.error, code: "STATE" };
+  }
+
+  store.fiscalDocs[idx] = {
+    ...current,
+    status: "superseded",
+    supersededById: newId,
+  };
+  store.fiscalDocs.unshift({
+    id: newId,
+    propertyId: input.propertyId,
+    folioId: current.folioId,
+    kind: current.kind,
+    docNo: newDocNo,
+    status: "issued",
+    settlementStatus: "unpaid",
+    amount: current.amount,
+    party: current.party,
+    partyType: current.partyType,
+    guestName: current.guestName,
+    stayRef: current.stayRef,
+    bookingId: current.bookingId,
+    at: new Date().toISOString(),
+    idempotencyKey: input.idempotencyKey,
+  });
+
+  ctx.audit({
+    action: "finance.reissueFiscalDoc",
+    entityType: "fiscal_doc",
+    entityId: newId,
+    reason: input.reason,
+    after: { priorDocNo: current.docNo, docNo: newDocNo },
+  });
+  ctx.emit({
+    type: "fiscal_doc.issued",
+    aggregateType: "fiscal_doc",
+    aggregateId: newId,
+    payload: {
+      docNo: newDocNo,
+      kind: current.kind,
+      reissueOf: current.docNo,
+    },
+  });
+  return {
+    ok: true,
+    data: {
+      priorId: input.docId,
+      priorDocNo: current.docNo,
+      id: newId,
+      docNo: newDocNo,
+      kind: current.kind,
+      amount: current.amount,
+      status: "issued" as const,
+      settlementStatus: "unpaid" as const,
+    },
+  };
+});
+
+registerCommand("finance.settleFiscalDoc", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      docId: z.string().uuid(),
+      amount: z.number().positive(),
+      tender: z.enum(["cash", "card", "mbob", "bank", "agent_credit", "rma_qr"]),
+      externalRef: z.string().max(120).optional(),
+      folioId: z.string().uuid().optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("finance", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const idx = store.fiscalDocs.findIndex(
+    (d) => d.id === input.docId && d.propertyId === input.propertyId,
+  );
+  if (idx < 0) {
+    return { ok: false, error: "Fiscal doc not found", code: "NOT_FOUND" };
+  }
+  const current = store.fiscalDocs[idx]!;
+  const year = new Date().getFullYear();
+  const rcpSeq = store.nextFiscalSeq(
+    input.propertyId,
+    sequenceKindForFiscal("RCP"),
+    year,
+  );
+  const rcpDocNo = formatFiscalDocNo("RCP", rcpSeq, year);
+  const settled = applySettlementPayment(memoryDocToSealed(current), {
+    payAmount: input.amount,
+    tender: input.tender,
+    externalRef: input.externalRef,
+    rcpDocNo,
+  });
+  if (!settled.ok) {
+    return { ok: false, error: settled.error, code: "STATE" };
+  }
+
+  const paymentId = crypto.randomUUID();
+  const rcpId = crypto.randomUUID();
+  const folioId = input.folioId ?? current.folioId;
+  const prior = { ...current };
+
+  store.fiscalDocs[idx] = {
+    ...current,
+    settlementStatus: settled.doc.settlementStatus,
+    paidAt: settled.doc.paidAt,
+    rcpDocNo,
+    externalRef: input.externalRef,
+    tender: input.tender,
+    amount: current.amount,
+  };
+  store.fiscalDocs.unshift({
+    id: rcpId,
+    propertyId: input.propertyId,
+    folioId,
+    kind: "RCP",
+    docNo: rcpDocNo,
+    status: "issued",
+    settlementStatus: "paid",
+    amount: Math.round(input.amount * 100) / 100,
+    party: current.party,
+    partyType: current.partyType,
+    at: new Date().toISOString(),
+    tender: input.tender,
+    externalRef: input.externalRef,
+    idempotencyKey: input.idempotencyKey,
+  });
+
+  const db = getDb();
+  if (db && folioId) {
+    const persisted = await settleFiscalDocPersist(db, {
+      propertyId: input.propertyId,
+      docId: input.docId,
+      paymentId,
+      folioId,
+      amount: input.amount,
+      tender: input.tender,
+      externalRef: input.externalRef,
+      rcpDocNo,
+      rcpId,
+      settlementStatus:
+        settled.doc.settlementStatus === "paid" ? "paid" : "partial",
+      idempotencyKey: input.idempotencyKey,
+      paidAt: settled.doc.paidAt,
+    });
+    if (!persisted.ok) {
+      store.fiscalDocs[idx] = prior;
+      store.fiscalDocs = store.fiscalDocs.filter((d) => d.id !== rcpId);
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+
+  ctx.audit({
+    action: "finance.settleFiscalDoc",
+    entityType: "fiscal_doc",
+    entityId: input.docId,
+    after: {
+      settlementStatus: settled.doc.settlementStatus,
+      rcpDocNo,
+      tender: input.tender,
+      externalRef: input.externalRef,
+      amount: current.amount,
+    },
+  });
+  ctx.emit({
+    type: "payment.received",
+    aggregateType: "fiscal_doc",
+    aggregateId: input.docId,
+    payload: {
+      paymentId,
+      rcpDocNo,
+      amount: input.amount,
+      tender: input.tender,
+      externalRef: input.externalRef,
+    },
+  });
+  return {
+    ok: true,
+    data: {
+      id: input.docId,
+      docNo: current.docNo,
+      amount: current.amount,
+      settlementStatus: settled.doc.settlementStatus,
+      rcpDocNo,
+      rcpId,
+      paymentId,
+      tender: input.tender,
+      externalRef: input.externalRef ?? null,
+    },
+  };
+});
+
+registerCommand("finance.listFiscalDocs", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      from: z.string().optional(),
+      to: z.string().optional(),
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("finance", "view")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const db = getDb();
+  const docs = db
+    ? await listFiscalDocsPersist(db, input.propertyId)
+    : store.fiscalDocs
+        .filter((d) => d.propertyId === input.propertyId)
+        .map(memoryDocToSealed);
+  const sales = buildGstSalesRows(docs, { from: input.from, to: input.to });
+  return {
+    ok: true,
+    data: {
+      docs: docs.filter((d) => d.kind !== "RCP" || true),
+      sales,
+    },
+  };
+});
+
+registerCommand("finance.assertNightAuditFiscalBoundary", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      issuedFiscalDocs: z.number().int().nonnegative().optional(),
+      markedFiscalPaid: z.number().int().nonnegative().optional(),
+      mutatedFiscalAmounts: z.number().int().nonnegative().optional(),
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("finance", "view")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  const check = assertNightAuditFiscalBoundary({
+    issuedFiscalDocs: input.issuedFiscalDocs,
+    markedFiscalPaid: input.markedFiscalPaid,
+    mutatedFiscalAmounts: input.mutatedFiscalAmounts,
+  });
+  if (!check.ok) {
+    return { ok: false, error: check.error, code: "BOUNDARY" };
+  }
+  return { ok: true, data: { ok: true } };
 });
 
 registerCommand("compliance.generateReturn", async (raw, ctx) => {
@@ -466,36 +1007,83 @@ registerCommand("compliance.generateReturn", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("compliance", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
+  if (!requireDb().ok) {
+    return { ok: false, error: "DATABASE_REQUIRED", code: "DATABASE_REQUIRED" };
+  }
+  const periodYm = input.periodFrom.slice(0, 7);
+  const folio = await queryParams<{ taxable: string | number; gst: string | number }>(
+    `SELECT COALESCE(SUM(net_amount), 0) AS taxable, COALESCE(SUM(gst_amount), 0) AS gst
+     FROM v2.folio_lines
+     WHERE property_id = $1::uuid
+       AND (created_at AT TIME ZONE 'Asia/Thimphu')::date BETWEEN $2::date AND $3::date`,
+    [input.propertyId, input.periodFrom, input.periodTo],
+  );
+  const pos = await queryParams<{ taxable: string | number; gst: string | number }>(
+    `SELECT COALESCE(SUM(net_amount), 0) AS taxable, COALESCE(SUM(gst_amount), 0) AS gst
+     FROM v2.pos_orders
+     WHERE property_id = $1::uuid AND status = 'settled'
+       AND coalesce(business_date, (created_at AT TIME ZONE 'Asia/Thimphu')::date)
+           BETWEEN $2::date AND $3::date`,
+    [input.propertyId, input.periodFrom, input.periodTo],
+  );
+  const purchases = await queryParams<{ taxable: string | number; gst: string | number }>(
+    `SELECT COALESCE(SUM(taxable_btn), 0) AS taxable, COALESCE(SUM(gst_btn), 0) AS gst
+     FROM v2.procurement_bills
+     WHERE property_id = $1::uuid
+       AND bill_date BETWEEN $2::date AND $3::date
+       AND status <> 'voided'`,
+    [input.propertyId, input.periodFrom, input.periodTo],
+  );
+  const outputSales = Number(folio[0]?.taxable ?? 0) + Number(pos[0]?.taxable ?? 0);
+  const outputGst = Number(folio[0]?.gst ?? 0) + Number(pos[0]?.gst ?? 0);
+  const inputPurchase = Number(purchases[0]?.taxable ?? 0);
+  const inputGst = Number(purchases[0]?.gst ?? 0);
+  const netPayable = Math.round((outputGst - inputGst) * 100) / 100;
+  const rows = await queryParams<{ id: string }>(
+    `INSERT INTO v2.gst_filings (
+       property_id, period_ym, from_day, to_day, status,
+       output_sales_nu, output_gst_nu, input_purchase_nu, input_gst_nu, net_payable_nu, updated_at
+     ) VALUES (
+       $1::uuid, $2, $3::date, $4::date, 'open',
+       $5, $6, $7, $8, $9, now()
+     )
+     ON CONFLICT (property_id, period_ym) DO UPDATE SET
+       from_day = EXCLUDED.from_day,
+       to_day = EXCLUDED.to_day,
+       output_sales_nu = EXCLUDED.output_sales_nu,
+       output_gst_nu = EXCLUDED.output_gst_nu,
+       input_purchase_nu = EXCLUDED.input_purchase_nu,
+       input_gst_nu = EXCLUDED.input_gst_nu,
+       net_payable_nu = EXCLUDED.net_payable_nu,
+       version = v2.gst_filings.version + 1,
+       updated_at = now()
+     RETURNING id`,
+    [
+      input.propertyId,
+      periodYm,
+      input.periodFrom,
+      input.periodTo,
+      outputSales,
+      outputGst,
+      inputPurchase,
+      inputGst,
+      netPayable,
+    ],
+  );
   return {
     ok: true,
     data: {
-      filingId: crypto.randomUUID(),
+      filingId: rows[0]?.id,
       periodFrom: input.periodFrom,
       periodTo: input.periodTo,
-      status: "draft",
+      status: "open",
+      outputSalesNu: outputSales,
+      outputGstNu: outputGst,
+      inputPurchaseNu: inputPurchase,
+      inputGstNu: inputGst,
+      netPayableNu: netPayable,
     },
   };
 });
 
-registerCommand("reports.run", async (raw, ctx) => {
-  const input = z
-    .object({
-      propertyId: z.string().uuid(),
-      reportId: z.string().min(1),
-      date: z.string(),
-    })
-    .parse(raw);
-  const denied =
-    assertPermission(ctx.actor, permission("reports", "view")) ??
-    assertProperty(ctx.actor, input.propertyId);
-  if (denied) return denied;
-  return {
-    ok: true,
-    data: {
-      reportId: input.reportId,
-      date: input.date,
-      rows: [] as unknown[],
-      note: "Query rewritten for schema v2 in Wave C binders",
-    },
-  };
-});
+/* reports.run lives in wave-reports.ts (Postgres-backed). */

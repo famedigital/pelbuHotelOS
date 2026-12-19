@@ -1,7 +1,13 @@
 /** Shared desk/portal token issue + verify (HMAC SHA-256 over base64url JSON). */
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const DEV_DESK_JWT_SECRET = "hos-v2-desk-dev";
+const FORBIDDEN_PROD_SECRETS = new Set([
+  DEV_DESK_JWT_SECRET,
+  "hos-v2-desk-change-me",
+  "change-me",
+  "secret",
+]);
 
 export type DeskTokenClaims = {
   sub: string;
@@ -9,7 +15,7 @@ export type DeskTokenClaims = {
   organizationId?: string;
   /** Travel Agent OS tenant (M01). Required for role=agent going forward. */
   agencyOrgId?: string;
-  role: "staff" | "hotel_desk" | "agent" | "guide" | "driver" | "owner";
+  role: "staff" | "hotel_desk" | "agent" | "guide" | "driver" | "owner" | "super_admin";
   staffId?: string;
   staffName?: string;
   deskRole?: string;
@@ -27,16 +33,16 @@ function secret(): string {
   return process.env.DESK_JWT_SECRET ?? DEV_DESK_JWT_SECRET;
 }
 
-/** Call at API boot. Refuses default secret in production unless ALLOW_DEV_DESK_JWT_SECRET=1. */
+/** Call at API boot. Refuses default/weak secret in production unless ALLOW_DEV_DESK_JWT_SECRET=1. */
 export function assertDeskJwtSecretConfigured(): void {
-  const s = process.env.DESK_JWT_SECRET ?? DEV_DESK_JWT_SECRET;
+  const s = (process.env.DESK_JWT_SECRET ?? DEV_DESK_JWT_SECRET).trim();
   const allowDev =
     String(process.env.ALLOW_DEV_DESK_JWT_SECRET ?? "") === "1";
   const isProd =
     String(process.env.NODE_ENV ?? "").toLowerCase() === "production";
-  if (isProd && s === DEV_DESK_JWT_SECRET && !allowDev) {
+  if (isProd && !allowDev && (FORBIDDEN_PROD_SECRETS.has(s) || s.length < 32)) {
     throw new Error(
-      "DESK_JWT_SECRET must be set to a non-default value in production",
+      "DESK_JWT_SECRET must be set to a non-default value of at least 32 characters in production",
     );
   }
 }
@@ -58,8 +64,8 @@ export function issueDeskToken(
       exp: expOverride ?? nowSec + tokenTtlSec(),
     }),
   ).toString("base64url");
-  const sig = createHash("sha256")
-    .update(`${body}:${secret()}`)
+  const sig = createHmac("sha256", secret())
+    .update(body)
     .digest("base64url");
   return `${body}.${sig}`;
 }
@@ -81,8 +87,8 @@ export function verifyDeskToken(
   if (!token || !token.includes(".")) return null;
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
-  const expected = createHash("sha256")
-    .update(`${body}:${secret()}`)
+  const expected = createHmac("sha256", secret())
+    .update(body)
     .digest("base64url");
   if (!safeEqualB64(expected, sig)) return null;
   try {

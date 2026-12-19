@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@hos-v2/domain": "workspace:*",
     "drizzle-orm": "^0.38.4",
     "postgres": "^4.1.0"
   },

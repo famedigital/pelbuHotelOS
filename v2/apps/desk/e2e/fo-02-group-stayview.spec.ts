@@ -26,8 +26,8 @@ test.describe("StayView · Group StayHub smoke", () => {
     const end = new Date(start);
     end.setUTCDate(end.getUTCDate() + 2);
     const ymd = (d: Date) => d.toISOString().slice(0, 10);
-    await page.getByLabel("Check-in").fill(ymd(start));
-    await page.getByLabel("Check-out").fill(ymd(end));
+    await page.getByLabel("Check-in", { exact: true }).fill(ymd(start));
+    await page.getByLabel("Check-out", { exact: true }).fill(ymd(end));
 
     /* Bump Rooms stepper to 2 — use Deluxe Twin (deep inventory) for both slots. */
     await page.getByRole("button", { name: "Increase Rooms" }).click();

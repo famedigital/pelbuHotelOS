@@ -5,7 +5,7 @@
 import type { FastifyInstance } from "fastify";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { queryRaw, requireDb } from "@hos-v2/db";
+import { getDb, queryParams, requireDb } from "@hos-v2/db";
 import { resolveDeskHomeRoute } from "@hos-v2/domain";
 import { bearerToken, issueDeskToken, verifyDeskToken } from "../platform/desk-token.js";
 
@@ -51,8 +51,48 @@ function assertDb() {
   }
 }
 
-function sqlLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
+const MANAGER_ROLE_RE = /(manager|gm|owner|admin|super_admin|fo_lead|ops_lead)/i;
+
+/**
+ * Server-side manager override PIN check using scrypt against v2.staff.
+ * Fails closed whenever DATABASE_URL is unset in production.
+ */
+export async function verifyManagerPinForProperty(
+  propertyId: string,
+  pin: string | undefined | null,
+): Promise<{ ok: true; staffId: string; name: string } | { ok: false; error: string }> {
+  const trimmed = String(pin ?? "").trim();
+  if (!/^\d{4,8}$/.test(trimmed)) {
+    return { ok: false, error: "Manager PIN must be 4–8 digits" };
+  }
+  const db = getDb();
+  if (!db) {
+    const isProd = String(process.env.NODE_ENV ?? "").toLowerCase() === "production";
+    const devPin = process.env.DEV_MANAGER_PIN?.trim();
+    if (!isProd && devPin && trimmed === devPin) {
+      return { ok: true, staffId: "00000000-0000-4000-8000-0000000000aa", name: "Dev Manager" };
+    }
+    return { ok: false, error: "Manager PIN verification requires database connection" };
+  }
+  const rows = await queryParams<StaffRow>(
+    `SELECT id, property_id, display_name, role, desk_role, employee_code, home_route,
+            pin_hash, pin_reset_required, can_login, active
+     FROM v2.staff
+     WHERE property_id = $1::uuid
+       AND active = true
+       AND can_login = true
+       AND pin_hash IS NOT NULL
+       AND pin_reset_required = false`,
+    [propertyId],
+  );
+  for (const row of rows) {
+    const roleLabel = `${row.desk_role ?? ""} ${row.role ?? ""}`;
+    if (!MANAGER_ROLE_RE.test(roleLabel)) continue;
+    if (verifyPin(trimmed, row.pin_hash)) {
+      return { ok: true, staffId: row.id, name: row.display_name };
+    }
+  }
+  return { ok: false, error: "Invalid manager PIN" };
 }
 
 type PropertyRow = { id: string; slug: string; name: string; organization_id: string };
@@ -73,12 +113,13 @@ type StaffRow = {
 async function resolveProperty(slugOrId: string): Promise<PropertyRow> {
   assertDb();
   const byUuid = uuidSchema.safeParse(slugOrId);
-  const rows = (await queryRaw(
+  const rows = await queryParams<PropertyRow>(
     byUuid.success
-      ? `SELECT id, slug, name, organization_id FROM v2.properties WHERE id = ${sqlLiteral(slugOrId)} LIMIT 1`
-      : `SELECT id, slug, name, organization_id FROM v2.properties WHERE slug = ${sqlLiteral(slugOrId)} LIMIT 1`,
-  )) as PropertyRow[];
-  const row = Array.isArray(rows) ? rows[0] : undefined;
+      ? `SELECT id, slug, name, organization_id FROM v2.properties WHERE id = $1::uuid LIMIT 1`
+      : `SELECT id, slug, name, organization_id FROM v2.properties WHERE slug = $1 LIMIT 1`,
+    [slugOrId],
+  );
+  const row = rows[0];
   if (!row) throw Object.assign(new Error("Property not found"), { statusCode: 404 });
   return row;
 }
@@ -89,27 +130,26 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
     try {
       assertDb();
       const claims = verifyDeskToken(bearerToken(req.headers.authorization));
-      if (!claims || (claims.role !== "hotel_desk" && claims.role !== "staff" && claims.role !== "owner")) {
+      if (!claims || (claims.role !== "hotel_desk" && claims.role !== "staff" && claims.role !== "owner" && claims.role !== "super_admin")) {
         return reply.code(401).send({ ok: false, error: "Hotel desk unlock required" });
       }
-      const rows = (await queryRaw(
-        claims.role === "owner"
-          ? `SELECT id, slug, name, organization_id FROM v2.properties
-             WHERE organization_id = ${sqlLiteral(String(claims.organizationId ?? ""))}
-               AND slug <> 'demo-hotel'
-               AND lower(name) NOT IN ('demo', 'demo hotel')
-               AND slug NOT LIKE '%seed%'
-               AND name NOT ILIKE '%seed archive%'
-             ORDER BY
-               CASE
-                 WHEN slug = 'pelbu-olakha' THEN 0
-                 WHEN slug ILIKE '%pelbu%' OR name ILIKE '%pelbu%' THEN 1
-                 ELSE 2
-               END,
-               name`
-          : `SELECT id, slug, name, organization_id FROM v2.properties
-             WHERE id = ${sqlLiteral(claims.propertyId)} LIMIT 1`,
-      )) as PropertyRow[];
+      const rows =
+        claims.role === "owner" || claims.role === "super_admin"
+          ? await queryParams<PropertyRow>(
+              `SELECT id, slug, name, organization_id FROM v2.properties
+               WHERE organization_id = $1::uuid
+                 AND slug <> 'demo-hotel'
+                 AND lower(name) NOT IN ('demo', 'demo hotel')
+                 AND slug NOT LIKE '%seed%'
+                 AND name NOT ILIKE '%seed archive%'
+               ORDER BY name ASC`,
+              [String(claims.organizationId ?? "")],
+            )
+          : await queryParams<PropertyRow>(
+              `SELECT id, slug, name, organization_id FROM v2.properties
+               WHERE id = $1::uuid LIMIT 1`,
+              [claims.propertyId],
+            );
       return { ok: true, properties: rows ?? [] };
     } catch (err) {
       const status = (err as { statusCode?: number }).statusCode ?? 500;
@@ -119,43 +159,46 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
     }
   });
 
-  /** Org owner property switcher — after Supabase email login for pelbusuites@gmail.com. */
+  /** Org owner property switcher — requires verified owner or super_admin JWT. */
   app.get<{ Querystring: { email?: string } }>("/v1/auth/owner/properties", async (req, reply) => {
     try {
       assertDb();
-      const email = String(req.query.email ?? "").trim().toLowerCase();
-      if (!email || !email.includes("@")) {
-        return reply.code(400).send({ ok: false, error: "email required" });
+      const claims = verifyDeskToken(bearerToken(req.headers.authorization));
+      if (!claims) {
+        return reply.code(401).send({ ok: false, error: "Authentication required" });
       }
-      const members = (await queryRaw(
-        `SELECT organization_id, role, auth_user_id, email
-         FROM v2.org_members WHERE lower(email) = ${sqlLiteral(email)} LIMIT 1`,
-      )) as Array<{
+      if (claims.role !== "owner" && claims.role !== "super_admin") {
+        return reply.code(403).send({ ok: false, error: "Owner role required" });
+      }
+      const orgId = claims.organizationId;
+      if (!orgId || !uuidSchema.safeParse(orgId).success) {
+        return reply.code(403).send({ ok: false, error: "Organization scope missing from session" });
+      }
+      const members = await queryParams<{
         organization_id: string;
         role: string;
         auth_user_id: string;
         email: string;
-      }>;
-      const member = members?.[0];
+      }>(
+        `SELECT organization_id, role, auth_user_id, email
+         FROM v2.org_members WHERE organization_id = $1::uuid LIMIT 1`,
+        [orgId],
+      );
+      const member = members[0];
       if (!member) {
         return reply.code(404).send({ ok: false, error: "Owner not found" });
       }
-      const properties = (await queryRaw(
+      const properties = await queryParams<PropertyRow>(
         `SELECT id, slug, name, organization_id
          FROM v2.properties
-         WHERE organization_id = ${sqlLiteral(member.organization_id)}
+         WHERE organization_id = $1::uuid
            AND slug <> 'demo-hotel'
            AND lower(name) NOT IN ('demo', 'demo hotel')
            AND slug NOT LIKE '%seed%'
            AND name NOT ILIKE '%seed archive%'
-         ORDER BY
-           CASE
-             WHEN slug = 'pelbu-olakha' THEN 0
-             WHEN slug ILIKE '%pelbu%' OR name ILIKE '%pelbu%' THEN 1
-             ELSE 2
-           END,
-           name`,
-      )) as PropertyRow[];
+         ORDER BY name ASC`,
+        [orgId],
+      );
       return {
         ok: true,
         owner: {
@@ -174,14 +217,12 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
     }
   });
 
-
-
   app.get<{ Querystring: { propertySlug?: string; propertyId?: string } }>(
     "/v1/auth/staff",
     async (req, reply) => {
       try {
         const claims = verifyDeskToken(bearerToken(req.headers.authorization));
-        if (!claims || (claims.role !== "hotel_desk" && claims.role !== "staff" && claims.role !== "owner")) {
+        if (!claims || (claims.role !== "hotel_desk" && claims.role !== "staff" && claims.role !== "owner" && claims.role !== "super_admin")) {
           return reply.code(401).send({ ok: false, error: "Hotel desk unlock required" });
         }
         const key = req.query.propertyId || req.query.propertySlug || claims.propertyId;
@@ -189,18 +230,23 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
           return reply.code(400).send({ ok: false, error: "propertySlug or propertyId required" });
         }
         const property = await resolveProperty(key);
-        if (claims.role !== "owner" && property.id !== claims.propertyId) {
+        if (claims.role === "owner") {
+          if (!claims.organizationId || property.organization_id !== claims.organizationId) {
+            return reply.code(403).send({ ok: false, error: "Hotel is outside your organization" });
+          }
+        } else if (claims.role !== "super_admin" && property.id !== claims.propertyId) {
           return reply.code(403).send({ ok: false, error: "Staff list is exclusive to unlocked hotel" });
         }
-        const staff = (await queryRaw(
+        const staff = await queryParams<Record<string, unknown>>(
           `SELECT id, property_id, display_name, role, desk_role, employee_code, home_route,
                   (pin_hash IS NOT NULL) AS pin_set, pin_reset_required, can_login, active
            FROM v2.staff
-           WHERE property_id = ${sqlLiteral(property.id)}
+           WHERE property_id = $1::uuid
              AND active = true
              AND can_login = true
            ORDER BY display_name`,
-        )) as Array<Record<string, unknown>>;
+          [property.id],
+        );
         return {
           ok: true,
           property,
@@ -261,24 +307,26 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
 
       let staff: StaffRow | undefined;
       if (body.staffId) {
-        const rows = (await queryRaw(
+        const rows = await queryParams<StaffRow>(
           `SELECT id, property_id, display_name, role, desk_role, employee_code, home_route,
                   pin_hash, pin_reset_required, can_login, active
            FROM v2.staff
-           WHERE id = ${sqlLiteral(body.staffId)} AND property_id = ${sqlLiteral(property.id)}
+           WHERE id = $1::uuid AND property_id = $2::uuid
            LIMIT 1`,
-        )) as StaffRow[];
-        staff = rows?.[0];
+          [body.staffId, property.id],
+        );
+        staff = rows[0];
       } else {
         /* Anonymous pad: scan active desk logins — do not reveal which staff exist. */
-        const rows = (await queryRaw(
+        const rows = await queryParams<StaffRow>(
           `SELECT id, property_id, display_name, role, desk_role, employee_code, home_route,
                   pin_hash, pin_reset_required, can_login, active
            FROM v2.staff
-           WHERE property_id = ${sqlLiteral(property.id)}
+           WHERE property_id = $1::uuid
              AND active = true AND can_login = true
              AND pin_hash IS NOT NULL AND pin_reset_required = false`,
-        )) as StaffRow[];
+          [property.id],
+        );
         for (const row of rows ?? []) {
           if (verifyPin(body.pin, row.pin_hash)) {
             staff = row;
@@ -314,13 +362,14 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
           return reply.code(400).send({ ok: false, error: "PIN confirmation does not match" });
         }
         const pinHash = hashPin(body.pin);
-        await queryRaw(
+        await queryParams(
           `UPDATE v2.staff
-           SET pin_hash = ${sqlLiteral(pinHash)},
+           SET pin_hash = $1,
                pin_reset_required = false,
                pin_set_at = now(),
                version = version + 1
-           WHERE id = ${sqlLiteral(staff.id)} AND property_id = ${sqlLiteral(property.id)}`,
+           WHERE id = $2::uuid AND property_id = $3::uuid`,
+          [pinHash, staff.id, property.id],
         );
       } else if (!verifyPin(body.pin, staff.pin_hash)) {
         return reply.code(401).send({ ok: false, error: "Incorrect PIN" });
@@ -366,5 +415,31 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
       req.log.error({ err }, "[auth/pin]");
       return reply.code(status).send({ ok: false, error: message });
     }
+  });
+
+  /** Server-side manager override PIN verification (replaces hardcoded client PINs). */
+  app.post("/v1/auth/verify-manager-pin", async (req, reply) => {
+    const claims = verifyDeskToken(bearerToken(req.headers.authorization));
+    if (!claims || claims.role === "hotel_desk") {
+      return reply.code(401).send({ ok: false, error: "Unlocked staff session required" });
+    }
+    const body = z
+      .object({
+        pin: z.string().regex(/^\d{4,8}$/),
+        propertyId: z.string().uuid().optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({ ok: false, error: "Enter a 4–8 digit manager PIN" });
+    }
+    const targetPropertyId = body.data.propertyId ?? claims.propertyId;
+    if (claims.role !== "super_admin" && targetPropertyId !== claims.propertyId) {
+      return reply.code(403).send({ ok: false, error: "Property mismatch" });
+    }
+    const check = await verifyManagerPinForProperty(targetPropertyId, body.data.pin);
+    if (!check.ok) {
+      return reply.code(401).send(check);
+    }
+    return check;
   });
 }

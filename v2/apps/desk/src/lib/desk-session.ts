@@ -1,6 +1,7 @@
 /** Desk PIN session — issued by `/v1/auth/pin`. */
 
 import { notifyPropertyChanged } from "./api";
+import { consumePosTabHandoff } from "./open-pos-till";
 
 const TOKEN_KEY = "hos.v2.desk.token";
 const STAFF_KEY = "hos.v2.desk.staff";
@@ -38,6 +39,9 @@ export function writeDeskSession(
 }
 
 export function readDeskToken(): string | null {
+  const existing = sessionStorage.getItem(TOKEN_KEY);
+  if (existing) return existing;
+  consumePosTabHandoff();
   return sessionStorage.getItem(TOKEN_KEY);
 }
 

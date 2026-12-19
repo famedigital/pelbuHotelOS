@@ -10,6 +10,8 @@ type KpiCardProps = {
   sparkline?: number[];
   className?: string;
   glow?: "emerald" | "gold" | "sapphire" | "brass" | "booked";
+  /** Optional Levena pastel tile tint (1: amber, 2: sage, 3: sky, 4: peach) */
+  tile?: 1 | 2 | 3 | 4;
 };
 
 function MiniSpark({ points }: { points: number[] }) {
@@ -27,13 +29,26 @@ function MiniSpark({ points }: { points: number[] }) {
     })
     .join(" ");
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden className="opacity-80">
-      <path d={d} fill="none" stroke="var(--hos-primary)" strokeWidth="2" strokeLinecap="round" />
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden className="opacity-85">
+      <path
+        d={d}
+        fill="none"
+        stroke="var(--hos-accent-text, var(--hos-primary))"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
-export function KpiCard({ label, value, delta, sparkline, className }: KpiCardProps) {
+const TILE_BG: Record<1 | 2 | 3 | 4, string> = {
+  1: "bg-[var(--hos-tile-1)]",
+  2: "bg-[var(--hos-tile-2)]",
+  3: "bg-[var(--hos-tile-3)]",
+  4: "bg-[var(--hos-tile-4)]",
+};
+
+export function KpiCard({ label, value, delta, sparkline, className, tile }: KpiCardProps) {
   const reduce = useReducedMotion();
   return (
     <motion.div
@@ -46,20 +61,21 @@ export function KpiCard({ label, value, delta, sparkline, className }: KpiCardPr
     >
       <div
         className={cn(
-          "hos-luxury-card hos-butter-card flex min-h-[68px] flex-col justify-center gap-0.5 px-3 py-2",
+          "flex min-h-[76px] flex-col justify-center gap-0.5 rounded-[18px] border border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 py-3 shadow-[var(--hos-card-shadow)] transition-shadow hover:shadow-[var(--hos-elevated-shadow)]",
+          tile ? TILE_BG[tile] : null,
           className,
         )}
       >
-        <div className="hos-section-label truncate">{label}</div>
+        <div className="truncate text-[12px] font-medium text-[var(--hos-ink-2)]">{label}</div>
         <div className="flex items-end justify-between gap-2">
           <Odometer
             value={value}
-            className="font-mono text-[1.25rem] font-black tabular-nums tracking-tight text-[var(--hos-ink)]"
+            className="text-[22px] font-semibold tabular-nums tracking-[-0.01em] text-[var(--hos-ink)]"
           />
           {sparkline ? <MiniSpark points={sparkline} /> : null}
         </div>
         {delta ? (
-          <div className="truncate text-[10px] font-semibold tabular-nums text-[var(--hos-primary)]">
+          <div className="truncate text-[11px] font-semibold tabular-nums text-[var(--hos-accent-text,var(--hos-primary))]">
             {delta}
           </div>
         ) : null}

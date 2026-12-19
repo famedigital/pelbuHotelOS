@@ -1,0 +1,27 @@
+---
+description: Hospitality POS / F&B till keyboard navigation, F-keys, and KOT/tender hotkeys
+globs: "{v2/apps/desk/src/modules/mobile/Pos*,v2/apps/desk/src/modules/FloorMapPage.tsx,v2/apps/desk/src/modules/Dining*,v2/apps/desk/src/lib/fnb*,v2/packages/domain/src/pos/**}"
+alwaysApply: false
+---
+
+# POS keyboard
+
+## Core rules
+
+- Use a capture-phase `keydown` listener with stable dependencies (never rebind every render).
+- Always call `e.preventDefault()` for **F2–F12** when the POS till is active so the browser does not steal **F10**.
+- Match `e.code` for Alt/Option chords (macOS Option remaps `e.key`).
+- Every search/find input must support **Esc** to blur/close; never trap arrow keys with no exit.
+- Keep the POS footer legend and Playwright tests in sync with this file whenever a shortcut is added or changed.
+
+## Hospitality / F&B till map
+
+- **Floor / table map (`Esc` home):** arrow keys move between tables · `Enter` open · `1–9` quick jump · `W` walk-in · `T` takeaway (when enabled).
+- **Menu find (`Alt+L` / `Ctrl+K`):** open dish/item search sheet (require an active table/order first). `Esc` closes.
+- **Open / resume focused table:** `Alt+H`. Leave table without closing: `Esc` (clearing local selection never closes or settles the server check).
+- **Fire KOT/BOT:** `Alt+S` (fail-closed — requires server ack before printing slip).
+- **Tender / settle:** `F10` (opens tender sheet; `Enter` confirms after explicit tender selection; `Esc` closes).
+- **Room charge / post to folio:** requires verified in-house room + server ack with `idempotency_key`; offline blocks posting.
+- **Reprint recent bill:** `PageUp` / recent bills sheet.
+- **Qty & line adjustments:** `F3` +qty · `F4` −qty (voids/comps after fire require Manager PIN per `desk-ops-invariants.mdc`).
+- Keep POS grids opaque and zero-lag (no `backdrop-filter` or heavy animations on touch/item grids).

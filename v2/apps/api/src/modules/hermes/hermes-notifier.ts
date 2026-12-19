@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { getDb, queryParams } from "@hos-v2/db";
 import {
   store,
   type BookingRow,
@@ -34,6 +35,21 @@ export function putHermesAlertPrefs(
     roles: [...p.roles],
   }));
   store.hermesAlertPrefs.set(propertyId, next);
+  if (getDb()) {
+    void Promise.all(
+      next.map((p) =>
+        queryParams(
+          `INSERT INTO v2.hermes_alert_prefs (property_id, alert_key, enabled, send_at, updated_at)
+           VALUES ($1::uuid, $2, $3, $4, now())
+           ON CONFLICT (property_id, alert_key) DO UPDATE
+             SET enabled = EXCLUDED.enabled, send_at = EXCLUDED.send_at, updated_at = now()`,
+          [propertyId, p.kind, p.enabled, p.sendAt ?? null],
+        ),
+      ),
+    ).catch((err) => {
+      console.warn("[hermes] persist alert prefs failed:", err instanceof Error ? err.message : String(err));
+    });
+  }
   return next;
 }
 

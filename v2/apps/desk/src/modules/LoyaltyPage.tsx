@@ -66,7 +66,7 @@ export function LoyaltyPage() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search member / phone…" className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs" />
           <div className="mt-2 max-h-[420px] space-y-1.5 overflow-auto">
             {filtered.map((m) => (
-              <button key={m.id} type="button" onClick={() => setSelectedId(m.id)} className={`w-full rounded-xl border p-3 text-left ${selected?.id === m.id ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.08)]" : "border-[var(--hos-line)] bg-[var(--hos-cell)]"}`}>
+              <button key={m.id} type="button" onClick={() => setSelectedId(m.id)} className={`w-full rounded-xl border p-3 text-left ${selected?.id === m.id ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]" : "border-[var(--hos-line)] bg-[var(--hos-cell)]"}`}>
                 <div className="flex justify-between gap-2">
                   <strong className="text-xs">{m.name}</strong>
                   <Badge tone={m.tier === "druk_gold" ? "vip" : m.tier === "tashi_silver" ? "default" : "muted"}>{TIER_LABEL[m.tier]}</Badge>

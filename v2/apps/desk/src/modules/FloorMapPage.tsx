@@ -76,11 +76,11 @@ function hkFill(hk: HkStatus): string {
     case "dirty":
       return "bg-[rgba(245,158,11,0.28)]";
     case "inspected":
-      return "bg-[rgba(59,130,246,0.22)]";
+      return "bg-[color-mix(in_srgb,var(--hos-primary)_22%,transparent)]";
     case "ooo":
       return "bg-[rgba(239,68,68,0.28)]";
     case "occupied":
-      return "bg-[rgba(37,99,235,0.14)]";
+      return "bg-[color-mix(in_srgb,var(--hos-primary)_14%,transparent)]";
     default:
       return "bg-[var(--hos-cell)]";
   }
@@ -93,7 +93,7 @@ function stayBorder(signal: StaySignal): string {
     case "arriving":
       return "border-cyan-400 shadow-[0_0_0_1px_rgba(34,211,238,0.45),0_0_18px_-4px_rgba(34,211,238,0.55)] animate-pulse";
     case "in_house":
-      return "border-[var(--hos-primary)] shadow-[0_0_0_1px_rgba(37,99,235,0.35),0_0_20px_-6px_rgba(37,99,235,0.55)]";
+      return "border-[var(--hos-primary)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--hos-primary)_35%,transparent),0_0_20px_-6px_color-mix(in_srgb,var(--hos-primary)_55%,transparent)]";
     case "departing":
       return "border-orange-400 shadow-[0_0_0_1px_rgba(251,146,60,0.45),0_0_18px_-4px_rgba(251,146,60,0.5)]";
     default:
@@ -182,7 +182,7 @@ export function FloorMapPage() {
             <span className="size-2.5 rounded-sm bg-[rgba(245,158,11,0.55)]" /> Dirty
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="size-2.5 rounded-sm bg-[rgba(59,130,246,0.5)]" /> Inspected
+            <span className="size-2.5 rounded-sm bg-[color-mix(in_srgb,var(--hos-primary)_50%,transparent)]" /> Inspected
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="size-2.5 rounded-sm bg-[rgba(239,68,68,0.5)]" /> OOO
@@ -250,7 +250,7 @@ export function FloorMapPage() {
             <div className="rounded-xl border border-dashed border-[var(--hos-line)] bg-[rgba(15,23,42,0.03)] px-3 py-2 text-center text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--hos-ink-3)] dark:bg-[rgba(255,255,255,0.03)]">
               Main corridor · Floor {floor}
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {floorRooms.map((room) => {
                 const stay = stayForRoom(room, stays, businessDate);
                 const signal = signalFor(room, stay, businessDate);

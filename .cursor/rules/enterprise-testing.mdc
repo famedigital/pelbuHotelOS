@@ -1,0 +1,40 @@
+---
+description: Enterprise test gates — typecheck, domain unit, FO e2e on :5174/:4200, no degrade-and-skip
+alwaysApply: true
+---
+
+# Enterprise testing (Hotel OS Bhutan)
+
+How to climb the ladder (unit → integration → e2e → perf → ship): see `ci-cd-test-ladder.mdc`.
+
+## Commands
+
+- Typecheck gate: `pnpm typecheck:v2`
+- Domain & unit tests (tax, numbering, PIN, permissions, POS, FO money): `pnpm --dir v2 test`
+- FO Playwright suite (desk `:5174` + API `:4200`, reuses servers if up):
+  ```bash
+  pnpm --dir v2 test:e2e:fo
+  ```
+  On Windows WDAC where bundled headless_shell is blocked:
+  ```bash
+  PLAYWRIGHT_CHANNEL=chrome pnpm --dir v2 test:e2e:fo
+  ```
+- Cutover readiness (never auto-flips `V2_DESK_CUTOVER`): `pnpm --dir v2 cutover:go-no-go`
+
+## When code changes money / folio / POS / inventory
+
+- Unit test for pure math (GST, folio balance, numbering, PIN, POS tenders, ledger gap).
+- Integration check on the Fastify route/command when I/O or atomic SQL changed (no fake `{ ok: true }`).
+- One matching Playwright spec that exercises the desk path.
+- Do not claim green without command output or report path.
+
+## E2E runner
+
+- One Playwright runner at a time against desk `:5174` and API `:4200`. See `e2e-port.mdc`.
+- If a suite is already running → wait or append specs to `.e2e-queue.txt`; never start a second runner.
+- Mid-suite server death / `ECONNREFUSED` on `:4200` or `:5174` is **not** a bug inventory — restart the dead server cleanly and re-run only the failed spec/shard.
+
+## Failures
+
+- Two fails in the same money, folio, or inventory area → fix production code; do not degrade, skip assertions, or stub `{ ok: true }`.
+- A failed unit test blocks higher rungs.

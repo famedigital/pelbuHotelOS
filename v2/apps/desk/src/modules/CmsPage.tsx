@@ -64,7 +64,7 @@ export function CmsPage() {
           <label className="grid gap-1 text-xs font-medium">Menu note
             <textarea value={cms.menuNote} onChange={(e) => updateCms({ menuNote: e.target.value })} rows={3} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2" />
           </label>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {["Deluxe King", "Valley View", "Executive", "Lobby"].map((label) => (
               <div key={label} className="hos-cell aspect-square flex items-center justify-center rounded-xl p-2 text-center text-[10px] font-semibold text-[var(--hos-ink-3)]">
                 {label} photo

@@ -1,26 +1,31 @@
 import { create } from "zustand";
 
-/** Live Pelbu slug must not inherit Demo Hotel DH prefixes. */
-function bootHotelInitial(): string {
-  if (typeof window === "undefined") return "DH";
+function readBootProperty(): { slug: string; name: string } {
+  if (typeof window === "undefined") return { slug: "", name: "" };
   try {
-    const slug = localStorage.getItem("hos.v2.propertySlug") ?? "";
-    if (/pelbu/i.test(slug)) return "PS";
+    const raw = sessionStorage.getItem("hos.v2.desk.property");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { slug?: string; name?: string };
+      return { slug: parsed.slug ?? "", name: parsed.name ?? "" };
+    }
   } catch {
     /* ignore */
   }
-  return "DH";
+  return {
+    slug: localStorage.getItem("hos.v2.propertySlug") ?? "",
+    name: "",
+  };
+}
+
+function bootHotelInitial(): string {
+  const { slug, name } = readBootProperty();
+  const src = (name || slug || "HT").replace(/[^A-Za-z]/g, "");
+  return (src.slice(0, 2) || "HT").toUpperCase();
 }
 
 function bootHotelName(): string {
-  if (typeof window === "undefined") return "Demo Hotel";
-  try {
-    const slug = localStorage.getItem("hos.v2.propertySlug") ?? "";
-    if (/pelbu/i.test(slug)) return "Pelbu Suites Olakha";
-  } catch {
-    /* ignore */
-  }
-  return "Demo Hotel";
+  const { name, slug } = readBootProperty();
+  return name || slug || "Hotel";
 }
 
 export type Dzongkhag =

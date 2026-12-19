@@ -10,10 +10,11 @@ import {
   useFnbStore,
 } from "../../lib/fnb-store";
 import { useFrontOfficeStore } from "../../lib/front-office-store";
+import { printGuestCheck } from "../../lib/pos-thermal-print";
 
 /**
- * Tablet POS (768–1023) — menu ~70% | cart rail ~30%.
- * No ModuleFrame fat chrome; tip/room waste stays off the permanent stack.
+ * Tablet + square POS terminal (768–1023 or short 4:3 ~1024×768).
+ * Menu ~70% | cart ~30%. Square opaque tiles; Fire/Settle open guest 80mm print.
  */
 export function PosTabletView() {
   const reduce = useReducedMotion();
@@ -66,9 +67,69 @@ export function PosTabletView() {
     cart.find((c) => c.menuItemId === menuItemId && !c.note);
   const lineCount = cart.reduce((n, c) => n + c.qty, 0);
   const shiftOpen = shift?.status === "open";
+  const selectedStay =
+    inHouse.find((s) => s.id === selectedStayId) ?? null;
+
+  const snapCheck = () => ({
+    tableLabel,
+    roomNumber: selectedStay?.roomNumber ?? null,
+    guestName: selectedStay?.guestName ?? null,
+    lines: cart.map((l) => ({
+      name: l.name,
+      qty: l.qty,
+      netUnit: l.netUnit,
+    })),
+    ...getCartTotals(cart),
+  });
+
+  type CheckSnap = ReturnType<typeof snapCheck>;
+
+  const printOpenCheck = (snap: CheckSnap) => {
+    try {
+      printGuestCheck({
+        title: "Open check",
+        tableLabel: snap.tableLabel,
+        roomNumber: snap.roomNumber,
+        guestName: snap.guestName,
+        lines: snap.lines,
+        net: snap.net,
+        sc: snap.sc,
+        bst: snap.bst,
+        total: snap.total,
+        statusLabel: "OPEN CHECK",
+      });
+    } catch (err) {
+      console.error("[pos] fire print", err);
+      toast.error("Print dialog failed — order still fired");
+    }
+  };
+
+  const printSettled = (snap: CheckSnap, billNo: string, tender: string) => {
+    try {
+      printGuestCheck({
+        title: "Guest check",
+        billNo,
+        tableLabel: snap.tableLabel,
+        roomNumber: snap.roomNumber,
+        guestName: snap.guestName,
+        lines: snap.lines,
+        net: snap.net,
+        sc: snap.sc,
+        bst: snap.bst,
+        total: snap.total,
+        tender,
+        paid: snap.total,
+        changeGiven: 0,
+        statusLabel: "SETTLED",
+      });
+    } catch (err) {
+      console.error("[pos] settle print", err);
+      toast.error("Print dialog failed — bill still settled");
+    }
+  };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2">
+    <div className="flex h-full min-h-0 flex-col gap-1.5 overflow-hidden p-1.5 sm:p-2">
       {/* Thin status row */}
       <div className="flex shrink-0 items-center gap-2">
         <strong className="text-[15px] font-black text-[var(--hos-ink)]">
@@ -103,9 +164,9 @@ export function PosTabletView() {
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,7fr)_minmax(260px,3fr)] gap-2">
-        {/* Menu 70% */}
-        <section className="flex min-h-0 flex-col gap-2 overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2.5">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(220px,32%)] gap-1.5 sm:gap-2">
+        {/* Menu — square tiles for TVS / 4:3 */}
+        <section className="flex min-h-0 flex-col gap-1.5 overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
           <div className="flex shrink-0 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {CATEGORIES.map((c) => (
               <button
@@ -113,7 +174,7 @@ export function PosTabletView() {
                 type="button"
                 onClick={() => setCategory(c.id)}
                 className={[
-                  "min-h-11 shrink-0 rounded-full px-4 text-[13px] font-bold",
+                  "min-h-10 shrink-0 rounded-full px-3.5 text-[12px] font-bold sm:min-h-11 sm:px-4 sm:text-[13px]",
                   category === c.id
                     ? "bg-[#111] text-white"
                     : "border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)]",
@@ -139,7 +200,7 @@ export function PosTabletView() {
               ) : filteredMenu.length === 0 ? (
                 <EmptyState title="No items" description="Pick another category." />
               ) : (
-                <div className="grid grid-cols-3 gap-2 xl:grid-cols-4">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2 md:grid-cols-4">
                   {filteredMenu.map((item) => {
                     const line = cartLine(item.id);
                     const qty = line?.qty ?? 0;
@@ -147,7 +208,7 @@ export function PosTabletView() {
                       <div
                         key={item.id}
                         className={[
-                          "relative flex min-h-[6.75rem] flex-col rounded-2xl border p-2",
+                          "relative flex aspect-square flex-col rounded-xl border p-1.5 sm:rounded-2xl sm:p-2",
                           qty > 0
                             ? "border-[#111] bg-[#111] text-white"
                             : "border-[var(--hos-line)] bg-[var(--hos-canvas-2)] text-[var(--hos-ink)]",
@@ -159,13 +220,15 @@ export function PosTabletView() {
                           className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-0.5 text-center"
                           onClick={() => addToCart(item.id)}
                         >
-                          <span className="text-xl leading-none">{item.emoji}</span>
-                          <strong className="line-clamp-2 text-[12px] font-bold leading-tight">
+                          <span className="text-lg leading-none sm:text-xl">
+                            {item.emoji}
+                          </span>
+                          <strong className="line-clamp-2 text-[11px] font-bold leading-tight sm:text-[12px]">
                             {item.name}
                           </strong>
                           <span
                             className={[
-                              "font-mono text-[11px] font-bold tabular-nums",
+                              "font-mono text-[10px] font-bold tabular-nums sm:text-[11px]",
                               qty > 0 ? "text-white/85" : "text-[var(--hos-ink-2)]",
                             ].join(" ")}
                           >
@@ -173,20 +236,20 @@ export function PosTabletView() {
                           </span>
                         </button>
                         {qty > 0 ? (
-                          <div className="mt-1 flex w-full items-center justify-center gap-1">
+                          <div className="mt-0.5 flex w-full items-center justify-center gap-1">
                             <button
                               type="button"
-                              className="flex size-9 items-center justify-center rounded-full bg-white/15 text-[16px] font-bold"
+                              className="flex size-8 items-center justify-center rounded-full bg-white/15 text-[15px] font-bold sm:size-9 sm:text-[16px]"
                               onClick={() => line && bumpQty(line.key, -1)}
                             >
                               −
                             </button>
-                            <span className="w-6 text-center font-mono text-[13px] font-black">
+                            <span className="w-5 text-center font-mono text-[12px] font-black sm:w-6 sm:text-[13px]">
                               {qty}
                             </span>
                             <button
                               type="button"
-                              className="flex size-9 items-center justify-center rounded-full bg-white text-[16px] font-bold text-[#111]"
+                              className="flex size-8 items-center justify-center rounded-full bg-white text-[15px] font-bold text-[#111] sm:size-9 sm:text-[16px]"
                               onClick={() => addToCart(item.id)}
                             >
                               +
@@ -202,8 +265,8 @@ export function PosTabletView() {
           </AnimatePresence>
         </section>
 
-        {/* Cart rail 30% */}
-        <aside className="flex min-h-0 flex-col gap-2 overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2.5">
+        {/* Cart rail */}
+        <aside className="flex min-h-0 flex-col gap-1.5 overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
           <div className="-mx-0.5 flex shrink-0 gap-1.5 overflow-x-auto px-0.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {tables.map((t) => (
               <button
@@ -312,12 +375,14 @@ export function PosTabletView() {
                     className="hos-btn-ink !min-h-10"
                     disabled={!selectedStayId || cart.length === 0 || !shiftOpen}
                     onClick={() => {
+                      const snap = snapCheck();
                       void settle("room_charge").then((res) => {
                         if (!res.ok) toast.error(res.error);
                         else {
                           toast.success("Room charged", {
                             description: res.billNo,
                           });
+                          printSettled(snap, res.billNo, "room_charge");
                           setSettleMode("none");
                         }
                       });
@@ -329,29 +394,48 @@ export function PosTabletView() {
               </div>
             ) : null}
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               <Button
-                className="hos-btn-ink !min-h-12 !rounded-xl text-[13px] font-bold"
+                className="hos-btn-ink !min-h-14 !rounded-xl text-[12px] font-bold sm:text-[13px]"
                 disabled={cart.length === 0 || !shiftOpen}
                 onClick={() => {
+                  const snap = snapCheck();
                   void fireKot().then((res) => {
                     if (!res.ok) toast.error(res.error);
-                    else
+                    else {
                       toast.success("KOT fired", {
                         description: res.kotIds.join(", "),
                       });
+                      printOpenCheck(snap);
+                    }
                   });
                 }}
               >
-                Fire KOT
+                Fire
+              </Button>
+              <Button
+                className="hos-btn-ink !min-h-14 !rounded-xl text-[12px] font-bold sm:text-[13px]"
+                disabled={cart.length === 0 || !shiftOpen}
+                onClick={() => {
+                  const snap = snapCheck();
+                  void settle("cash", { cashGiven: snap.total }).then((res) => {
+                    if (!res.ok) toast.error(res.error);
+                    else {
+                      toast.success("Settled", { description: res.billNo });
+                      printSettled(snap, res.billNo, "cash");
+                    }
+                  });
+                }}
+              >
+                Settle
               </Button>
               <Button
                 variant="secondary"
-                className="!min-h-12 !rounded-xl border border-[var(--hos-line)] text-[13px] font-bold"
+                className="!min-h-14 !rounded-xl border border-[var(--hos-line)] text-[11px] font-bold sm:text-[12px]"
                 disabled={cart.length === 0 || !shiftOpen}
                 onClick={() => setSettleMode("room")}
               >
-                Room charge
+                Room
               </Button>
             </div>
           </div>

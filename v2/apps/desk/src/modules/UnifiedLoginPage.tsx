@@ -1,5 +1,5 @@
 import { useId, useState, useTransition } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   humanizeAuthError,
   preferLiveProperty,
@@ -31,6 +31,7 @@ export function UnifiedLoginPage() {
       id: property.id,
       slug: property.slug,
       name: property.name,
+      roomCount: property.roomCount,
     });
     navigate("/pin", { replace: true });
   }
@@ -64,6 +65,13 @@ export function UnifiedLoginPage() {
       },
     );
     navigate(account.homeRoute || "/partner", { replace: true });
+  }
+
+  function resetToCredentials() {
+    setProperties(null);
+    setPropertyId("");
+    setPendingToken(null);
+    setError(null);
   }
 
   function submit() {
@@ -138,6 +146,7 @@ export function UnifiedLoginPage() {
           id: preferred.id,
           slug: preferred.slug,
           name: preferred.name,
+          roomCount: preferred.roomCount,
         });
       });
     });
@@ -163,9 +172,20 @@ export function UnifiedLoginPage() {
         title: "One network. Four portals.",
         lead: "Desk · Partner · Guide · Fleet — same credentials, role-aware destination. Mountain hospitality on one ledger.",
       }}
+      footer={
+        <nav className="auth-gate-links" aria-label="Other doors">
+          <Link to="/portals">All portals</Link>
+          {properties ? (
+            <button type="button" className="auth-gate-text-btn" onClick={resetToCredentials}>
+              ← Different account
+            </button>
+          ) : null}
+        </nav>
+      }
     >
       <form
         id={formId}
+        className="auth-gate-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (canSubmit) submit();
@@ -183,10 +203,12 @@ export function UnifiedLoginPage() {
                 autoComplete="username"
                 autoFocus
                 inputMode="email"
+                enterKeyHint="next"
                 className="auth-gate-input"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@hotel.bt or agency@…"
+                disabled={pending}
               />
             </div>
             <label className="auth-gate-label" htmlFor="hos-password">
@@ -197,10 +219,12 @@ export function UnifiedLoginPage() {
                 id="hos-password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
+                enterKeyHint="go"
                 className="auth-gate-input has-toggle"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+                disabled={pending}
               />
               <button
                 type="button"
@@ -214,8 +238,14 @@ export function UnifiedLoginPage() {
           </>
         ) : (
           <>
-            <p className="auth-gate-label">Property</p>
-            <div className="auth-gate-properties" role="listbox" aria-label="Hotels">
+            <p className="auth-gate-label" id="hos-property-label">
+              Property
+            </p>
+            <div
+              className="auth-gate-properties"
+              role="listbox"
+              aria-labelledby="hos-property-label"
+            >
               {properties.map((p) => {
                 const active = p.id === propertyId;
                 const mark = (p.name.trim()[0] || "H").toUpperCase();
@@ -228,6 +258,7 @@ export function UnifiedLoginPage() {
                     className="auth-gate-property"
                     data-active={active ? "true" : "false"}
                     onClick={() => setPropertyId(p.id)}
+                    disabled={pending}
                   >
                     <span className="auth-gate-property-mark" aria-hidden="true">
                       {mark}
@@ -255,11 +286,16 @@ export function UnifiedLoginPage() {
           data-pending={pending ? "true" : "false"}
           disabled={!canSubmit}
         >
-          {pending
-            ? "Signing in…"
-            : properties
-              ? "Continue to staff PIN"
-              : "Sign in"}
+          {pending ? (
+            <span className="auth-gate-btn-pending">
+              <span className="auth-gate-spinner" aria-hidden="true" />
+              Signing in…
+            </span>
+          ) : properties ? (
+            "Continue to staff PIN"
+          ) : (
+            "Sign in"
+          )}
         </button>
       </form>
     </AuthGateShell>

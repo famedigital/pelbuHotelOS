@@ -16,10 +16,12 @@ import {
   TabsTrigger,
 } from "@hos-v2/ui";
 import {
+  BILLING_MODE_LABEL,
   formatNu,
   folioBalance,
   listTourGroups,
   nightsBetween,
+  stayBillingMode,
   useFrontOfficeStore,
   type GroupMeta,
   type MealPlan,
@@ -530,8 +532,16 @@ export function GroupsPage() {
                                 <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--hos-ink)]">
                                   {formatNu(master)}
                                 </td>
-                                <td className="px-3 py-2 capitalize text-[var(--hos-ink-2)]">
-                                  {m.status.replace("_", " ")}
+                                <td className="px-3 py-2 text-[var(--hos-ink-2)]">
+                                  {stayBillingMode(m) === "complementary" ? (
+                                    <span className="rounded-md bg-[color-mix(in_srgb,var(--hos-brass)_18%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--hos-brass-ink)]">
+                                      {BILLING_MODE_LABEL.complementary}
+                                    </span>
+                                  ) : (
+                                    <span className="capitalize">
+                                      {m.status.replace("_", " ")}
+                                    </span>
+                                  )}
                                 </td>
                               </tr>
                             );

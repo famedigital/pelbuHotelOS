@@ -82,6 +82,22 @@ export function assertCashTender(args: {
   };
 }
 
+/**
+ * POS check total from net — matches desk property tax default (SC 10%, GST off).
+ * Do not use *1.1*1.05 (that inflated cash tender vs desk Nu display).
+ */
+export function posCheckTotalFromNet(netBtn: number): {
+  net: number;
+  sc: number;
+  bst: number;
+  total: number;
+} {
+  const net = Math.max(0, Math.round(Number(netBtn) || 0));
+  const sc = Math.round(net * 0.1);
+  const bst = 0;
+  return { net, sc, bst, total: net + sc + bst };
+}
+
 /** Split check by amount — remainder stays on primary. */
 export function splitAmount(
   totalBtn: number,

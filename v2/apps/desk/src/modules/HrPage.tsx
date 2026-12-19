@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -29,6 +29,8 @@ import {
   exportSalarySheetCsv,
   type StaffRemark,
 } from "../lib/hr-payroll";
+import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "../lib/api";
+import type { HrStaffRow } from "../lib/enterprise-ops-store";
 
 type Tab =
   | "salary"
@@ -38,7 +40,10 @@ type Tab =
   | "sc"
   | "remarks"
   | "roster"
-  | "biometric";
+  | "biometric"
+  | "leave"
+  | "payroll"
+  | "devices";
 
 const DEPTS = ["all", "FO", "HK", "F&B", "Kitchen"] as const;
 const SHIFT_CODES = ["morning", "evening", "night", "off"] as const;
@@ -66,6 +71,7 @@ export function HrPage() {
   const reduce = useReducedMotion();
   const [, start] = useTransition();
   const hrStaff = useEnterpriseOpsStore((s) => s.hrStaff);
+  const replaceHrStaff = useEnterpriseOpsStore((s) => s.replaceHrStaff);
   const punches = useEnterpriseOpsStore((s) => s.punches);
   const ingestAttlog = useEnterpriseOpsStore((s) => s.ingestAttlog);
   const runTipPool = useEnterpriseOpsStore((s) => s.runTipPool);
@@ -88,7 +94,10 @@ export function HrPage() {
   const setRotaShift = useEnterpriseOpsStore((s) => s.setRotaShift);
   const addStaffRemark = useEnterpriseOpsStore((s) => s.addStaffRemark);
 
-  const [selectedId, setSelectedId] = useState(hrStaff[0]!.id);
+  const [selectedId, setSelectedId] = useState("");
+  const [newStaffName, setNewStaffName] = useState("");
+  const [newStaffRole, setNewStaffRole] = useState("fo_agent");
+  const [newStaffPin, setNewStaffPin] = useState("");
   const [newPin, setNewPin] = useState("7890");
   const [tab, setTab] = useState<Tab>("salary");
   const [deptFilter, setDeptFilter] = useState<(typeof DEPTS)[number]>("all");
@@ -99,13 +108,66 @@ export function HrPage() {
     "101\t2026-11-08 08:12:00\t0\t1\n102\t2026-11-08 08:18:00\t0\t1\n999\t2026-11-08 08:45:00\t0\t1",
   );
   const [mapCode, setMapCode] = useState("");
-  const [mapStaffId, setMapStaffId] = useState(hrStaff[0]!.id);
+  const [mapStaffId, setMapStaffId] = useState("");
   const [poolPrint, setPoolPrint] = useState(false);
   const [advAmount, setAdvAmount] = useState(2500);
   const [advReason, setAdvReason] = useState("Salary advance");
   const [remarkBody, setRemarkBody] = useState("");
   const [remarkCat, setRemarkCat] =
     useState<StaffRemark["category"]>("general");
+  const [leaveRows, setLeaveRows] = useState<Array<{ id: string; staff_name?: string; leave_type: string; start_date: string; end_date: string; days: string | number; status: string }>>([]);
+  const [payrollRuns, setPayrollRuns] = useState<Array<{ id: string; period_ym?: string; status: string; total_net?: string | number }>>([]);
+  const [devices, setDevices] = useState<Array<{ id: string; device_sn: string; label: string; vendor: string; active: boolean }>>([]);
+  const [deviceSn, setDeviceSn] = useState("");
+  const [deviceLabel, setDeviceLabel] = useState("");
+  const [noticeTitle, setNoticeTitle] = useState("");
+  const [noticeBody, setNoticeBody] = useState("");
+
+  const loadHrRemote = useCallback(() => {
+    const propertyId = sessionPropertyId();
+    if (!propertyId) return;
+    void Promise.all([
+      runCommandRaw<{
+        staff: Array<{
+          id: string;
+          display_name: string;
+          role: string;
+          department?: string | null;
+          employee_code?: string | null;
+          phone?: string | null;
+          active: boolean;
+        }>;
+      }>("hr.directory.list", { propertyId }),
+      runCommandRaw<{ requests: typeof leaveRows }>("hr.leave.list", { propertyId }),
+      runCommandRaw<{ runs: typeof payrollRuns }>("payroll.runs.list", { propertyId }),
+      runCommandRaw<{ devices: typeof devices }>("hr.devices.list", { propertyId }),
+    ]).then(([dirRes, leaveRes, payRes, devRes]) => {
+      if (dirRes.ok) {
+        const mapped: HrStaffRow[] = (dirRes.data.staff ?? []).map((s) => ({
+          id: s.id,
+          name: s.display_name,
+          dept: s.department || "FO",
+          role: s.role,
+          employeeCode: s.employee_code || "",
+          tipPoints: 1,
+          basicBtn: 0,
+          active: s.active !== false,
+          pin: "",
+          phone: s.phone || "",
+        }));
+        replaceHrStaff(mapped);
+        if (!selectedId && mapped[0]) setSelectedId(mapped[0].id);
+        if (!mapStaffId && mapped[0]) setMapStaffId(mapped[0].id);
+      }
+      if (leaveRes.ok) setLeaveRows(leaveRes.data.requests ?? []);
+      if (payRes.ok) setPayrollRuns(payRes.data.runs ?? []);
+      if (devRes.ok) setDevices(devRes.data.devices ?? []);
+    });
+  }, [replaceHrStaff, selectedId, mapStaffId]);
+
+  useEffect(() => {
+    loadHrRemote();
+  }, [loadHrRemote]);
 
   const tipRun = useMemo(
     () => runTipPool(periodYm),
@@ -142,8 +204,20 @@ export function HrPage() {
     [hrStaff, deptFilter],
   );
 
+  const emptyStaff: HrStaffRow = {
+    id: "",
+    name: "No staff",
+    dept: "FO",
+    role: "",
+    employeeCode: "",
+    tipPoints: 0,
+    basicBtn: 0,
+    active: false,
+    pin: "",
+    phone: "",
+  };
   const selected =
-    hrStaff.find((s) => s.id === selectedId) ?? filteredStaff[0] ?? hrStaff[0]!;
+    hrStaff.find((s) => s.id === selectedId) ?? filteredStaff[0] ?? hrStaff[0] ?? emptyStaff;
   const selectedShare =
     displayRun.lines.find((l) => l.staffId === selected.id)?.shareBtn ?? 0;
   const slip = salaryPreview(selected.id, selectedShare);
@@ -300,6 +374,9 @@ export function HrPage() {
             { id: "remarks", label: "Remarks", count: staffRemarks.length },
             { id: "roster", label: "Roster" },
             { id: "biometric", label: "ADMS" },
+            { id: "leave", label: "Leave", count: leaveRows.length },
+            { id: "payroll", label: "Payroll runs", count: payrollRuns.length },
+            { id: "devices", label: "Devices", count: devices.length },
           ]}
         />
 
@@ -384,7 +461,7 @@ export function HrPage() {
                     {salaryRows.map((r) => (
                       <tr
                         key={r.staffId}
-                        className="cursor-pointer hover:bg-[rgba(37,99,235,0.06)]"
+                        className="cursor-pointer hover:bg-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]"
                         onClick={() => {
                           setSelectedId(r.staffId);
                           setTab("roster");
@@ -439,7 +516,7 @@ export function HrPage() {
                   onClick={() => setSelectedId(s.id)}
                   className={`mb-1.5 w-full rounded-xl border px-3 py-2 text-left text-xs ${
                     s.id === selected.id
-                      ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.08)]"
+                      ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
                       : "border-[var(--hos-line)]"
                   }`}
                 >
@@ -508,7 +585,7 @@ export function HrPage() {
                   onClick={() => setSelectedId(s.id)}
                   className={`mb-1.5 w-full rounded-xl border px-3 py-2 text-left text-xs ${
                     s.id === selected.id
-                      ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.08)]"
+                      ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
                       : "border-[var(--hos-line)]"
                   }`}
                 >
@@ -540,7 +617,29 @@ export function HrPage() {
                                 shiftCode: code,
                               });
                               if (!res.ok) toast.error(res.error);
-                              else toast.message(`${slot.date} → ${code}`);
+                              else {
+                                toast.message(`${slot.date} → ${code}`);
+                                const propertyId = sessionPropertyId();
+                                const times =
+                                  code === "morning"
+                                    ? { start: "08:00", end: "16:00" }
+                                    : code === "evening"
+                                      ? { start: "14:00", end: "22:00" }
+                                      : code === "night"
+                                        ? { start: "22:00", end: "06:00" }
+                                        : null;
+                                if (propertyId && times && /^[0-9a-f-]{36}$/i.test(selected.id)) {
+                                  void runCommandRaw("hr.shifts.upsert", {
+                                    propertyId,
+                                    staffId: selected.id,
+                                    shiftDate: slot.date,
+                                    startTime: times.start,
+                                    endTime: times.end,
+                                    shiftLabel: code,
+                                    published: false,
+                                  });
+                                }
+                              }
                             }}
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-bold capitalize ${
                               slot.shiftCode === code
@@ -904,8 +1003,57 @@ export function HrPage() {
         {tab === "roster" ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_1fr]">
             <GlassPanel className="flex flex-col gap-2 p-3">
+              <div className="mb-2 grid gap-1.5">
+                <strong className="text-xs">Add staff</strong>
+                <input
+                  value={newStaffName}
+                  onChange={(e) => setNewStaffName(e.target.value)}
+                  placeholder="Display name"
+                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+                />
+                <input
+                  value={newStaffRole}
+                  onChange={(e) => setNewStaffRole(e.target.value)}
+                  placeholder="Role (fo_agent, waiter, …)"
+                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+                />
+                <input
+                  value={newStaffPin}
+                  onChange={(e) => setNewStaffPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                  placeholder="PIN 4–8 digits (optional)"
+                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+                />
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const propertyId = sessionPropertyId();
+                    if (!propertyId || !newStaffName.trim()) {
+                      toast.error("Name required");
+                      return;
+                    }
+                    start(async () => {
+                      const res = await runCommandRaw("hr.createStaff", {
+                        propertyId,
+                        displayName: newStaffName.trim(),
+                        role: newStaffRole.trim() || "fo_agent",
+                        pin: newStaffPin.length >= 4 ? newStaffPin : undefined,
+                        idempotencyKey: newIdempotencyKey(),
+                      });
+                      if (!res.ok) toast.error(res.error);
+                      else {
+                        toast.success("Staff saved");
+                        setNewStaffName("");
+                        setNewStaffPin("");
+                        loadHrRemote();
+                      }
+                    });
+                  }}
+                >
+                  Save staff
+                </Button>
+              </div>
               {filteredStaff.length === 0 ? (
-                <EmptyState title="No staff" description="Change dept filter." />
+                <EmptyState title="No staff" description="Add staff or change dept filter." />
               ) : (
                 filteredStaff.map((s) => (
                   <button
@@ -914,7 +1062,7 @@ export function HrPage() {
                     onClick={() => setSelectedId(s.id)}
                     className={`w-full rounded-xl border px-3 py-2 text-left ${
                       s.id === selected.id
-                        ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.08)]"
+                        ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
                         : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
                     }`}
                   >
@@ -943,7 +1091,7 @@ export function HrPage() {
                     {selected.role.replaceAll("_", " ")}
                   </Badge>
                 </div>
-                <div className="hos-cell mt-3 grid grid-cols-3 gap-2 rounded-xl p-3 text-center text-[10px]">
+                <div className="hos-cell mt-3 grid grid-cols-1 gap-2 rounded-xl p-3 text-center text-[10px] min-[380px]:grid-cols-3">
                   <div>
                     <div className="text-[var(--hos-ink-3)]">Month punches</div>
                     <strong className="text-sm tabular-nums">{staffOps.monthPunches}</strong>
@@ -1207,6 +1355,273 @@ export function HrPage() {
               ) : null}
             </GlassPanel>
           </div>
+        ) : null}
+
+        {tab === "leave" ? (
+          <div className="flex flex-col gap-3">
+          <GlassPanel className="flex flex-col gap-2 p-3.5">
+            <strong className="text-sm">Staff notice</strong>
+            <input
+              value={noticeTitle}
+              onChange={(e) => setNoticeTitle(e.target.value)}
+              placeholder="Title"
+              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+            />
+            <textarea
+              value={noticeBody}
+              onChange={(e) => setNoticeBody(e.target.value)}
+              placeholder="Announcement body"
+              rows={3}
+              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+            />
+            <Button
+              size="sm"
+              onClick={() => {
+                const propertyId = sessionPropertyId();
+                if (!propertyId || !noticeTitle.trim() || !noticeBody.trim()) {
+                  toast.error("Title and body required");
+                  return;
+                }
+                start(async () => {
+                  const res = await runCommandRaw("hr.announcements.create", {
+                    propertyId,
+                    title: noticeTitle.trim(),
+                    body: noticeBody.trim(),
+                    requireAck: true,
+                  });
+                  if (!res.ok) toast.error(res.error);
+                  else {
+                    toast.success("Notice published");
+                    setNoticeTitle("");
+                    setNoticeBody("");
+                  }
+                });
+              }}
+            >
+              Publish notice
+            </Button>
+          </GlassPanel>
+          <GlassPanel className="p-3.5">
+            <strong className="text-sm">Leave queue</strong>
+            {leaveRows.length === 0 ? (
+              <EmptyState title="No leave requests" description="Staff portal submissions appear here." />
+            ) : (
+              <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
+                {leaveRows.map((r) => (
+                  <li key={r.id} className="hos-cell flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs">
+                    <span>
+                      <strong>{r.staff_name ?? "Staff"}</strong> · {r.leave_type} · {String(r.start_date).slice(0, 10)} → {String(r.end_date).slice(0, 10)} ({r.days}d) · {r.status}
+                    </span>
+                    {r.status === "pending" || r.status === "supervisor_approved" ? (
+                      <span className="flex gap-1">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            const propertyId = sessionPropertyId();
+                            if (!propertyId) return;
+                            start(async () => {
+                              const res = await runCommandRaw("hr.leave.decide", {
+                                propertyId,
+                                leaveId: r.id,
+                                decision: "approved",
+                                idempotencyKey: crypto.randomUUID(),
+                              });
+                              if (!res.ok) toast.error(res.error);
+                              else {
+                                toast.success("Leave approved");
+                                loadHrRemote();
+                              }
+                            });
+                          }}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            const propertyId = sessionPropertyId();
+                            if (!propertyId) return;
+                            start(async () => {
+                              const res = await runCommandRaw("hr.leave.decide", {
+                                propertyId,
+                                leaveId: r.id,
+                                decision: "rejected",
+                                idempotencyKey: crypto.randomUUID(),
+                              });
+                              if (!res.ok) toast.error(res.error);
+                              else loadHrRemote();
+                            });
+                          }}
+                        >
+                          Reject
+                        </Button>
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </GlassPanel>
+          </div>
+        ) : null}
+
+        {tab === "payroll" ? (
+          <GlassPanel className="flex flex-col gap-2 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-sm">Payroll runs · {periodYm}</strong>
+              <Button
+                size="sm"
+                onClick={() => {
+                  const propertyId = sessionPropertyId();
+                  if (!propertyId) return;
+                  start(async () => {
+                    const res = await runCommandRaw("payroll.calculate", {
+                      propertyId,
+                      periodYm,
+                      idempotencyKey: crypto.randomUUID(),
+                    });
+                    if (!res.ok) toast.error(res.error);
+                    else {
+                      toast.success("Payroll calculated");
+                      loadHrRemote();
+                    }
+                  });
+                }}
+              >
+                Calculate period
+              </Button>
+            </div>
+            {payrollRuns.length === 0 ? (
+              <EmptyState title="No payroll runs" description="Calculate the current period to persist a draft run." />
+            ) : (
+              <ul className="m-0 list-none space-y-1.5 p-0">
+                {payrollRuns.map((r) => (
+                  <li key={r.id} className="hos-cell flex items-center justify-between rounded-lg px-3 py-2 text-xs">
+                    <span>
+                      {r.period_ym ?? periodYm} · {r.status} · {formatNu(Number(r.total_net ?? 0))}
+                    </span>
+                    <span className="flex gap-1">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          const propertyId = sessionPropertyId();
+                          if (!propertyId) return;
+                          start(async () => {
+                            const res = await runCommandRaw<{
+                              items: Array<{
+                                display_name: string;
+                                days_worked: string | number;
+                                gross_btn: string | number;
+                                pf_btn: string | number;
+                                other_deductions_btn: string | number;
+                                net_btn: string | number;
+                              }>;
+                            }>("payroll.items.list", { propertyId, runId: r.id });
+                            if (!res.ok) {
+                              toast.error(res.error);
+                              return;
+                            }
+                            const header = "name,days,gross,nppf,other,net";
+                            const lines = (res.data.items ?? []).map(
+                              (it) =>
+                                `${JSON.stringify(it.display_name)},${it.days_worked},${it.gross_btn},${it.pf_btn},${it.other_deductions_btn},${it.net_btn}`,
+                            );
+                            const blob = new Blob([[header, ...lines].join("\n")], {
+                              type: "text/csv;charset=utf-8;",
+                            });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `payroll-${r.period_ym ?? periodYm}.csv`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            toast.success("Payroll CSV exported");
+                          });
+                        }}
+                      >
+                        CSV
+                      </Button>
+                      {r.status === "calculated" || r.status === "approved" ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            const propertyId = sessionPropertyId();
+                            if (!propertyId) return;
+                            start(async () => {
+                              const res = await runCommandRaw("payroll.finalize", {
+                                propertyId,
+                                runId: r.id,
+                                idempotencyKey: crypto.randomUUID(),
+                              });
+                              if (!res.ok) toast.error(res.error);
+                              else {
+                                toast.success("Payroll finalized");
+                                loadHrRemote();
+                              }
+                            });
+                          }}
+                        >
+                          Finalize
+                        </Button>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </GlassPanel>
+        ) : null}
+
+        {tab === "devices" ? (
+          <GlassPanel className="flex flex-col gap-2 p-3.5">
+            <strong className="text-sm">Attendance devices</strong>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <input value={deviceSn} onChange={(e) => setDeviceSn(e.target.value)} placeholder="Device SN" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" />
+              <input value={deviceLabel} onChange={(e) => setDeviceLabel(e.target.value)} placeholder="Label" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" />
+              <Button
+                size="sm"
+                onClick={() => {
+                  const propertyId = sessionPropertyId();
+                  if (!propertyId || !deviceSn.trim() || !deviceLabel.trim()) {
+                    toast.error("Device SN and label required");
+                    return;
+                  }
+                  start(async () => {
+                    const res = await runCommandRaw("hr.devices.upsert", {
+                      propertyId,
+                      deviceSn,
+                      label: deviceLabel,
+                      vendor: "zkteco",
+                    });
+                    if (!res.ok) toast.error(res.error);
+                    else {
+                      toast.success("Device mapped");
+                      setDeviceSn("");
+                      setDeviceLabel("");
+                      loadHrRemote();
+                    }
+                  });
+                }}
+              >
+                Map device
+              </Button>
+            </div>
+            {devices.length === 0 ? (
+              <EmptyState title="No devices mapped" description="Map each ZKTeco SN to this property." />
+            ) : (
+              <ul className="m-0 list-none space-y-1.5 p-0">
+                {devices.map((d) => (
+                  <li key={d.id} className="hos-cell flex justify-between rounded-lg px-3 py-2 text-xs">
+                    <strong>{d.label}</strong>
+                    <span className="font-mono text-[var(--hos-ink-3)]">{d.device_sn}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </GlassPanel>
         ) : null}
 
         <style>{`

@@ -65,6 +65,18 @@ export type PurchaseLine = {
   unitCost: number;
 };
 
+/** Map purchase UOM labels → bar receive unit (carton/bottle land to ml/ea). */
+export function purchaseUomToReceiveUnit(
+  uom: string,
+): "carton" | "bottle" | "ea" | "ml" | undefined {
+  const u = uom.trim().toLowerCase();
+  if (u === "carton" || u === "case" || u === "cs") return "carton";
+  if (u === "bottle" || u === "btl" || u === "bot") return "bottle";
+  if (u === "ml") return "ml";
+  if (u === "ea" || u === "pc" || u === "pcs") return "ea";
+  return undefined;
+}
+
 export type PurchaseBill = {
   id: string;
   billNo: string;
@@ -214,13 +226,17 @@ export const useFiscalStore = create<FiscalState>((set, get) => ({
     }
     const cleanLines = (lines ?? [])
       .filter((l) => l.skuId && l.qty > 0)
-      .map((l) => ({
-        skuId: l.skuId,
-        name: l.name.trim(),
-        qty: Math.max(0, Number(l.qty) || 0),
-        uom: l.uom.trim() || "pc",
-        unitCost: Math.max(0, Number(l.unitCost) || 0),
-      }));
+      .map((l) => {
+        const uom = l.uom.trim() || "pc";
+        return {
+          skuId: l.skuId,
+          name: l.name.trim(),
+          qty: Math.max(0, Number(l.qty) || 0),
+          uom,
+          unitCost: Math.max(0, Number(l.unitCost) || 0),
+          receiveUnit: purchaseUomToReceiveUnit(uom),
+        };
+      });
     const jr =
       journalNo?.trim() ||
       suggestPurchaseJournalNo(get().purchases, billDate);
@@ -237,7 +253,9 @@ export const useFiscalStore = create<FiscalState>((set, get) => ({
       paymentMode,
       journalNo: jr,
       createdAt: new Date().toISOString(),
-      lines: cleanLines.length ? cleanLines : undefined,
+      lines: cleanLines.length
+        ? cleanLines.map(({ receiveUnit: _r, ...rest }) => rest)
+        : undefined,
     };
     set((s) => ({
       tillBalance:

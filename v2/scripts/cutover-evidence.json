@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-11-09T19:22:00Z",
-  "goNoGo": "GO",
-  "V2_DESK_CUTOVER": true,
-  "ownerIntent": "Sole client — Innora retired; originals archived under v1/; FO on v2 desk",
+  "generatedAt": "2026-12-19T00:10:00Z",
+  "goNoGo": "HOLD",
+  "V2_DESK_CUTOVER": false,
+  "ownerIntent": "5-hotel multi-tenant SCALE rollout — reconciled to HOLD pending Phase 0/1 verification & Wave 1 sign-off",
   "foDeskUrls": [
     "https://innorahotel.com/",
     "https://www.innorahotel.com/",

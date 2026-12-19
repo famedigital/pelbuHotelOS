@@ -107,7 +107,9 @@ export function FinancePage() {
   const shifts = useExtrasStore((s) => s.tillShifts);
   const deposits = useExtrasStore((s) => s.bankDeposits);
   const issueFiscal = useExtrasStore((s) => s.issueFiscal);
-  const markFiscalPaid = useExtrasStore((s) => s.markFiscalPaid);
+  const settleFiscalWithReceipt = useExtrasStore((s) => s.settleFiscalWithReceipt);
+  const voidFiscalDoc = useExtrasStore((s) => s.voidFiscalDoc);
+  const reissueFiscalDoc = useExtrasStore((s) => s.reissueFiscalDoc);
   const peekGaplessDocNo = useExtrasStore((s) => s.peekGaplessDocNo);
   const closeTillShift = useExtrasStore((s) => s.closeTillShift);
   const matchDeposit = useExtrasStore((s) => s.matchDeposit);
@@ -171,8 +173,8 @@ export function FinancePage() {
   const filteredDocs = useMemo(() => {
     const q = query.trim().toLowerCase();
     return docs.filter((d) => {
-      if (status === "paid" && d.status !== "paid") return false;
-      if (status === "unpaid" && d.status === "paid") return false;
+      if (status === "paid" && d.settlementStatus !== "paid") return false;
+      if (status === "unpaid" && d.settlementStatus === "paid") return false;
       const d0 = d.at.slice(0, 10);
       if (d0 < from || d0 > to) return false;
       if (!q) return true;
@@ -275,6 +277,12 @@ export function FinancePage() {
           <Badge tone="default" className="border border-[var(--hos-primary)]">
             {from} → {to}
           </Badge>
+          <Link
+            to="/gst"
+            className="rounded-xl border border-white/15 px-3 py-1.5 text-sm text-amber-200 hover:bg-white/5"
+          >
+            GST Hub · DRC
+          </Link>
         </div>
       }
     >
@@ -1020,23 +1028,99 @@ export function FinancePage() {
                         <td className="px-3 py-2 font-semibold">{d.party}</td>
                         <td className="px-3 py-2 text-right font-mono">{formatNu(d.amount)}</td>
                         <td className="px-3 py-2">
-                          <Badge tone={d.status === "paid" ? "success" : "default"}>
-                            {d.status}
+                          <Badge
+                            tone={
+                              d.status === "void" || d.status === "superseded"
+                                ? "danger"
+                                : d.settlementStatus === "paid"
+                                  ? "success"
+                                  : "default"
+                            }
+                          >
+                            {d.status === "void" || d.status === "superseded"
+                              ? d.status
+                              : d.settlementStatus}
                           </Badge>
                         </td>
                         <td className="px-3 py-2">
-                          {d.status === "issued" ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                const res = markFiscalPaid(d.id);
-                                if (!res.ok) toast.error(res.error);
-                                else toast.success(`${d.docNo} paid`);
-                              }}
-                            >
-                              Mark paid
-                            </Button>
+                          {d.status === "issued" && d.kind !== "RCP" ? (
+                            <div className="flex flex-wrap gap-1">
+                              {d.settlementStatus !== "paid" ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  data-testid={`fiscal-record-payment-${d.id}`}
+                                  onClick={() => {
+                                    const ref = window.prompt(
+                                      "Bank / cash reference (UTR, slip no.)",
+                                      "BNB-WIRE-",
+                                    );
+                                    if (ref == null) return;
+                                    const tenderRaw = window.prompt(
+                                      "Tender: cash | bank | card | mbob",
+                                      "bank",
+                                    );
+                                    const tender = (
+                                      tenderRaw === "cash" ||
+                                      tenderRaw === "card" ||
+                                      tenderRaw === "mbob" ||
+                                      tenderRaw === "bank"
+                                        ? tenderRaw
+                                        : "bank"
+                                    ) as "cash" | "bank" | "card" | "mbob";
+                                    const res = settleFiscalWithReceipt({
+                                      id: d.id,
+                                      tender,
+                                      externalRef: ref.trim() || undefined,
+                                    });
+                                    if (!res.ok) toast.error(res.error);
+                                    else {
+                                      toast.success(`${d.docNo} settled`, {
+                                        description: `RCP ${res.rcpDocNo}`,
+                                      });
+                                    }
+                                  }}
+                                >
+                                  Record payment
+                                </Button>
+                              ) : null}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                data-testid={`fiscal-void-reissue-${d.id}`}
+                                onClick={() => {
+                                  const reason = window.prompt(
+                                    "Void / reissue reason (RRCO — original serial kept)",
+                                    "Correction",
+                                  );
+                                  if (!reason?.trim()) return;
+                                  const res = reissueFiscalDoc(d.id, reason.trim());
+                                  if (!res.ok) toast.error(res.error);
+                                  else {
+                                    toast.success(`Reissued ${res.doc.docNo}`, {
+                                      description: `Prior ${res.priorDocNo} void/superseded`,
+                                    });
+                                  }
+                                }}
+                              >
+                                Edit (void+reissue)
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  const reason = window.prompt(
+                                    "Void reason (serial retained in sales)",
+                                  );
+                                  if (!reason?.trim()) return;
+                                  const res = voidFiscalDoc(d.id, reason.trim());
+                                  if (!res.ok) toast.error(res.error);
+                                  else toast.success(`${d.docNo} voided`);
+                                }}
+                              >
+                                Void
+                              </Button>
+                            </div>
                           ) : null}
                         </td>
                       </tr>

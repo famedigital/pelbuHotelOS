@@ -51,8 +51,8 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
     const end = new Date(start);
     end.setUTCDate(end.getUTCDate() + 1);
     const ymd = (d: Date) => d.toISOString().slice(0, 10);
-    await page.getByLabel("Check-in").fill(ymd(start));
-    await page.getByLabel("Check-out").fill(ymd(end));
+    await page.getByLabel("Check-in", { exact: true }).fill(ymd(start));
+    await page.getByLabel("Check-out", { exact: true }).fill(ymd(end));
 
     /* DEMO seed archive rack: Deluxe King (not Yangphel EXE-K). */
     await pickSellableRoomType(page);

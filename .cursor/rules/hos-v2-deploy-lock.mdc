@@ -1,0 +1,33 @@
+---
+description: One Hotel OS v2 deploy at a time — wait or take over latest; never parallel
+alwaysApply: true
+---
+
+# One `hos-v2` deploy (multi-agent)
+
+Live `v2/` services (`hos-v2-desk`, `hos-v2-api`, `hos-v2-web`) ship to Coolify on the DigitalOcean droplet. Parallel agents deploying simultaneously corrupt tarballs and race Docker builds.
+
+## Before you deploy
+
+1. Check active terminals for a running deploy, `scp`/tarball upload, or Coolify build for `hos-v2-desk`, `hos-v2-api`, or `hos-v2-web`.
+2. Check for an active deploy lock file (`.hos-v2-deploy.lock` at repo root, if used by the deploy script) containing PID, timestamp, and agent note.
+3. If another deploy is **in flight**:
+   - **Default:** wait until it finishes (or fails), then run **one** deploy with the latest verified working tree.
+   - **Take over:** only when you must ship newer urgent code immediately — stop waiting, clear the stale/foreign lock safely, and deploy the current tree. State clearly in chat: `Take over deploy — shipping latest`.
+4. Never start a second `scp`/tarball upload or Coolify build while the first is still uploading or building.
+
+## After code from several agents
+
+- Prefer **one** deploy at the end of a wave (latest verified tree wins), after `pnpm typecheck:v2` and `pnpm --dir v2 test` pass.
+- Do not let each agent fire a mid-wave deploy "to be safe."
+- Corrupt gzip / `tar: Unexpected EOF` indicates a race or truncated `scp` — do not spam retries; wait for the lock to clear, then run one clean deploy.
+
+## Legacy `v1/web/`
+
+- `v1/web/` is archived and not the production ship path. Do not redeploy it or run concurrent builds that compete for droplet RAM/CPU during a `hos-v2-*` build.
+
+## Done when
+
+- At most one `hos-v2-*` rebuild running on the droplet.
+- Any deploy lock released after success or failure.
+- Chat reports which path was taken: `waited` / `takeover` / `sole deploy`.

@@ -198,7 +198,7 @@ export type AgencyCodeHint = {
  */
 export const STAY_GROUP_PALETTE = [
   "#0D9488", // teal
-  "#2563EB", // lapis
+  "#b45309", // brass
   "#D97706", // amber
   "#059669", // emerald
   "#7C3AED", // violet

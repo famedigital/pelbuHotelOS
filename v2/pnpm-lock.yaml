@@ -196,6 +196,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@hos-v2/domain':
+        specifier: workspace:*
+        version: link:../domain
       drizzle-orm:
         specifier: ^0.38.4
         version: 0.38.4(@types/pg@8.23.1)(@types/react@19.3.0)(postgres@4.1.0)(react@19.3.1)

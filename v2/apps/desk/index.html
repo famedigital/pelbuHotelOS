@@ -1,13 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="brass-day">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hotel OS v2 · Sovereign Desk</title>
+    <script>
+      /* Levena Warm Stone default ("brass-day"); honour saved Day/HC/Night. */
+      try {
+        var t = localStorage.getItem("hos_theme");
+        if (t === "light") t = "brass-day";
+        if (t === "midnight" || t === "dark") t = "midnight-brass";
+        if (t === "brass-day" || t === "high-contrast" || t === "midnight-brass") {
+          document.documentElement.setAttribute("data-theme", t);
+          if (t === "midnight-brass") document.documentElement.classList.add("dark");
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Sora:wght@400;500;600;700&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&family=Figtree:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
   </head>

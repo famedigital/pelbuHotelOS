@@ -4,6 +4,7 @@ import {
   assertCashTender,
   assertNoClientPrice,
   assertVoidPin,
+  posCheckTotalFromNet,
   resolveServerLineNet,
   settleFiscalForTender,
   splitAmount,
@@ -43,6 +44,13 @@ describe("pos void and cash", () => {
   it("cash short fails", () => {
     const r = assertCashTender({ totalBtn: 1000, cashGivenBtn: 500 });
     assert.equal(r.ok, false);
+  });
+
+  it("pos check total is SC 10% only (Red Label 500 → 550)", () => {
+    const t = posCheckTotalFromNet(500);
+    assert.equal(t.total, 550);
+    assert.equal(t.sc, 50);
+    assert.equal(t.bst, 0);
   });
 
   it("split amount leaves remainder", () => {

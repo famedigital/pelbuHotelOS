@@ -103,7 +103,8 @@ export function StayViewMobileView() {
   };
   const [selected, setSelected] = useState(today);
   const [rackAnchor, setRackAnchor] = useState(today);
-  const [viewMode, setViewMode] = useState<ViewMode>("rack");
+  /* List-first on phone — rack cells are too small for FO taps. */
+  const [viewMode, setViewMode] = useState<ViewMode>("rooms");
   const [floor, setFloor] = useState<number | "all">("all");
   const [filter, setFilter] = useState<FilterId>("all");
   const [groupFilter, setGroupFilter] = useState<string | "all">("all");

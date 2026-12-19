@@ -318,7 +318,7 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
                     onClick={() => setSelectedKey(d.key)}
                     className={`w-full rounded-xl border p-3 text-left ${
                       selected?.key === d.key
-                        ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.08)]"
+                        ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
                         : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
                     }`}
                   >
@@ -365,7 +365,7 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
                 <Badge tone="default">LTV {formatNu(selected.ltv)}</Badge>
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
                 <KpiCard label="Total" value={formatNu(money.charged)} />
                 <KpiCard label="Paid" value={formatNu(money.paid)} />
                 <KpiCard label="Unpaid" value={formatNu(money.unpaid)} />

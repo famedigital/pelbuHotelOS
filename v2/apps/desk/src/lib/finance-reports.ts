@@ -2,11 +2,17 @@
  * Finance Hub reports — income / expense / bank recon / P&L / BS / TB.
  * Derived from FO folios, fiscal docs, purchases, bank lines, and till.
  */
-import { formatNu, folioTotals, type Stay } from "./front-office-store";
 import type { Agent } from "./commercial-store";
 import type { FiscalDoc } from "./extras-store";
 import type { PurchaseBill } from "./fiscal-store";
 import type { BankLine } from "./enterprise-ops-store";
+
+/** Avoid importing front-office-store (pulls Vite `import.meta.env` in unit tests). */
+type StayLike = { id: string };
+
+function formatNu(n: number): string {
+  return `Nu ${Math.round(n).toLocaleString("en-BT")}`;
+}
 
 export type MoneyFilter = {
   from: string;
@@ -73,49 +79,44 @@ export function defaultPeriod(): { from: string; to: string } {
   return { from: `${y}-${m}-01`, to: `${y}-${m}-${String(last).padStart(2, "0")}` };
 }
 
-export function buildIncomeRows(input: {
-  stays: Stay[];
+/**
+ * GST / RRCO sales register — fiscal docs only (includes voids).
+ * Operational folio revenue is NOT mixed in (avoids double-count with INV).
+ */
+export function buildGstSalesIncomeRows(input: {
   fiscalDocs: FiscalDoc[];
   filter: MoneyFilter;
 }): IncomeRow[] {
   const rows: IncomeRow[] = [];
-  for (const s of input.stays) {
-    if (["cancelled", "no_show"].includes(s.status)) continue;
-    const t = folioTotals(s);
-    if (t.charged <= 0) continue;
-    const date = s.checkOut || s.checkIn;
-    if (!inRange(date, input.filter.from, input.filter.to)) continue;
-    const paid = t.paid;
-    const balance = Math.max(0, t.balance);
-    const status: IncomeRow["status"] =
-      balance <= 0.5 ? "paid" : paid > 0 ? "partial" : "unpaid";
-    rows.push({
-      id: `stay-${s.id}`,
-      date,
-      source: "room",
-      ref: s.confirmationNo,
-      party: s.agencyName || s.guestName,
-      dept: "rooms",
-      amount: t.charged,
-      paid,
-      balance,
-      status,
-    });
-  }
   for (const d of input.fiscalDocs) {
+    if (d.kind === "RCP") continue;
     if (!inRange(d.at, input.filter.from, input.filter.to)) continue;
-    if (d.status === "void") continue;
+    const voided = d.status === "void" || d.status === "superseded";
+    const settled = d.settlementStatus;
+    const paidAmt = voided
+      ? 0
+      : settled === "paid"
+        ? d.amount
+        : settled === "partial"
+          ? Math.max(0, d.amount * 0.5)
+          : 0;
     rows.push({
       id: d.id,
       date: d.at.slice(0, 10),
       source: "fiscal",
-      ref: d.docNo,
+      ref: voided ? `${d.docNo} · VOID` : d.docNo,
       party: d.party,
-      dept: d.kind === "INV" ? "rooms" : "other",
-      amount: d.amount,
-      paid: d.status === "paid" ? d.amount : 0,
-      balance: d.status === "paid" ? 0 : d.amount,
-      status: d.status === "paid" ? "paid" : "unpaid",
+      dept: d.kind === "INV" || d.kind === "PSBN" ? "rooms" : "other",
+      amount: voided ? 0 : d.amount,
+      paid: paidAmt,
+      balance: voided ? 0 : Math.max(0, d.amount - paidAmt),
+      status: voided
+        ? "paid"
+        : settled === "paid"
+          ? "paid"
+          : settled === "partial"
+            ? "partial"
+            : "unpaid",
     });
   }
   return rows
@@ -130,7 +131,21 @@ export function buildIncomeRows(input: {
       }
       return qMatch(`${r.ref} ${r.party} ${r.source}`, input.filter.query);
     })
-    .sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount);
+    .sort((a, b) => b.date.localeCompare(a.date) || a.ref.localeCompare(b.ref));
+}
+
+/** @deprecated Prefer buildGstSalesIncomeRows for RRCO sales. */
+export function buildIncomeRows(input: {
+  stays: StayLike[];
+  fiscalDocs: FiscalDoc[];
+  filter: MoneyFilter;
+}): IncomeRow[] {
+  /* Fiscal-first GST register — stays omitted to stop folio+INV double-count. */
+  void input.stays;
+  return buildGstSalesIncomeRows({
+    fiscalDocs: input.fiscalDocs,
+    filter: input.filter,
+  });
 }
 
 export function buildExpenseRows(input: {

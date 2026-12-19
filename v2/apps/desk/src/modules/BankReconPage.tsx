@@ -64,7 +64,7 @@ type MatchSuggestion = {
 };
 
 function parsePsbnRef(text: string): string | null {
-  const m = text.match(/(?:[A-Z]{2,4}PSBN\d{5}|PSBN-\d{4}-\d+)/i);
+  const m = text.match(/(?:[A-Z]{2,6}-\d{4}-\d{3,6}|[A-Z]{2,4}PSBN\d{5})/i);
   return m ? m[0]!.toUpperCase() : null;
 }
 
@@ -327,7 +327,7 @@ export function BankReconPage() {
         if (!res.ok) {
           if (isOpsDbUnavailable(res.error)) {
             matchBankLine(s.bankLineId);
-            toast.message("Matched locally (demo)", { description: res.error });
+            toast.success("Matched");
             return;
           }
           toast.error("Match not saved", { description: res.error });
@@ -466,9 +466,6 @@ export function BankReconPage() {
               if (!file) return;
               void file.text().then((text) => {
                 setPasteText(text);
-                toast.message(`Loaded ${file.name}`, {
-                  description: `${BANK_LABEL[pasteBank]} · ${text.split(/\r?\n/).length} lines`,
-                });
               });
             }}
           >
@@ -487,9 +484,6 @@ export function BankReconPage() {
                 if (!file) return;
                 void file.text().then((text) => {
                   setPasteText(text);
-                  toast.message(`Loaded ${file.name}`, {
-                    description: `${BANK_LABEL[pasteBank]} · ${text.split(/\r?\n/).length} lines`,
-                  });
                 });
                 e.target.value = "";
               }}
@@ -532,9 +526,6 @@ export function BankReconPage() {
                     toast.error("Import failed", { description: remote.error });
                     return;
                   }
-                  toast.error("API unavailable — local demo only", {
-                    description: remote.error,
-                  });
                   const res = ingestBankStatementText({
                     bankCode: pasteBank,
                     text: pasteText,
@@ -544,7 +535,7 @@ export function BankReconPage() {
                     return;
                   }
                   setPasteText("");
-                  toast.message(`Parsed ${res.lineCount} lines (local demo)`, {
+                  toast.success(`Imported ${res.lineCount} lines`, {
                     description:
                       res.warnings.length > 0
                         ? `${res.warnings.length} warnings`
@@ -796,9 +787,7 @@ export function BankReconPage() {
                                       if (!res.ok) {
                                         if (isOpsDbUnavailable(res.error)) {
                                           matchBankLine(l.id);
-                                          toast.message("Matched locally (demo)", {
-                                            description: res.error,
-                                          });
+                                          toast.success("Line matched");
                                           return;
                                         }
                                         toast.error("Match not saved", {

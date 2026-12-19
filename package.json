@@ -10,7 +10,10 @@
     "typecheck:v2": "pnpm --dir v2 -r run typecheck",
     "test:v2": "pnpm --dir v2 test",
     "cutover:go-no-go": "pnpm --dir v2 cutover:go-no-go",
-    "migrate:v2:additive": "node scripts/apply-v2-migrations.mjs"
+    "migrate:v2": "node v2/scripts/migrate.mjs",
+    "migrate:v2:dry-run": "node v2/scripts/migrate.mjs --dry-run",
+    "migrate:v2:additive": "node v2/scripts/migrate.mjs",
+    "migrate:v2:legacy": "node scripts/apply-v2-migrations.mjs"
   },
   "engines": {
     "node": ">=22"

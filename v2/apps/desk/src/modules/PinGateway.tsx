@@ -12,13 +12,13 @@ import {
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  clearHotelGate,
-  clearPortalSession,
   readHotelProperty,
   readHotelToken,
   writeHotelGate,
 } from "../lib/auth-session";
 import { clearDeskSession } from "../lib/desk-session";
+import { endSession } from "../lib/end-session";
+import { SessionEndDialog } from "./SessionEndDialog";
 import {
   Badge,
   Button,
@@ -81,9 +81,9 @@ const DEMO_STAFF: StaffPreset[] = [
   {
     id: "karma",
     name: "Karma Dorji",
-    role: "Front Desk Lead",
+    role: "Owner",
     badge: "FO",
-    pin: "1234",
+    pin: "1111",
     route: "/desk",
     initials: "KD",
     accent: "#2563eb",
@@ -94,7 +94,7 @@ const DEMO_STAFF: StaffPreset[] = [
     role: "F&B Cashier",
     badge: "POS",
     pin: "2345",
-    route: "/pos",
+    route: "/pos?bare=1",
     initials: "DY",
     accent: "#10b981",
   },
@@ -237,7 +237,7 @@ function PinPlaceWeather({
     >
       <div className="flex min-w-0 flex-1 items-start gap-2">
         <span
-          className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[11px] bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+          className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[11px] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
           aria-hidden
         >
           <MapPin className="size-3.5" strokeWidth={2} />
@@ -703,11 +703,13 @@ export function PinGateway() {
   const [selectedId, setSelectedId] = useState("karma");
   const [digits, setDigits] = useState("");
   const [shake, setShake] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [pendingNewPin, setPendingNewPin] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState<PinWeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
+  const [logoutOpen, setLogoutOpen] = useState(false);
 
   const STAFF = useMemo(() => {
     /* Live property staff first; local Vite demo presets when API has no DB. */
@@ -717,17 +719,16 @@ export function PinGateway() {
   const selected = STAFF.find((s) => s.id === selectedId) ?? STAFF[0] ?? null;
   const greeting = useMemo(() => greetingForHour(now.getHours()), [now]);
 
-  const logoutHotel = useCallback(() => {
-    clearDeskSession();
-    clearPortalSession();
-    clearHotelGate();
+  const logoutHotel = useCallback(() => setLogoutOpen(true), []);
+  const confirmLogoutHotel = useCallback(() => {
+    setLogoutOpen(false);
+    endSession("hotel");
     try {
       localStorage.removeItem("hos.v2.propertyId");
       localStorage.removeItem("hos.v2.propertySlug");
     } catch {
       /* ignore */
     }
-    toast.message("Signed out of hotel");
     navigate("/login", { replace: true });
   }, [navigate]);
 
@@ -753,12 +754,13 @@ export function PinGateway() {
           id: res.property.id,
           slug: res.property.slug,
           name: res.property.name,
+          roomCount: res.property.roomCount,
         });
         clearDeskSession();
         setSelectedId("");
         setDigits("");
+        setPinError(null);
         setPropertySlug(res.property.slug);
-        toast.message(`Switched to ${res.property.name}`);
       });
     },
     [properties],
@@ -906,7 +908,7 @@ export function PinGateway() {
 
   const failPin = useCallback((message: string) => {
     setShake(true);
-    toast.error(message, { description: "Try again" });
+    setPinError(message);
     window.setTimeout(() => {
       setDigits("");
       setShake(false);
@@ -916,9 +918,11 @@ export function PinGateway() {
   const tryUnlock = useCallback(
     (next: string) => {
       if (next.length < 4) {
+        setPinError(null);
         setDigits(next);
         return;
       }
+      setPinError(null);
       setDigits(next);
 
       /* Anonymous desk PIN only — never match field-portal demo PINs here (FO 1111 collision). */
@@ -947,10 +951,8 @@ export function PinGateway() {
           setUnlocking(false);
           if (result.resetRequired) {
             setPendingNewPin(pin);
+            setPinError(null);
             setDigits("");
-            toast.message("Confirm your new PIN", {
-              description: "Enter the same 4 digits again",
-            });
             return;
           }
           if (result.error === "PIN_SETUP_REQUIRED") {
@@ -984,10 +986,8 @@ export function PinGateway() {
           localStorage.setItem("hos_desk_role", result.staff.deskRole);
         }
         setPendingNewPin(null);
-        toast.success(`Welcome, ${result.staff.fullName.split(" ")[0]}`, {
-          description: `${result.staff.deskRole ?? "desk"} · ${result.homeRoute}`,
-        });
-        window.setTimeout(() => navigate(result.homeRoute), reduce ? 0 : 280);
+        setPinError(null);
+        window.setTimeout(() => navigate(result.homeRoute), reduce ? 0 : 180);
       }).catch((err) => {
         console.error("[pin-gateway] unlock", err);
         setUnlocking(false);
@@ -1001,6 +1001,7 @@ export function PinGateway() {
   const onKey = useCallback(
     (key: (typeof KEYS)[number]) => {
       if (unlocking) return;
+      setPinError(null);
       if (key === "C") {
         setDigits("");
         return;
@@ -1038,19 +1039,31 @@ export function PinGateway() {
   }, [onKey]);
 
   /* Anonymous pad needs a hotel slug only — staff gallery is not required. */
+  const logoutDialog = (
+    <SessionEndDialog
+      open={logoutOpen}
+      kind="hotel"
+      onCancel={() => setLogoutOpen(false)}
+      onConfirm={confirmLogoutHotel}
+    />
+  );
+
   if (!propertySlug) {
     return (
-      <Shell accent="#2563eb" onMove={onStageMove} stageRef={stageRef}>
-        <div className="relative z-[1] mx-auto flex h-full w-full max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
-          <p className="m-0 text-[15px] font-semibold text-[var(--hos-ink)]">
-            {staffError ?? "Hotel unlock required before staff PIN."}
-          </p>
-          <Button type="button" variant="primary" onClick={logoutHotel}>
-            <LogOut className="mr-1.5 size-3.5" strokeWidth={2} aria-hidden />
-            Log out of hotel
-          </Button>
-        </div>
-      </Shell>
+      <>
+        {logoutDialog}
+        <Shell accent="#2563eb" onMove={onStageMove} stageRef={stageRef}>
+          <div className="relative z-[1] mx-auto flex h-full w-full max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
+            <p className="m-0 text-[15px] font-semibold text-[var(--hos-ink)]">
+              {staffError ?? "Hotel unlock required before staff PIN."}
+            </p>
+            <Button type="button" variant="primary" onClick={logoutHotel}>
+              <LogOut className="mr-1.5 size-3.5" strokeWidth={2} aria-hidden />
+              Log out of hotel
+            </Button>
+          </div>
+        </Shell>
+      </>
     );
   }
 
@@ -1062,9 +1075,11 @@ export function PinGateway() {
   /* —— Phone: anonymous PIN vault —— */
   if (isPhone) {
     return (
-      <Shell accent={padAccent} onMove={onStageMove} stageRef={stageRef}>
+      <>
+        {logoutDialog}
+        <Shell accent={padAccent} onMove={onStageMove} stageRef={stageRef}>
         <div
-          className="hos-pin-mobile hos-pin-neo hos-fo-contrast relative z-[1] mx-auto flex h-full w-full max-w-lg flex-col px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.65rem,env(safe-area-inset-top))]"
+          className="hos-pin-mobile hos-pin-neo hos-fo-contrast relative z-[1] mx-auto flex h-full w-full max-w-lg flex-col overflow-x-hidden overflow-y-auto hos-scrollbar-slim px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.65rem,env(safe-area-inset-top))]"
           data-density={shortPhone ? "short" : "comfort"}
         >
           <header className="relative z-[1] flex shrink-0 items-center justify-between gap-2">
@@ -1132,6 +1147,14 @@ export function PinGateway() {
                 {pinLabel}
               </span>
               <PinDots digits={digits} shake={shake} reduce={reduce} premium />
+              {pinError ? (
+                <p
+                  role="alert"
+                  className="m-0 text-center text-[11px] font-semibold text-[var(--hos-ruby)]"
+                >
+                  {pinError}
+                </p>
+              ) : null}
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col justify-center">
@@ -1165,14 +1188,17 @@ export function PinGateway() {
           </motion.div>
         </div>
       </Shell>
+      </>
     );
   }
 
   /* —— Tablet: weather + anonymous pad —— */
   if (isTablet) {
     return (
-      <Shell accent={padAccent} onMove={onStageMove} stageRef={stageRef}>
-        <div className="relative z-[1] mx-auto grid h-full w-full max-w-[980px] grid-cols-[minmax(240px,0.9fr)_minmax(320px,1.1fr)] gap-4 overflow-hidden p-4">
+      <>
+        {logoutDialog}
+        <Shell accent={padAccent} onMove={onStageMove} stageRef={stageRef}>
+        <div className="relative z-[1] mx-auto grid h-full w-full max-w-[980px] grid-cols-[minmax(220px,0.9fr)_minmax(300px,1.1fr)] gap-3 overflow-x-hidden overflow-y-auto hos-scrollbar-slim p-3 lg:gap-4 lg:p-4">
           <div className="flex min-h-0 flex-col gap-3 overflow-hidden">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -1252,12 +1278,12 @@ export function PinGateway() {
           </div>
 
           <motion.div
-            className="hos-surface-glass flex min-h-0 flex-col overflow-hidden rounded-[22px] border border-[var(--hos-glass-border)] shadow-[var(--hos-shadow-volaro-lg)] [backdrop-filter:blur(28px)]"
+            className="hos-surface-glass flex min-h-0 flex-col overflow-x-hidden overflow-y-auto hos-scrollbar-slim rounded-[22px] border border-[var(--hos-glass-border)] shadow-[var(--hos-shadow-volaro-lg)] [backdrop-filter:blur(28px)]"
             initial={reduce ? false : { opacity: 0, x: 16 }}
             animate={{ opacity: 1, x: 0 }}
             transition={easeVolary}
           >
-            <div className="shrink-0 border-b border-[var(--hos-glass-border)] bg-[rgba(255,255,255,0.35)] px-5 py-4 dark:bg-[rgba(15,23,42,0.25)]">
+            <div className="shrink-0 border-b border-[var(--hos-glass-border)] bg-[rgba(255,255,255,0.35)] px-4 py-3.5 dark:bg-[rgba(15,23,42,0.25)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="text-[18px] font-black text-[var(--hos-ink)]">{pinLabel}</div>
@@ -1269,12 +1295,20 @@ export function PinGateway() {
                   <Fingerprint className="size-4" strokeWidth={1.75} aria-hidden />
                 </span>
               </div>
-              <div className="mt-4">
+              <div className="mt-3">
                 <PinDots digits={digits} shake={shake} reduce={reduce} />
+                {pinError ? (
+                  <p
+                    role="alert"
+                    className="m-0 mt-2 text-center text-[11px] font-semibold text-[var(--hos-ruby)]"
+                  >
+                    {pinError}
+                  </p>
+                ) : null}
               </div>
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col justify-center px-5 py-5">
+            <div className="flex min-h-0 flex-1 flex-col justify-center px-4 py-4">
               <div className="mx-auto w-full max-w-[340px]">
                 <Keypad
                   unlocking={unlocking}
@@ -1294,12 +1328,15 @@ export function PinGateway() {
           </motion.div>
         </div>
       </Shell>
+      </>
     );
   }
 
   /* —— Desktop: classic split, anonymous pad —— */
   return (
-    <Shell accent={padAccent} onMove={onStageMove} stageRef={stageRef}>
+    <>
+      {logoutDialog}
+      <Shell accent={padAccent} onMove={onStageMove} stageRef={stageRef}>
       <div className="relative z-[1] mx-auto flex h-full w-full max-w-[1180px] gap-5 overflow-hidden p-5">
         <div className="flex w-[min(360px,36%)] shrink-0 flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
@@ -1402,6 +1439,14 @@ export function PinGateway() {
             </div>
             <div className="mb-6">
               <PinDots digits={digits} shake={shake} reduce={reduce} />
+              {pinError ? (
+                <p
+                  role="alert"
+                  className="m-0 mt-2 text-center text-[12px] font-semibold text-[var(--hos-ruby)]"
+                >
+                  {pinError}
+                </p>
+              ) : null}
             </div>
             <Keypad
               unlocking={unlocking}
@@ -1423,5 +1468,6 @@ export function PinGateway() {
         </motion.div>
       </div>
     </Shell>
+    </>
   );
 }

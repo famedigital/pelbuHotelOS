@@ -47,7 +47,7 @@ function cellTone(stay: Stay | undefined, ooo: boolean): string {
     return "bg-[rgba(16,185,129,0.88)] text-white";
   if (stay.status === "held")
     return "bg-[rgba(245,158,11,0.85)] text-[#1a1200]";
-  return "bg-[rgba(37,99,235,0.88)] text-white";
+  return "bg-[var(--hos-primary)] text-white";
 }
 
 /**
@@ -141,7 +141,7 @@ export function MobileRackCalendar({
 
       <div className="flex shrink-0 flex-wrap gap-2 px-0.5 text-[10px] font-semibold text-[var(--hos-ink-3)]">
         <span className="inline-flex items-center gap-1">
-          <span className="size-2 rounded-sm bg-[rgba(37,99,235,0.88)]" /> Own
+          <span className="size-2 rounded-sm bg-[var(--hos-primary)]" /> Own
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="size-2 rounded-sm bg-[rgba(16,185,129,0.88)]" /> In-house
@@ -181,7 +181,7 @@ export function MobileRackCalendar({
                   className={[
                     "flex flex-col items-center justify-center gap-px border-r border-[var(--hos-line)] font-mono tabular-nums",
                     isToday
-                      ? "bg-[rgba(59,130,246,0.14)] text-[var(--hos-primary)]"
+                      ? "bg-[color-mix(in_srgb,var(--hos-primary)_14%,transparent)] text-[var(--hos-primary)]"
                       : "text-[var(--hos-ink-3)]",
                   ].join(" ")}
                   style={{ width: CELL_W, minWidth: CELL_W }}
@@ -210,7 +210,7 @@ export function MobileRackCalendar({
           {byFloor.map(({ floor, rooms: floorRooms }) => (
             <div key={floor}>
               <div
-                className="sticky left-0 z-[2] flex items-center border-b border-[var(--hos-line)] bg-[rgba(37,99,235,0.06)] px-2 text-[10px] font-black uppercase tracking-[0.12em] text-[var(--hos-ink-2)]"
+                className="sticky left-0 z-[2] flex items-center border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)] px-2 text-[10px] font-black uppercase tracking-[0.12em] text-[var(--hos-ink-2)]"
                 style={{ width, height: 22 }}
               >
                 Floor {floor}
@@ -255,7 +255,7 @@ export function MobileRackCalendar({
                               "flex items-center overflow-hidden border-r border-[var(--hos-line)] px-1 text-left text-[9px] font-semibold leading-tight",
                               cellTone(stay, ooo),
                               isToday && !stay && !ooo
-                                ? "bg-[rgba(59,130,246,0.06)]"
+                                ? "bg-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]"
                                 : "",
                               free ? "cursor-pointer" : "",
                               ooo ? "cursor-not-allowed opacity-70" : "",

@@ -29,7 +29,7 @@ import { playSfx } from "../lib/sfx";
 
 const PIPELINE = [
   "Clear POS / KDS / tables / till",
-  "Post room + 10% SC + 10% BST",
+  "Post room + 10% SC + 5% GST",
   "Flag no-shows · apply fee policy",
   "Advance business date",
   "Seal immutable snapshot · manager pack",
@@ -156,7 +156,7 @@ export function NightAuditPage() {
         </div>
 
         <GlassPanel className="relative overflow-hidden p-4">
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[rgba(37,99,235,0.08)] via-transparent to-[rgba(245,158,11,0.06)]" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)] via-transparent to-[rgba(245,158,11,0.06)]" />
           <div className="relative flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -268,7 +268,7 @@ export function NightAuditPage() {
                       done
                         ? "bg-[rgba(16,185,129,0.1)] text-[var(--hos-ink)]"
                         : active
-                          ? "bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+                          ? "bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
                           : "text-[var(--hos-ink-2)]",
                     ].join(" ")}
                   >

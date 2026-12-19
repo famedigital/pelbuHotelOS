@@ -336,7 +336,10 @@ function buildStatementLines(input: {
 
   const token = agencyToken(agent.name);
   for (const d of input.fiscalDocs) {
-    if (d.partyType !== "agent" || d.status === "void") continue;
+    if (d.partyType !== "agent" || d.status === "void" || d.status === "superseded") {
+      continue;
+    }
+    if (d.kind === "RCP") continue;
     const hit =
       d.party.toLowerCase().includes(token) ||
       agent.name.toLowerCase().includes(d.party.toLowerCase().split(" ")[0] ?? "");
@@ -344,6 +347,7 @@ function buildStatementLines(input: {
     const day = d.at.slice(0, 10);
     if (day < from || day > to) continue;
     if (lines.some((l) => l.folioNo === d.docNo)) continue;
+    const paidAmt = d.settlementStatus === "paid" ? d.amount : 0;
     lines.push({
       id: `doc-${d.id}`,
       invDate: day,
@@ -353,8 +357,8 @@ function buildStatementLines(input: {
       stayDates: "—",
       nights: 0,
       amount: d.amount,
-      paid: d.status === "paid" ? d.amount : 0,
-      balance: d.status === "paid" ? 0 : d.amount,
+      paid: paidAmt,
+      balance: d.settlementStatus === "paid" ? 0 : d.amount,
     });
   }
 
@@ -600,7 +604,8 @@ function buildPayments(input: {
   }
   const token = agencyToken(input.agent.name);
   for (const d of input.fiscalDocs) {
-    if (d.partyType !== "agent" || d.status !== "paid") continue;
+    if (d.partyType !== "agent" || d.settlementStatus !== "paid") continue;
+    if (d.kind === "RCP") continue;
     const hit =
       d.party.toLowerCase().includes(token) ||
       input.agent.name

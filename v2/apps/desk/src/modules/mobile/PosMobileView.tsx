@@ -12,6 +12,7 @@ import {
   useFnbStore,
 } from "../../lib/fnb-store";
 import { useFrontOfficeStore } from "../../lib/front-office-store";
+import { printGuestCheck } from "../../lib/pos-thermal-print";
 import { TipPoolWidget } from "./TipPoolWidget";
 
 /** Phone POS — menu owns the screen; tables / tip / room charge live in sheets. */
@@ -68,6 +69,20 @@ export function PosMobileView() {
     cart.find((c) => c.menuItemId === menuItemId && !c.note);
   const lineCount = cart.reduce((n, c) => n + c.qty, 0);
   const shiftOpen = shift?.status === "open";
+  const selectedStay =
+    inHouse.find((s) => s.id === selectedStayId) ?? null;
+
+  const snapCheck = () => ({
+    tableLabel,
+    roomNumber: selectedStay?.roomNumber ?? null,
+    guestName: selectedStay?.guestName ?? null,
+    lines: cart.map((l) => ({
+      name: l.name,
+      qty: l.qty,
+      netUnit: l.netUnit,
+    })),
+    ...getCartTotals(cart),
+  });
 
   return (
     <div className="hos-mobile-page !gap-1.5 !overflow-hidden">
@@ -173,7 +188,7 @@ export function PosMobileView() {
                   <div
                     key={item.id}
                     className={[
-                      "relative flex min-h-[7.5rem] flex-col rounded-2xl border p-2.5",
+                      "relative flex aspect-square flex-col rounded-2xl border p-2.5",
                       qty > 0
                         ? "border-[#111] bg-[#111] text-white"
                         : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink)]",
@@ -244,16 +259,35 @@ export function PosMobileView() {
             className="hos-btn-ink !min-h-12 !rounded-xl text-[14px] font-bold"
             disabled={cart.length === 0 || !shiftOpen}
             onClick={() => {
+              const snap = snapCheck();
               void fireKot().then((res) => {
                 if (!res.ok) toast.error(res.error);
-                else
+                else {
                   toast.success("KOT fired", {
                     description: res.kotIds.join(", "),
                   });
+                  try {
+                    printGuestCheck({
+                      title: "Open check",
+                      tableLabel: snap.tableLabel,
+                      roomNumber: snap.roomNumber,
+                      guestName: snap.guestName,
+                      lines: snap.lines,
+                      net: snap.net,
+                      sc: snap.sc,
+                      bst: snap.bst,
+                      total: snap.total,
+                      statusLabel: "OPEN CHECK",
+                    });
+                  } catch (err) {
+                    console.error("[pos] fire print", err);
+                    toast.error("Print dialog failed — order still fired");
+                  }
+                }
               });
             }}
           >
-            Fire KOT
+            Fire
           </Button>
           <Button
             variant="secondary"
@@ -385,23 +419,65 @@ export function PosMobileView() {
                 className="hos-btn-ink !min-h-12 !rounded-xl font-bold"
                 disabled={cart.length === 0 || !shiftOpen}
                 onClick={() => {
+                  const snap = snapCheck();
                   void fireKot().then((res) => {
                     if (!res.ok) toast.error(res.error);
-                    else toast.success("KOT fired");
+                    else {
+                      toast.success("KOT fired");
+                      try {
+                        printGuestCheck({
+                          title: "Open check",
+                          tableLabel: snap.tableLabel,
+                          roomNumber: snap.roomNumber,
+                          guestName: snap.guestName,
+                          lines: snap.lines,
+                          net: snap.net,
+                          sc: snap.sc,
+                          bst: snap.bst,
+                          total: snap.total,
+                          statusLabel: "OPEN CHECK",
+                        });
+                      } catch (err) {
+                        console.error("[pos] fire print", err);
+                        toast.error("Print dialog failed — order still fired");
+                      }
+                    }
                   });
                 }}
               >
-                Fire KOT
+                Fire
               </Button>
               <Button
                 variant="secondary"
                 className="!min-h-12 !rounded-xl font-bold"
                 disabled={cart.length === 0 || !selectedStayId || !shiftOpen}
                 onClick={() => {
+                  const snap = snapCheck();
                   void settle("room_charge").then((res) => {
                     if (!res.ok) toast.error(res.error);
                     else {
                       toast.success("Room charged", { description: res.billNo });
+                      try {
+                        printGuestCheck({
+                          title: "Guest check",
+                          billNo: res.billNo,
+                          tableLabel: snap.tableLabel,
+                          roomNumber: snap.roomNumber,
+                          guestName: snap.guestName,
+                          lines: snap.lines,
+                          net: snap.net,
+                          sc: snap.sc,
+                          bst: snap.bst,
+                          total: snap.total,
+                          tender: "room_charge",
+                          paid: snap.total,
+                          changeGiven: 0,
+                          statusLabel: "SETTLED",
+                        });
+                      } catch (err) {
+                        console.error("[pos] settle print", err);
+                        toast.error("Print dialog failed — bill still settled");
+                      }
                       setCartOpen(false);
                     }
                   });

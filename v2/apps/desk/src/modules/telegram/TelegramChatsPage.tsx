@@ -89,7 +89,7 @@ export function TelegramChatsPage() {
                     void hermesTestChat(c.id).then((res) => {
                       if (!res.ok) toast.error(res.error);
                       else if (!res.data.delivered)
-                        toast.message("Logged locally (bot offline)", {
+                        toast.warning("Bot offline — saved to log", {
                           description: res.data.error,
                         });
                       else toast.success("Test sent");

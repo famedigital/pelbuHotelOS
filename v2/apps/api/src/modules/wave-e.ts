@@ -21,14 +21,7 @@ registerCommand("agents.create", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("agents", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  const id = crypto.randomUUID();
-  ctx.emit({
-    type: "agent.updated",
-    aggregateType: "agent",
-    aggregateId: id,
-    payload: { name: input.name, code: input.code },
-  });
-  return { ok: true, data: { id, code: input.code } };
+  return { ok: false, error: "agents.create persistence is not yet implemented.", code: "NOT_IMPLEMENTED" };
 });
 
 registerCommand("agents.creditHold", async (raw, ctx) => {
@@ -44,13 +37,7 @@ registerCommand("agents.creditHold", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("agents", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  ctx.emit({
-    type: "agent.credit_hold",
-    aggregateType: "agent",
-    aggregateId: input.agentId,
-    payload: { hold: input.hold },
-  });
-  return { ok: true, data: { agentId: input.agentId, hold: input.hold } };
+  return { ok: false, error: "agents.creditHold persistence is not yet implemented.", code: "NOT_IMPLEMENTED" };
 });
 
 registerCommand("agents.recordPayment", async (raw, ctx) => {
@@ -67,23 +54,7 @@ registerCommand("agents.recordPayment", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("agents", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  const paymentId = crypto.randomUUID();
-  ctx.audit({
-    action: "agents.recordPayment",
-    entityType: "agent",
-    entityId: input.agentId,
-    after: { paymentId, amount: input.amount, method: input.method },
-  });
-  ctx.emit({
-    type: "agent.payment_received",
-    aggregateType: "agent",
-    aggregateId: input.agentId,
-    payload: { paymentId, amount: input.amount, method: input.method },
-  });
-  return {
-    ok: true,
-    data: { paymentId, agentId: input.agentId, amount: input.amount },
-  };
+  return { ok: false, error: "agents.recordPayment is not yet implemented — settle via finance.settleFiscalDoc.", code: "NOT_IMPLEMENTED" };
 });
 
 registerCommand("agents.decideChangeRequest", async (raw, ctx) => {
@@ -99,13 +70,7 @@ registerCommand("agents.decideChangeRequest", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("reservations", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  ctx.emit({
-    type: "change_request.decided",
-    aggregateType: "change_request",
-    aggregateId: input.changeRequestId,
-    payload: { decision: input.decision },
-  });
-  return { ok: true, data: input };
+  return { ok: false, error: "agents.decideChangeRequest persistence is not yet implemented.", code: "NOT_IMPLEMENTED" };
 });
 
 registerCommand("registry.upsertGuide", async (raw, ctx) => {
@@ -121,14 +86,7 @@ registerCommand("registry.upsertGuide", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("registry", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  const id = crypto.randomUUID();
-  ctx.emit({
-    type: "guide.updated",
-    aggregateType: "guide",
-    aggregateId: id,
-    payload: { name: input.name },
-  });
-  return { ok: true, data: { id, name: input.name } };
+  return { ok: false, error: "registry.upsertGuide is not yet implemented — use agency.guides.", code: "NOT_IMPLEMENTED" };
 });
 
 registerCommand("channel.acceptBooking", async (raw, ctx) => {

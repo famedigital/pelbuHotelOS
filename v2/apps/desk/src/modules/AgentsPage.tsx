@@ -288,14 +288,14 @@ export function AgentsPage() {
   const chip = (active: boolean) =>
     `rounded-full border px-3 py-1.5 text-[11px] font-bold ${
       active
-        ? "border-[rgba(37,99,235,0.45)] bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+        ? "border-[color-mix(in_srgb,var(--hos-primary)_45%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
         : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
     }`;
 
   const renderRow = (row: PartneredAgentRow) => {
     const booked = agentHasBookings(row);
     return (
-      <tr key={row.agentId} className="group hover:bg-[rgba(37,99,235,0.04)]">
+      <tr key={row.agentId} className="group hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]">
         <td className="px-3 py-2.5">
           <button
             type="button"

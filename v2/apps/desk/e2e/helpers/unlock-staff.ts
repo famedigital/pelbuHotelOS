@@ -4,7 +4,7 @@
  * Live droplet API rejects synthetic local-demo tokens. Mint a desk JWT with
  * DESK_JWT_SECRET (from apps/api/.env) so /v1/command accepts money paths.
  */
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,6 +106,7 @@ function issueDeskToken(input: {
   homeRoute: string;
 }): string {
   const secret = loadJwtSecret();
+  const nowSec = Math.floor(Date.now() / 1000);
   const payload = {
     sub: input.staffId,
     propertyId: input.propertyId,
@@ -114,10 +115,11 @@ function issueDeskToken(input: {
     staffName: input.fullName,
     deskRole: input.deskRole,
     homeRoute: input.homeRoute,
-    iat: Date.now(),
+    iat: nowSec,
+    exp: nowSec + 28_800,
   };
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const sig = createHash("sha256").update(`${body}:${secret}`).digest("base64url");
+  const sig = createHmac("sha256", secret).update(body).digest("base64url");
   return `${body}.${sig}`;
 }
 

@@ -38,7 +38,7 @@ export function DriverAssignmentOps() {
       <p className="m-0 text-[11px] text-slate-400">
         Assignment ops for {driver.name} · {driver.vehicleNo}
       </p>
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {FUEL.map((n) => (
           <button
             key={n}

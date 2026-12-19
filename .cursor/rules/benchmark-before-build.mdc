@@ -1,0 +1,16 @@
+---
+description: Benchmark against mature hospitality/ERP software and reuse repo code before building non-trivial features
+alwaysApply: true
+---
+
+# Benchmark Before Build
+
+Do not invent workflows from scratch. Mature PMS, hospitality POS, and ERP systems have already solved most reservation, folio, inventory, and accounting edge cases.
+
+## Before planning or building any non-trivial feature
+
+1. **Benchmark externally first:** Compare how established tools (e.g. Mews, Cloudbeds, Opera, ERPNext, Odoo, Zoho Books, Toast/Lightspeed) handle the workflow. Adopt proven patterns instead of reinventing them.
+2. **Reuse internal repo code first:** Search `v2/packages/domain/src/`, `v2/packages/ui/src/`, `v2/packages/db/src/`, `v2/apps/desk/src/lib/`, and `v2/apps/desk/src/modules/` before creating new helpers, pickers, modals, or math (e.g. `MoneyText`, `StaySheet`, `StayHubDrawer`, `ResponsiveDataList`, numbering/tax/permissions/POS domain modules).
+3. **Treat the prompt as the desired outcome:** Surface missed real-world gaps early — drafts/in-transit states, late post-checkout charges, split folios, partial payments, GST/SDF tax impact, guide/driver beds, tour-agent credit limits, reversal/undo safety, and keyboard/desk speed.
+4. **Split into Wave 1 vs Wave 2:** Present high-impact gaps vs nice-to-have upgrades clearly and confirm before bloating scope.
+5. **Stay Bhutan-pragmatic:** Keep only features that fit Hotel OS Bhutan's reality — **Nu (BTN)**, DRC **5% GST**, SDF, TCB/tour-operator vouchers, RMA QR, low-click sub-20s desk speed, strict server-backed money truth (never offline money outboxes), and zero double-counting in folios or stock.

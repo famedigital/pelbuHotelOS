@@ -27,15 +27,15 @@ import {
 } from "@hos-v2/ui";
 import { InvoiceModal } from "./InvoiceModal";
 import { AgentPrintPackOverlay } from "./AgentPrintPackOverlay";
-import { MarketplaceDeskPanel } from "./field/MarketplaceDeskPanel";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
-  clearPortalSession,
   readPortalMeta,
   readPortalToken,
   type PortalMeta,
   type SessionProperty,
 } from "../lib/auth-session";
+import { endSession } from "../lib/end-session";
+import { SessionEndDialog } from "./SessionEndDialog";
 import {
   mergeConnectedHotels,
   preferInnoraHotelId,
@@ -90,6 +90,10 @@ import {
 } from "../lib/b2b-portfolio";
 import { PartnerAgencyDashboard } from "./partner/PartnerAgencyDashboard";
 import { PartnerMoneyPanel } from "./partner/PartnerMoneyPanel";
+import { PartnerSettingsPanel } from "./partner/PartnerSettingsPanel";
+import { PartnerGuidesPanel } from "./partner/PartnerGuidesPanel";
+import { PartnerFleetPanel } from "./partner/PartnerFleetPanel";
+import { PartnerTripsPanel } from "./partner/PartnerTripsPanel";
 import { isOpsDbUnavailable, runCommand } from "../lib/api";
 
 type Tab = PartnerNavId;
@@ -118,7 +122,7 @@ function insightBorder(tone: PartnerInsightTone): string {
   if (tone === "ruby") return "border-[rgba(239,68,68,0.35)]";
   if (tone === "brass") return "border-[rgba(245,158,11,0.4)]";
   if (tone === "emerald") return "border-[rgba(16,185,129,0.35)]";
-  return "border-[rgba(59,130,246,0.35)]";
+  return "border-[color-mix(in_srgb,var(--hos-primary)_35%,transparent)]";
 }
 
 function insightDot(tone: PartnerInsightTone): string {
@@ -154,6 +158,7 @@ function PartnerPortalBody({
   const navigate = useNavigate();
   const reduce = useReducedMotion();
   const [tab, setTab] = useState<Tab>("dashboard");
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const [sessionPropertyId, setSessionPropertyId] = useState("");
   const agents = useCommercialStore((s) => s.agents);
   const rateCards = useCommercialStore((s) => s.rateCards);
@@ -660,11 +665,18 @@ function PartnerPortalBody({
         changes: pendingChanges || undefined,
         money: invoiceTotals.unpaidCount || undefined,
       }}
-      onSignOut={() => {
-        clearPortalSession();
-        navigate("/login", { replace: true });
-      }}
+      onSignOut={() => setSignOutOpen(true)}
     >
+      <SessionEndDialog
+        open={signOutOpen}
+        kind="portal"
+        onCancel={() => setSignOutOpen(false)}
+        onConfirm={() => {
+          setSignOutOpen(false);
+          endSession("portal");
+          navigate("/login", { replace: true });
+        }}
+      />
       <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 p-3 md:p-4">
         {tab === "dashboard" ? (
           <>
@@ -822,7 +834,7 @@ function PartnerPortalBody({
               </p>
               <div className="flex flex-wrap gap-2 text-[10px] font-semibold">
                 <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-sm bg-[rgba(37,99,235,0.85)]" /> Own
+                  <span className="size-2.5 rounded-sm bg-[var(--hos-primary)]" /> Own
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="size-2.5 rounded-sm bg-[rgba(100,116,139,0.35)]" /> Masked
@@ -889,7 +901,7 @@ function PartnerPortalBody({
                     key={d}
                     className={`border-r border-[var(--hos-line)] px-0.5 py-2 text-center text-[9px] font-semibold ${
                       d === today
-                        ? "bg-[rgba(59,130,246,0.12)] text-[var(--hos-primary)]"
+                        ? "bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
                         : "text-[var(--hos-ink-3)]"
                     }`}
                     style={{ width: CELL }}
@@ -918,7 +930,7 @@ function PartnerPortalBody({
                       const free = cell?.displayState === "free" || !cell;
                       const tone =
                         cell?.displayState === "own"
-                          ? "bg-[rgba(37,99,235,0.85)] text-white"
+                          ? "bg-[var(--hos-primary)] text-[var(--hos-paper)]"
                           : cell?.displayState === "masked_occupied"
                             ? "bg-[rgba(100,116,139,0.35)] text-[var(--hos-ink-3)]"
                             : "bg-[var(--hos-cell)] hover:bg-[rgba(16,185,129,0.12)]";
@@ -1152,12 +1164,9 @@ function PartnerPortalBody({
           </GlassPanel>
         ) : null}
 
-        {tab === "fleet" ? (
-          <MarketplaceDeskPanel
-            postedBy="agent"
-            posterLabel={agent?.name ?? "Tour agent"}
-          />
-        ) : null}
+        {tab === "fleet" ? <PartnerFleetPanel /> : null}
+
+        {tab === "trips" ? <PartnerTripsPanel /> : null}
 
         {tab === "book" ? (
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
@@ -1904,6 +1913,10 @@ function PartnerPortalBody({
             uploadVoucherPdf={uploadVoucherPdf}
           />
         ) : null}
+
+        {tab === "guides" ? <PartnerGuidesPanel /> : null}
+
+        {tab === "settings" ? <PartnerSettingsPanel /> : null}
       </div>
 
       <InvoiceModal

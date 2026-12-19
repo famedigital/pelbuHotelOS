@@ -1,0 +1,18 @@
+---
+description: Bhutan National QR EMV tags and journal OCR — never fake bank confirm
+globs: "{**/pay/**,**/qr/**,**/payments/**,**/pos/**,**/bank-recon/**}"
+alwaysApply: false
+---
+
+# Payments BT
+
+- Dynamic EMVCo QR: tag **54** amount, tag **62** invoice/folio remarks, tag **53** = **064** (BTN).
+- Payload = the property's configured static EMV QR (`bank_accounts.emv_static`) + injected tags 54/62. If static QR is unset → prompt staff to "Add bank in Settings".
+- Supported RMA QR apps: mBoB, mPAY, DrukPay, ePay, TPAY, DK, B-Ngul, eTeeru (extensible).
+- OCR: live camera / Telegram proof in product; Playwright uses a fixture image. Match amount within Nu 0.01.
+- Never mark a payment or folio settled without OCR match, bank reconciliation, or a verified bank API response. Never stub `{ ok: true }` or lock to DK-only.
+
+```text
+✅ Tag 54 + 064 (BTN), then verify via OCR journal / bank recon / real API
+❌ Mark paid just because staff clicked Confirm
+```

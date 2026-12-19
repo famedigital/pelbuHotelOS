@@ -1393,7 +1393,7 @@ export function StayHubDrawer() {
               </button>
             </div>
 
-            <div className="relative flex gap-0.5 overflow-x-auto border-b border-[var(--hos-line)]">
+            <div className="relative flex gap-0.5 overflow-x-auto border-b border-[var(--hos-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {tabs.map((t) => (
                 <button
                   key={t.id}
@@ -1840,7 +1840,11 @@ export function StayHubDrawer() {
                                     · {p.typeCode}
                                   </span>
                                 </button>
-                                {docsStatus !== "ok" ? (
+                                {stayBillingMode(p) === "complementary" ? (
+                                  <Badge tone="vip">
+                                    {BILLING_MODE_LABEL.complementary}
+                                  </Badge>
+                                ) : docsStatus !== "ok" ? (
                                   <Badge tone="vip">
                                     {docsStatusLabel(docsStatus)}
                                   </Badge>
@@ -1918,7 +1922,7 @@ export function StayHubDrawer() {
                                       type="button"
                                       className={`!h-7 shrink-0 rounded-full px-2 text-[10px] font-semibold ${
                                         allowUpgrade
-                                          ? "bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+                                          ? "bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
                                           : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
                                       }`}
                                       onClick={() =>
@@ -2538,14 +2542,17 @@ export function StayHubDrawer() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            className="!min-h-11"
                             onClick={() => {
-                              const res = issueStayTaxInvoice(stay.id);
-                              if (!res.ok) {
-                                toast.error(res.error);
-                                return;
-                              }
-                              toast.success(`Tax invoice · ${res.doc.docNo}`);
-                              setInvoiceOpen(true);
+                              void (async () => {
+                                const res = await issueStayTaxInvoice(stay.id);
+                                if (!res.ok) {
+                                  toast.error(res.error);
+                                  return;
+                                }
+                                toast.success(`Tax invoice · ${res.doc.docNo}`);
+                                setInvoiceOpen(true);
+                              })();
                             }}
                           >
                             Tax INV
@@ -2696,7 +2703,7 @@ export function StayHubDrawer() {
                           onClick={() => setMoveReason(r.id)}
                           className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                             moveReason === r.id
-                              ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+                              ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
                               : "border-[var(--hos-line)] text-[var(--hos-ink-2)]"
                           }`}
                         >
@@ -2810,7 +2817,7 @@ export function StayHubDrawer() {
                                 </span>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-2 items-center">
+                              <div className="grid grid-cols-1 gap-2 items-center min-[380px]:grid-cols-2">
                                 <div>
                                   <label className="text-[10px] text-[var(--hos-ink-3)] block mb-0.5">Base Net (Nu.)</label>
                                   <input

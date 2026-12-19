@@ -11,8 +11,10 @@ White-label multi-tenant hotel ERP with a public booking site plus `/erp`, `/sta
 ### Hotel OS v2 (live FO) + Innora archive
 
 - Live desk/API: [`v2/`](v2/) (Vite desk + Fastify). FO URL: `desk-v2.*.sslip.io`
+- Host: DigitalOcean droplet + Coolify (`hos-v2-desk` / `hos-v2-api`) — not Next.js for FO
 - Frozen Innora source: [`v1/web/`](v1/web/) — see [`v1/README.md`](v1/README.md)
 - Spec: [`docs/v2/ENTERPRISE-SPEC.md`](docs/v2/ENTERPRISE-SPEC.md) · status: [`docs/v2/IMPLEMENTATION.md`](docs/v2/IMPLEMENTATION.md)
+- **Active freeze:** [`docs/v2/FO-RECOVERY-FREEZE.md`](docs/v2/FO-RECOVERY-FREEZE.md) — FO money loop + old-screen contrast only until accepted
 - Root `apps/*` / Wave packages are legacy experiment paths; do not treat as production desk
 - Additive migrations under `supabase/migrations/` still apply to droplet Postgres
 

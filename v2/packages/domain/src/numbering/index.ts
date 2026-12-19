@@ -4,7 +4,7 @@
  * Gapless sequences are owned by DB (`property_sequences`); this formats only.
  */
 
-export type FiscalDocKind = "PSBN" | "INV" | "PS";
+export type NumberingDocKind = "PSBN" | "INV" | "PS" | "RCP";
 
 export function hotelDocPrefix(name: string | null | undefined): string {
   const raw = (name ?? "").trim();

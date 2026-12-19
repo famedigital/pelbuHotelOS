@@ -4,18 +4,19 @@
  */
 import { useMemo, useState, useTransition } from "react";
 import { useNavigate } from "react-router-dom";
-import { Lock, ShieldCheck } from "lucide-react";
+import { Lock, LogOut, ShieldCheck } from "lucide-react";
 import { Badge, Button } from "@hos-v2/ui";
 import {
-  clearPortalSession,
   readPortalMeta,
   readPortalToken,
 } from "../../lib/auth-session";
+import { endSession } from "../../lib/end-session";
 import {
   FIELD_DEMO_HINTS,
   useFieldPortalAuth,
   type FieldPortalRole,
 } from "../../lib/field-portal-auth";
+import { SessionEndDialog } from "../SessionEndDialog";
 
 type Props = {
   role: FieldPortalRole;
@@ -39,6 +40,7 @@ export function FieldPortalGate({ role, title, blurb, children }: Props) {
   const [code, setCode] = useState(hint.code);
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const [, start] = useTransition();
 
   const emailSession = useMemo(() => {
@@ -79,19 +81,36 @@ export function FieldPortalGate({ role, title, blurb, children }: Props) {
           <Button
             size="sm"
             variant="ghost"
-            className="!rounded-full"
+            className="!rounded-full !text-[var(--hos-ruby)]"
+            aria-label={active.via === "email" ? "Sign out" : "Lock portal"}
             onClick={() => {
               if (active.via === "email") {
-                clearPortalSession();
-                navigate("/login", { replace: true });
+                setSignOutOpen(true);
                 return;
               }
               lockPin(role);
             }}
           >
-            {active.via === "email" ? "Sign out" : "Lock"}
+            {active.via === "email" ? (
+              <>
+                <LogOut className="size-3.5" />
+                <span className="ml-1.5 hidden sm:inline">Sign out</span>
+              </>
+            ) : (
+              "Lock"
+            )}
           </Button>
         </header>
+        <SessionEndDialog
+          open={signOutOpen}
+          kind="portal"
+          onCancel={() => setSignOutOpen(false)}
+          onConfirm={() => {
+            setSignOutOpen(false);
+            endSession("portal");
+            navigate("/login", { replace: true });
+          }}
+        />
         <div className="min-h-0 flex-1 overflow-auto pb-[max(1rem,env(safe-area-inset-bottom))]">
           {children}
         </div>

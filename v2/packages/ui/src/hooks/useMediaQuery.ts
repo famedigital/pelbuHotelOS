@@ -26,3 +26,13 @@ export function useIsPhone(): boolean {
 export function useIsTablet(): boolean {
   return useMediaQuery("(min-width: 768px) and (max-width: 1023px)");
 }
+
+/**
+ * Square / short POS terminals (e.g. TVS WKU-J4125 ~1024×768 4:3).
+ * Height-led so 1024-wide panels use the touch till, not desktop FO chrome.
+ */
+export function useIsPosTerminal(): boolean {
+  return useMediaQuery(
+    "(max-height: 820px) and (min-width: 768px) and (max-width: 1400px)",
+  );
+}

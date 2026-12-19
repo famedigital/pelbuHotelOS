@@ -11,7 +11,7 @@ services:
     environment:
       PORT: "4200"
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to supabase-db postgres}
-      DESK_JWT_SECRET: ${DESK_JWT_SECRET:-hos-v2-desk-change-me}
+      DESK_JWT_SECRET: ${DESK_JWT_SECRET:?set DESK_JWT_SECRET to a 32+ char random secret}
       # Droplet self-hosted stack uses supabase-envoy (not kong)
       SUPABASE_URL: ${SUPABASE_URL:-http://supabase-envoy:8000}
       SUPABASE_AUTH_URL: ${SUPABASE_AUTH_URL:-http://supabase-envoy:8000/auth/v1}

@@ -304,7 +304,6 @@ export function IntelligenceHub({
 
   const printSection = () => {
     window.print();
-    toast.success("Print dialog opened");
   };
 
   return (

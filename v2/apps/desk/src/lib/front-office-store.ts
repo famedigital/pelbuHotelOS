@@ -31,6 +31,8 @@ import {
   syncPostPaymentRemote,
   syncReleaseRoomBlockRemote,
   syncRevertCheckInRemote,
+  syncSetBillingModeRemote,
+  syncUpdateBookingLineRemote,
   syncUpdateGuestRosterRemote,
   syncUpdateStayNotesRemote,
   syncVoidLineRemote,
@@ -38,6 +40,14 @@ import {
 import { allocateFolioNo, allocateReceiptNo } from "./doc-numbers";
 import { propertyTaxBreakdown } from "./property-tax-policy";
 import { deskCan } from "./desk-auth";
+import {
+  BILLING_MODE_LABEL,
+  stayBillingMode,
+  type StayBillingMode,
+} from "./billing-mode";
+
+export type { StayBillingMode };
+export { BILLING_MODE_LABEL, stayBillingMode };
 
 export type MealPlan = "EP" | "CP" | "MAP" | "AP";
 export type BookingStatus =
@@ -106,9 +116,6 @@ export type DailyStayPlan = {
   mealPlan: MealPlan;
   extraBed?: boolean;
 };
-
-/** Desk billing intent — tax INV is never auto-issued; desk must create it. */
-export type StayBillingMode = "standard" | "complementary" | "no_bill";
 
 /** Sharing guest on the same room (max 3 companions in roster UI). */
 export type StayCompanion = {
@@ -198,10 +205,6 @@ export type Stay = {
   apiGuestBalance?: number | null;
 };
 
-export function stayBillingMode(stay: Pick<Stay, "billingMode">): StayBillingMode {
-  return stay.billingMode ?? "standard";
-}
-
 export function canIssueTaxInvoice(
   stay: Stay,
 ): { ok: true } | { ok: false; error: string } {
@@ -220,12 +223,6 @@ export function canIssueTaxInvoice(
   }
   return { ok: true };
 }
-
-export const BILLING_MODE_LABEL: Record<StayBillingMode, string> = {
-  standard: "Billable",
-  complementary: "Complementary",
-  no_bill: "No bill",
-};
 
 /** One physical room in a Fast Book party — type may differ per line. */
 export type FastBookRoomLine = {
@@ -1547,7 +1544,7 @@ export const GROUP_META_SEED: Record<string, GroupMeta> = {
     mealPlan: "MAP",
     depositPaid: 80000,
     billingRule: "agency_room_meals",
-    color: "#1a73e8",
+    color: "#b45309",
     rateMode: "by_category",
     uniformNightlyNet: null,
   },
@@ -1672,7 +1669,7 @@ export function listTourGroups(
       mealPlan: meta?.mealPlan ?? members[0]?.mealPlan ?? "MAP",
       depositPaid: meta?.depositPaid ?? 0,
       billingRule: meta?.billingRule ?? "agency_room_meals",
-      color: meta?.color ?? "#1a73e8",
+      color: meta?.color ?? "#b45309",
       members,
       checkIn,
       checkOut,
@@ -1729,8 +1726,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       set({ apiOffline: true });
       return remote;
     }
-    /* Tenant inventory comes from API — never keep Yangphel ROOM_SEED on a live property. */
-    const rooms =
+    /* Tenant inventory comes from API — never paint Yangphel ROOM_SEED on a live property. */
+    let rooms =
       remote.rooms.length > 0
         ? remote.rooms
         : LIVE_FO_BOOT
@@ -1745,9 +1742,22 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       });
     }
     if (remote.rooms.length === 0 && LIVE_FO_BOOT) {
-      console.error(
-        "[fo] hydrate returned 0 rooms for live property — check sessionPropertyId / PIN hotel",
-      );
+      const localRooms = get().rooms;
+      if (localRooms.length > 0) {
+        /* Commission finished but API lag / prior memory-only rooms — push then keep rack. */
+        rooms = localRooms;
+        void ensureInventoryRemote(localRooms).then((inv) => {
+          if (!inv.ok) {
+            console.error("[fo] live ensureInventory after empty hydrate failed", inv.error);
+            return;
+          }
+          void get().hydrateFromApi();
+        });
+      } else {
+        console.error(
+          "[fo] hydrate returned 0 rooms for live property — commission inventory or check PIN hotel",
+        );
+      }
     }
     const mapOpts = {
       apiRooms: remote.apiRooms,
@@ -1816,6 +1826,13 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
                 apiGuestBalance:
                   apiStay.apiGuestBalance ?? prev.apiGuestBalance ?? null,
                 apiGuestId: apiStay.apiGuestId ?? prev.apiGuestId,
+                /* FOC / no_bill must survive live hydrate (API may lag one beat). */
+                billingMode:
+                  apiStay.billingMode ?? prev.billingMode ?? "standard",
+                taxInvoiceId: prev.taxInvoiceId,
+                taxInvoiceNo: prev.taxInvoiceNo,
+                taxInvoiceKind: prev.taxInvoiceKind,
+                taxInvoiceAt: prev.taxInvoiceAt,
                 syncPending: false,
               }
             : apiStay,
@@ -1888,12 +1905,15 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   commissionInventory: (input) => {
     const floors = Math.max(1, Math.min(8, Math.floor(input.floors)));
     const types = input.roomTypes
-      .map((t) => ({
-        code: t.code.trim().toUpperCase().slice(0, 12) || "STD",
-        name: t.name.trim() || "Standard",
-        count: Math.max(0, Math.min(120, Math.floor(t.count))),
-        nightlyNet: Math.max(0, Math.floor(t.nightlyNet)),
-      }))
+      .map((t) => {
+        const raw = t.code.trim().toLowerCase().replace(/\s+/g, "_") || "deluxe_twin";
+        return {
+          code: raw.slice(0, 32),
+          name: t.name.trim() || "Standard",
+          count: Math.max(0, Math.min(120, Math.floor(t.count))),
+          nightlyNet: Math.max(0, Math.floor(t.nightlyNet)),
+        };
+      })
       .filter((t) => t.count > 0);
     if (types.length === 0) {
       return { ok: false, error: "Add at least one room type with count ≥ 1" };
@@ -1957,6 +1977,14 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         return { ...st, nightlyNet };
       }),
     }));
+    /* Persist to API/Postgres so next hydrate does not wipe the rack. */
+    void ensureInventoryRemote(next).then((inv) => {
+      if (!inv.ok) {
+        console.error("[fo] commissionInventory ensureInventory failed", inv.error);
+        return;
+      }
+      void get().hydrateFromApi();
+    });
     return { ok: true, roomCount: next.length };
   },
 
@@ -2253,12 +2281,23 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       return { ok: true };
     }
     const prevMode = stayBillingMode(stay);
+    const focNotes =
+      mode === "complementary"
+        ? (() => {
+            const tag = "FOC complementary — do not issue tax invoice";
+            const cur = stay.notes?.trim() ?? "";
+            return cur.includes("FOC complementary")
+              ? cur
+              : [cur, tag].filter(Boolean).join(" · ");
+          })()
+        : stay.notes;
     set((s) => ({
       stays: s.stays.map((x) =>
         x.id === stayId
           ? {
               ...x,
               billingMode: mode,
+              notes: focNotes,
               audit: [
                 audit(
                   `Billing mode → ${BILLING_MODE_LABEL[mode]}`,
@@ -2274,6 +2313,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     /*
      * Complementary / FOC: zero room + drop meal package (sheet-quote MAP is
      * all-in; leaving MAP rebuild posts Nu 950 meal and FOC looks “broken”).
+     * Re-run even when balance is already Nu 0 so the mode flag + API persist.
      */
     if (mode === "complementary") {
       const cur = get().stays.find((s) => s.id === stayId);
@@ -2300,6 +2340,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
               ? {
                   ...x,
                   billingMode: prevMode,
+                  notes: stay.notes,
                   audit: [
                     audit(
                       `Billing mode rollback → ${BILLING_MODE_LABEL[prevMode]} (FOC rate failed)`,
@@ -2313,6 +2354,33 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           liveRevision: s.liveRevision + 1,
         }));
         return rateRes;
+      }
+    }
+    /* Persist after folio zero so hydrate cannot flip the toggle back to Standard. */
+    const apiId = stay.apiBookingId ?? stay.id;
+    if (isApiUuid(apiId)) {
+      const remote = await syncSetBillingModeRemote(apiId, mode);
+      if (!remote.ok) {
+        set((s) => ({
+          stays: s.stays.map((x) =>
+            x.id === stayId
+              ? {
+                  ...x,
+                  billingMode: prevMode,
+                  notes: stay.notes,
+                  audit: [
+                    audit(
+                      `Billing mode rollback → ${BILLING_MODE_LABEL[prevMode]} (persist failed)`,
+                      actor,
+                    ),
+                    ...x.audit,
+                  ],
+                }
+              : x,
+          ),
+          liveRevision: s.liveRevision + 1,
+        }));
+        return { ok: false, error: remote.error };
       }
     }
     return { ok: true };
@@ -2414,6 +2482,10 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       const stayId = crypto.randomUUID();
       const roomLabel = roomsCount > 1 ? ` · #${i + 1}` : "";
       const guestName = i === 0 ? leadName : `${leadName}${roomLabel}`;
+      const lineNightly =
+        uniformNet ??
+        ROOM_TYPE_OPTIONS.find((t) => t.code === line.typeCode)?.nightlyNet ??
+        type.nightlyNet;
       const remote = await syncCreateReservationRemote({
         stayId,
         guestName,
@@ -2423,6 +2495,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         mealPlan: input.mealPlan,
         source: input.source,
         asHold: status === "held",
+        nightlyNet: lineNightly,
         groupId,
         agencyName: input.agencyName ?? null,
       });
@@ -2508,19 +2581,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         taxInvoiceKind: null,
         taxInvoiceAt: null,
         roomsCount: 1,
-        folioLines:
-          i === 0 && input.depositAmount && input.depositAmount > 0
-            ? [
-                paymentLine(
-                  `Advance deposit · ${input.source}`,
-                  input.depositAmount,
-                  packageStreamForStay({
-                    groupId,
-                    source: input.source,
-                  }),
-                ),
-              ]
-            : [],
+        /* Deposit only after finance.postPayment ACK — never seed ghost payments. */
+        folioLines: [],
         audit: [
           audit(
             status === "held"
@@ -3915,9 +3977,36 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       return { ok: true };
     }
 
+    const nextMeal = patch.mealPlan ?? stay.mealPlan;
+    const nextNet = patch.nightlyNet ?? stay.nightlyNet;
+    if (
+      isApiUuid(stay.apiBookingId) &&
+      isApiUuid(stay.apiBookingLineId) &&
+      (patch.nightlyNet != null || patch.mealPlan != null)
+    ) {
+      const synced = await syncUpdateBookingLineRemote({
+        bookingId: stay.apiBookingId,
+        lineId: stay.apiBookingLineId,
+        nightlyNet: patch.nightlyNet,
+        mealPlan: patch.mealPlan,
+      });
+      if (!synced.ok) return { ok: false, error: synced.error };
+    }
+
     set((s) => ({
       stays: s.stays.map((st) =>
-        st.id !== stayId ? st : syncPackageFolio(st, s.rooms, patch, actor),
+        st.id !== stayId
+          ? st
+          : syncPackageFolio(
+              st,
+              s.rooms,
+              {
+                ...patch,
+                mealPlan: nextMeal,
+                nightlyNet: nextNet,
+              },
+              actor,
+            ),
       ),
       liveRevision: s.liveRevision + 1,
     }));

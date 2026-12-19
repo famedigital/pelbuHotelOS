@@ -25,6 +25,7 @@ export const MODULE_REGISTRY: ModuleMeta[] = [
   { id: "reports", wave: "C", path: "/reports", title: "Reports", status: "commands" },
   { id: "compliance", wave: "C", path: "/compliance", title: "Compliance", status: "commands" },
   { id: "pos", wave: "D", path: "/pos", title: "POS", status: "commands" },
+  { id: "menu", wave: "D", path: "/menu", title: "Menu", status: "commands" },
   { id: "kds", wave: "D", path: "/kds", title: "KDS", status: "commands" },
   { id: "housekeeping", wave: "D", path: "/housekeeping", title: "Housekeeping", status: "commands" },
   { id: "laundry", wave: "D", path: "/laundry", title: "Laundry", status: "commands" },

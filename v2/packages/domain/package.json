@@ -11,11 +11,16 @@
     "./auth": "./src/auth/index.ts",
     "./permissions": "./src/permissions/index.ts",
     "./ops-laws": "./src/ops-laws/index.ts",
-    "./pos": "./src/pos/index.ts"
+    "./pos": "./src/pos/index.ts",
+    "./bar": "./src/bar/index.ts",
+    "./fiscal": "./src/fiscal/index.ts",
+    "./gst": "./src/gst/index.ts",
+    "./dot": "./src/dot/index.ts",
+    "./hr": "./src/hr/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test src/agency/*.test.ts src/auth/*.test.ts src/auth/desk-homes.test.ts src/crm/*.test.ts src/numbering/*.test.ts src/ops-laws/*.test.ts src/permissions/*.test.ts src/pos/*.test.ts src/tax/*.test.ts",
+    "test": "node --import tsx --test src/agency/*.test.ts src/agency/catalog/*.test.ts src/auth/*.test.ts src/auth/desk-homes.test.ts src/bar/*.test.ts src/crm/*.test.ts src/dot/*.test.ts src/fiscal/*.test.ts src/gst/*.test.ts src/hr/*.test.ts src/numbering/*.test.ts src/ops-laws/*.test.ts src/permissions/*.test.ts src/pos/*.test.ts src/tax/*.test.ts",
     "build": "tsc -p tsconfig.json"
   },
   "devDependencies": {

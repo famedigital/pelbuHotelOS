@@ -91,116 +91,8 @@ type InventoryState = {
     qty: number;
     ref?: string;
   }) => { ok: true; drained: number } | { ok: false; error: string };
+  replaceCatalog: (skus: StockSku[], movements?: StockMovement[]) => void;
 };
-
-const SEED: StockSku[] = [
-  {
-    id: "sku-flour",
-    code: "KIT-FLOUR",
-    name: "All-purpose flour",
-    uom: "kg",
-    onHand: 42,
-    openingQty: 42,
-    reorderAt: 20,
-    category: "kitchen",
-  },
-  {
-    id: "sku-rice",
-    code: "KIT-RICE",
-    name: "Red rice (Bhutan)",
-    uom: "kg",
-    onHand: 28,
-    openingQty: 28,
-    reorderAt: 15,
-    category: "kitchen",
-  },
-  {
-    id: "sku-oil",
-    code: "KIT-OIL",
-    name: "Cooking oil",
-    uom: "L",
-    onHand: 18,
-    openingQty: 18,
-    reorderAt: 10,
-    category: "kitchen",
-  },
-  {
-    id: "sku-beer",
-    code: "BAR-DRUK",
-    name: "Druk Lager 330ml",
-    uom: "ea",
-    onHand: 288,
-    openingQty: 288,
-    reorderAt: 48,
-    category: "bar",
-    barKind: "beer",
-    bottleSizeMl: 330,
-    bottlesPerCase: 24,
-  },
-  {
-    id: "sku-wine",
-    code: "BAR-WINE",
-    name: "House red wine",
-    uom: "ml",
-    onHand: 18000,
-    openingQty: 18000,
-    reorderAt: 3000,
-    category: "bar",
-    barKind: "spirit",
-    bottleSizeMl: 750,
-    bottlesPerCase: 12,
-    standardPourMl: 150,
-  },
-  {
-    id: "sku-spirit",
-    code: "BAR-OLD-MONK",
-    name: "Old Monk",
-    uom: "ml",
-    onHand: 600,
-    openingQty: 600,
-    reorderAt: 300,
-    category: "bar",
-    barKind: "spirit",
-    bottleSizeMl: 300,
-    bottlesPerCase: 12,
-    standardPourMl: DEFAULT_PEK_ML,
-  },
-  {
-    id: "sku-red-label",
-    code: "BAR-RED-LABEL",
-    name: "Johnnie Walker Red Label",
-    uom: "ml",
-    /** 1 case × 12 btl × 750 ml = 9000 ml → 300 peks @ 30 ml */
-    onHand: 9000,
-    openingQty: 9000,
-    reorderAt: 750,
-    category: "bar",
-    barKind: "spirit",
-    bottleSizeMl: 750,
-    bottlesPerCase: 12,
-    standardPourMl: DEFAULT_PEK_ML,
-  },
-  {
-    id: "sku-towel",
-    code: "HK-TOWEL",
-    name: "Bath towels",
-    uom: "pc",
-    onHand: 86,
-    openingQty: 86,
-    reorderAt: 40,
-    category: "housekeeping",
-  },
-  {
-    id: "sku-soap",
-    code: "HK-SOAP",
-    name: "Guest soap bars",
-    uom: "box",
-    onHand: 14,
-    openingQty: 14,
-    reorderAt: 5,
-    category: "housekeeping",
-  },
-];
 
 function skuCode(prefix: string, name: string): string {
   const frag = name
@@ -216,8 +108,14 @@ function skuCode(prefix: string, name: string): string {
 const SEED_MOVEMENTS: StockMovement[] = [];
 
 export const useInventoryStore = create<InventoryState>((set, get) => ({
-  skus: SEED,
+  skus: [],
   movements: SEED_MOVEMENTS,
+
+  replaceCatalog: (skus, movements) =>
+    set({
+      skus,
+      movements: movements ?? get().movements,
+    }),
 
   receiveStock: (lines, ref) => {
     if (!lines.length) return { ok: false, error: "No stock lines to receive" };

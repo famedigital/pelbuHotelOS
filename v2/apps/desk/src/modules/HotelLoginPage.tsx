@@ -33,6 +33,7 @@ export function HotelLoginPage() {
       id: property.id,
       slug: property.slug,
       name: property.name,
+      roomCount: property.roomCount,
     });
     navigate("/pin", { replace: true });
   }
@@ -99,6 +100,7 @@ export function HotelLoginPage() {
           id: preferred.id,
           slug: preferred.slug,
           name: preferred.name,
+          roomCount: preferred.roomCount,
         });
       });
     });

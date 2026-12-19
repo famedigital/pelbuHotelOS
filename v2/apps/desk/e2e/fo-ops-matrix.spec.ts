@@ -186,8 +186,8 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     await expect(page.getByTestId("fast-book-guest-name")).toBeVisible();
     await page.getByRole("button", { name: /^Agent$/ }).click();
     await page.getByTestId("fast-book-guest-name").fill(GROUP_GUEST);
-    await page.getByLabel("Check-in").fill(dates.in);
-    await page.getByLabel("Check-out").fill(dates.out);
+    await page.getByLabel("Check-in", { exact: true }).fill(dates.in);
+    await page.getByLabel("Check-out", { exact: true }).fill(dates.out);
     await page.getByRole("button", { name: "Increase Rooms" }).click();
     await page.getByRole("button", { name: /Executive King/i }).first().click();
     await page.getByTestId("fast-book-submit").click();
@@ -253,8 +253,8 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     await page.getByRole("button", { name: /Fast Book/i }).first().click();
     await page.getByRole("button", { name: /^Agent$/ }).click();
     await page.getByTestId("fast-book-guest-name").fill(SINGLE_GUEST);
-    await page.getByLabel("Check-in").fill(dates.in);
-    await page.getByLabel("Check-out").fill(dates.out);
+    await page.getByLabel("Check-in", { exact: true }).fill(dates.in);
+    await page.getByLabel("Check-out", { exact: true }).fill(dates.out);
     await page.getByRole("button", { name: /Executive King/i }).first().click();
     await page.getByTestId("fast-book-submit").click();
     await expect(
@@ -277,8 +277,8 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     await page.getByRole("button", { name: /Fast Book/i }).first().click();
     await page.getByRole("button", { name: /^Walk-in$/ }).click();
     await page.getByTestId("fast-book-guest-name").fill(WALKIN_GUEST);
-    await page.getByLabel("Check-in").fill(dates.in);
-    await page.getByLabel("Check-out").fill(dates.out);
+    await page.getByLabel("Check-in", { exact: true }).fill(dates.in);
+    await page.getByLabel("Check-out", { exact: true }).fill(dates.out);
     await page.getByRole("button", { name: /Executive King/i }).first().click();
     await page.getByTestId("fast-book-submit").click();
     await expect(

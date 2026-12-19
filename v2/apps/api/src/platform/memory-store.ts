@@ -101,6 +101,8 @@ export type BookingRow = {
   agencyName?: string | null;
   /** Desk stay notes — survive hydrate. */
   notes?: string | null;
+  /** standard | complementary (FOC) | no_bill — survive hydrate. */
+  billingMode?: "standard" | "complementary" | "no_bill";
   /** Sharing guest on the same room (Guests & Docs). */
   companionName?: string | null;
   companionPassportOrCid?: string | null;
@@ -151,6 +153,8 @@ export type MenuItemRow = {
   netPrice: number;
   active: boolean;
   eightySixed: boolean;
+  sellSize?: "pek" | "bottle" | "single" | "case" | null;
+  inventorySkuCode?: string | null;
 };
 
 export type PosOrderLineRow = {
@@ -162,6 +166,7 @@ export type PosOrderLineRow = {
   netUnit: number;
   note?: string;
   voided: boolean;
+  kotFired?: boolean;
 };
 
 export type PosOrderRow = {
@@ -347,6 +352,31 @@ class MemoryStore {
   roomBlocks: RoomBlockRow[] = [];
   assignments: AssignmentRow[] = [];
   folios: FolioRow[] = [];
+  /** Sealed fiscal register (RRCO) — in-memory when DB unbound. */
+  fiscalDocs: {
+    id: string;
+    propertyId: string;
+    folioId: string | null;
+    kind: "PSBN" | "INV" | "RCP" | "ADJUSTMENT_NOTE";
+    docNo: string;
+    status: "issued" | "void" | "superseded";
+    settlementStatus: "unpaid" | "partial" | "paid";
+    amount: number;
+    party: string;
+    partyType: "guest" | "agent";
+    guestName?: string;
+    stayRef?: string;
+    bookingId?: string;
+    at: string;
+    paidAt?: string;
+    voidReason?: string;
+    supersededById?: string;
+    rcpDocNo?: string;
+    externalRef?: string;
+    tender?: string;
+    idempotencyKey?: string;
+  }[] = [];
+  fiscalSeq = new Map<string, number>();
   auditRuns: { propertyId: string; businessDate: string; status: string }[] = [];
   outlets: OutletRow[] = [];
   menuItems: MenuItemRow[] = [];
@@ -422,6 +452,20 @@ class MemoryStore {
       cur.setUTCDate(cur.getUTCDate() + 1);
     }
     return out;
+  }
+
+  /**
+   * Replace in-memory menu for a property (e.g. after loading public.menu_items).
+   * Keeps outlets; drops prior demo/seed rows for that tenant only.
+   */
+  replacePosMenu(
+    propertyId: string,
+    rows: Omit<MenuItemRow, "propertyId">[],
+  ): void {
+    this.menuItems = this.menuItems.filter((m) => m.propertyId !== propertyId);
+    for (const r of rows) {
+      this.menuItems.push({ ...r, propertyId });
+    }
   }
 
   /** Seed outlet + server-priced menu once per property (catalog, not demo tickets). */
@@ -501,6 +545,14 @@ class MemoryStore {
     const n = (this.posInvSeq.get(propertyId) ?? 880) + 1;
     this.posInvSeq.set(propertyId, n);
     return `INV-POS-${n}`;
+  }
+
+  /** Gapless in-memory seq key: propertyId:kind:year */
+  nextFiscalSeq(propertyId: string, kind: string, year: number): number {
+    const key = `${propertyId}:${kind}:${year}`;
+    const n = (this.fiscalSeq.get(key) ?? 0) + 1;
+    this.fiscalSeq.set(key, n);
+    return n;
   }
 
   nextKotNo(propertyId: string): string {
@@ -603,6 +655,61 @@ class MemoryStore {
       lines: snap.folioLines.length,
       blocks: (snap.roomBlocks ?? []).length,
       groups: (snap.groups ?? []).length,
+    };
+  }
+
+  /** Boot Hermes Telegram rows from Postgres (additive merge by id). */
+  applyHermesSnapshot(snap: {
+    pairTokens: TelegramPairTokenRow[];
+    chats: TelegramChatRow[];
+    events: TelegramEventRow[];
+    docDrafts: TelegramDocDraftRow[];
+    staffLinks: TelegramStaffLinkRow[];
+    topics: TelegramTopicRow[];
+  }): {
+    chats: number;
+    tokens: number;
+    events: number;
+    drafts: number;
+    links: number;
+    topics: number;
+  } {
+    for (const t of snap.pairTokens) {
+      const idx = this.telegramPairTokens.findIndex((x) => x.id === t.id);
+      if (idx >= 0) this.telegramPairTokens[idx] = t;
+      else this.telegramPairTokens.push(t);
+    }
+    for (const c of snap.chats) {
+      const idx = this.telegramChats.findIndex((x) => x.id === c.id);
+      if (idx >= 0) this.telegramChats[idx] = c;
+      else this.telegramChats.push(c);
+    }
+    for (const e of snap.events) {
+      if (!this.telegramEvents.some((x) => x.id === e.id)) this.telegramEvents.push(e);
+    }
+    this.telegramEvents.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    for (const d of snap.docDrafts) {
+      const idx = this.telegramDocDrafts.findIndex((x) => x.id === d.id);
+      if (idx >= 0) this.telegramDocDrafts[idx] = d;
+      else this.telegramDocDrafts.push(d);
+    }
+    for (const l of snap.staffLinks) {
+      const idx = this.telegramStaffLinks.findIndex((x) => x.id === l.id);
+      if (idx >= 0) this.telegramStaffLinks[idx] = l;
+      else this.telegramStaffLinks.push(l);
+    }
+    for (const t of snap.topics) {
+      const idx = this.telegramTopics.findIndex((x) => x.id === t.id);
+      if (idx >= 0) this.telegramTopics[idx] = t;
+      else this.telegramTopics.push(t);
+    }
+    return {
+      chats: snap.chats.length,
+      tokens: snap.pairTokens.length,
+      events: snap.events.length,
+      drafts: snap.docDrafts.length,
+      links: snap.staffLinks.length,
+      topics: snap.topics.length,
     };
   }
 }

@@ -54,6 +54,10 @@ export function normalizeActorRole(raw: string | null | undefined): string {
     /* Property admin — full property grants (not SaaS platform_admin). */
     admin: "admin",
     property_admin: "admin",
+    /* DEPT-RES PIN 9999 — StayHub FOC / rate edits need stayview + finance write. */
+    reservations: "reservations",
+    reservation: "reservations",
+    res: "reservations",
     agent: "agent",
     partner: "agent",
     guide: "guide",
@@ -84,8 +88,11 @@ export const ROLE_PERMISSIONS: Record<string, readonly PermissionKey[]> = {
     "finance.view",
     "finance.write",
     "purchases.*",
+    "stock.*",
+    "reports.view",
   ],
-  /* Front-desk agents post package charges + void/rebuild on rate/meal edits. */
+  /* Front-desk agents post package charges + void/rebuild on rate/meal edits.
+   * POS open-shift / ring (PIN 1111 FO dept) — room charge + walk-in at desk. */
   fo_agent: [
     "desk.*",
     "reservations.*",
@@ -97,16 +104,33 @@ export const ROLE_PERMISSIONS: Record<string, readonly PermissionKey[]> = {
     "housekeeping.*",
     "finance.view",
     "finance.write",
+    "pos.*",
+  ],
+  /**
+   * Reservation desk (PIN 9999): groups + rates + StayHub billing mode (FOC).
+   * finance.write is required because complementary zeros package via void/rebuild.
+   */
+  reservations: [
+    "desk.view",
+    "reservations.*",
+    "stayview.*",
+    "guests.*",
+    "groups.*",
+    "rates.*",
+    "agents.*",
+    "finance.view",
+    "finance.write",
   ],
   accountant: [
     "finance.*",
     "compliance.*",
     "purchases.*",
+    "stock.view",
     "agents.ar",
     "reports.view",
     "hr.view",
   ],
-  waiter: ["pos.*", "kds.view"],
+  waiter: ["pos.*", "kds.view", "stock.view"],
   chef: ["kds.*"],
   hk_supervisor: ["housekeeping.*", "laundry.*"],
   hk_attendant: ["housekeeping.write"],
@@ -118,6 +142,22 @@ export const ROLE_PERMISSIONS: Record<string, readonly PermissionKey[]> = {
     "agency.org.read",
     "agency.members.read",
     "agency.hotelLinks.read",
+    "agency.guides.read",
+    "agency.guides.write",
+    "agency.fleet.read",
+    "agency.fleet.write",
+    "agency.trips.read",
+    "agency.trips.write",
+    "agency.stays.read",
+    "agency.stays.write",
+    "agency.staff.read",
+    "agency.staff.write",
+    "agency.budget.read",
+    "agency.budget.write",
+    "agency.docs.read",
+    "agency.docs.write",
+    "agency.shares.read",
+    "agency.shares.write",
     "agents.read",
     "partner.*",
   ],

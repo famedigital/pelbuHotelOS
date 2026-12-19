@@ -2,10 +2,12 @@
  * Thin REST aliases for the 6 ops superpowers.
  * Delegates to the same command handlers / parsers as /v1/command — no parallel logic.
  */
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { normalizeActorRole } from "@hos-v2/domain";
 import { z } from "zod";
 import { parseBankStatementText } from "../lib/bank-parsers.js";
 import type { Actor, CommandContext } from "../platform/command.js";
+import { bearerToken, verifyDeskToken } from "../platform/desk-token.js";
 import { commandHandlers } from "./registry.js";
 
 type MakeCtx = (actor: Actor) => {
@@ -13,19 +15,35 @@ type MakeCtx = (actor: Actor) => {
   flush: () => void;
 };
 
-const actorBody = z.object({
-  propertyId: z.string().uuid(),
-  staffId: z.string().uuid().optional(),
-  role: z.string().default("gm"),
-  tenantId: z.string().uuid().optional(),
-});
+const ALLOWED_OPS_ROLES = new Set(["staff", "owner", "super_admin"]);
 
-function toActor(input: z.infer<typeof actorBody>): Actor {
+function requireOpsActor(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  propertyId: string,
+): Actor | null {
+  const claims = verifyDeskToken(bearerToken(req.headers.authorization));
+  if (!claims) {
+    reply.code(401).send({ ok: false, error: "Authentication required" });
+    return null;
+  }
+  if (claims.role === "hotel_desk") {
+    reply.code(403).send({ ok: false, error: "Staff PIN unlock required before ops actions" });
+    return null;
+  }
+  if (!ALLOWED_OPS_ROLES.has(claims.role)) {
+    reply.code(403).send({ ok: false, error: "Staff or owner role required" });
+    return null;
+  }
+  if (claims.role !== "super_admin" && claims.propertyId !== propertyId) {
+    reply.code(403).send({ ok: false, error: "Property does not match active session" });
+    return null;
+  }
   return {
-    propertyId: input.propertyId,
-    tenantId: input.tenantId ?? input.propertyId,
-    staffId: input.staffId ?? "00000000-0000-4000-8000-0000000000aa",
-    role: input.role,
+    propertyId: claims.role === "super_admin" ? propertyId : claims.propertyId,
+    tenantId: claims.organizationId ?? claims.propertyId,
+    staffId: claims.staffId ?? claims.sub,
+    role: normalizeActorRole(claims.deskRole || claims.role),
   };
 }
 
@@ -55,7 +73,6 @@ export function registerOpsRestRoutes(
       tillBalanceBtn: number;
       purpose?: string;
       idempotencyKey: string;
-      actor?: Partial<z.infer<typeof actorBody>>;
     };
   }>("/v1/fiscal/till/advance", async (req, reply) => {
     const body = z
@@ -65,14 +82,10 @@ export function registerOpsRestRoutes(
         tillBalanceBtn: z.number().nonnegative(),
         purpose: z.string().default("cfm_market"),
         idempotencyKey: z.string().uuid(),
-        actor: actorBody.partial().optional(),
       })
       .parse(req.body);
-    const actor = toActor({
-      propertyId: body.propertyId,
-      ...body.actor,
-      role: body.actor?.role ?? "gm",
-    });
+    const actor = requireOpsActor(req, reply, body.propertyId);
+    if (!actor) return;
     const result = await runNamed(
       "procurement.issueAdvance",
       {
@@ -109,14 +122,10 @@ export function registerOpsRestRoutes(
         spentBtn: z.number().nonnegative(),
         changeReturnedBtn: z.number().nonnegative(),
         idempotencyKey: z.string().uuid(),
-        actor: actorBody.partial().optional(),
       })
       .parse(req.body);
-    const actor = toActor({
-      propertyId: body.propertyId,
-      ...body.actor,
-      role: body.actor?.role ?? "gm",
-    });
+    const actor = requireOpsActor(req, reply, body.propertyId);
+    if (!actor) return;
     const result = await runNamed(
       "procurement.reconcileAdvance",
       {
@@ -159,14 +168,10 @@ export function registerOpsRestRoutes(
           }),
         ),
         idempotencyKey: z.string().uuid(),
-        actor: actorBody.partial().optional(),
       })
       .parse(req.body);
-    const actor = toActor({
-      propertyId: body.propertyId,
-      ...body.actor,
-      role: body.actor?.role ?? "gm",
-    });
+    const actor = requireOpsActor(req, reply, body.propertyId);
+    if (!actor) return;
     const result = await runNamed(
       "hr.runScTipPool",
       {
@@ -213,9 +218,10 @@ export function registerOpsRestRoutes(
           .optional(),
         sourceFilename: z.string().optional(),
         idempotencyKey: z.string().uuid(),
-        actor: actorBody.partial().optional(),
       })
       .parse(req.body);
+    const actor = requireOpsActor(req, reply, body.propertyId);
+    if (!actor) return;
 
     const parsed = parseBankStatementText(body.bankCode, body.text);
     if (parsed.lines.length === 0) {
@@ -226,11 +232,6 @@ export function registerOpsRestRoutes(
       });
     }
 
-    const actor = toActor({
-      propertyId: body.propertyId,
-      ...body.actor,
-      role: body.actor?.role ?? "gm",
-    });
     const statementDate =
       body.statementDate ??
       parsed.lines[0]?.txnDate ??

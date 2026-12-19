@@ -197,7 +197,7 @@ export function InteractiveStaffTour() {
             left: spot.left,
             width: spot.width,
             height: spot.height,
-            boxShadow: "0 0 0 9999px rgba(15,23,42,0.0), 0 0 32px rgba(59,130,246,0.45)",
+            boxShadow: "0 0 0 9999px rgba(15,23,42,0.0), 0 0 32px color-mix(in_srgb,var(--hos-primary)_45%,transparent)",
           }}
         />
       ) : null}
@@ -226,7 +226,7 @@ export function InteractiveStaffTour() {
                   <span className="text-[10px] font-black uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
                     Staff Flight Guide
                   </span>
-                  <span className="rounded-full bg-blue-500/10 px-1.5 font-mono text-[9px] font-bold text-blue-600">
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] px-1.5 font-mono text-[9px] font-bold text-[var(--hos-primary)]">
                     {currentStep.id} / {TOUR_STEPS.length}
                   </span>
                 </div>
@@ -255,7 +255,7 @@ export function InteractiveStaffTour() {
                 key={s.id}
                 className={`h-1.5 rounded-full transition-all ${
                   idx === currentStepIndex
-                    ? "w-6 bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.6)]"
+                    ? "w-6 bg-[var(--hos-primary)] shadow-[0_0_8px_color-mix(in_srgb,var(--hos-primary)_60%,transparent)]"
                     : idx < currentStepIndex
                       ? "w-1.5 bg-emerald-500"
                       : "w-1.5 bg-[var(--hos-line)]"

@@ -1,0 +1,38 @@
+---
+description: One Playwright runner on :5174/:4200 — agents must not stack e2e and hog CPU
+alwaysApply: true
+---
+
+# One e2e runner
+
+Every desk Playwright spec shares the Vite desk on `:5174` and Fastify API on `:4200`. A second suite collides on the same servers, mutates shared `demo-hotel` state, and wastes CPU.
+
+These are the same runner — do not start any of them while one is already alive:
+
+- `pnpm --dir v2 test:e2e:fo`
+- `pnpm --dir v2/apps/desk exec playwright test`
+- `npx playwright test`
+
+A `-g` grep re-run is still `playwright test`, not a lighter command.
+
+## Before you start
+
+1. If any Playwright runner is already active on `:5174`, **stop**. Do not start another.
+2. Append each spec path, one per line, to `.e2e-queue.txt` (or wait for the active run to finish).
+3. Do not kill the shared `:5174` desk or `:4200` API while a suite is running.
+4. When nothing is running: read `.e2e-queue.txt`, combine your specs, run **one** command, then delete the queue file.
+
+```bash
+PLAYWRIGHT_CHANNEL=chrome pnpm --dir v2/apps/desk exec playwright test e2e/fo-01-fit-journey.spec.ts
+```
+
+If Playwright refuses because a lock/runner is active, queue — do not retry blindly with `npx`.
+
+## Never
+
+- Run a second `playwright test` or `test:e2e:fo` while one is alive.
+- Spawn duplicate Vite desk servers on extra ports (`5175+`) or duplicate APIs on `4201+`.
+- Stop `:5174` or `:4200` while a suite is running or `.e2e-queue.txt` has queued specs.
+- Point Playwright at archived `v1/web/` ports (`:3000`) for v2 verification.
+
+Shared local ports: desk `http://127.0.0.1:5174`, API `http://127.0.0.1:4200`. Reuse them when already up.

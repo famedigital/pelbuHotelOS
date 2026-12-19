@@ -81,7 +81,7 @@ function buildPulses(
 function heatClass(occPct: number): string {
   if (occPct >= 90) return "bg-[rgba(239,68,68,0.22)] text-[var(--hos-ruby)]";
   if (occPct >= 70) return "bg-[rgba(245,158,11,0.2)] text-[var(--hos-brass-ink)]";
-  if (occPct >= 40) return "bg-[rgba(59,130,246,0.16)] text-[var(--hos-primary)]";
+  if (occPct >= 40) return "bg-[color-mix(in_srgb,var(--hos-primary)_16%,transparent)] text-[var(--hos-primary)]";
   if (occPct > 0) return "bg-[rgba(16,185,129,0.14)] text-[var(--hos-emerald)]";
   return "bg-[var(--hos-cell)] text-[var(--hos-ink)]";
 }

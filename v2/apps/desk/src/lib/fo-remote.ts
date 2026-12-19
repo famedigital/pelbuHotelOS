@@ -3,6 +3,7 @@
  * sync through idempotent commands (memory store today, Postgres when DATABASE_URL).
  */
 import { apiGet, newIdempotencyKey, runCommand, sessionPropertyId } from "./api";
+import { billingModeFromNotes } from "./billing-mode";
 import type {
   BookingSource,
   BookingStatus,
@@ -152,6 +153,8 @@ export async function syncCreateReservationRemote(input: {
   mealPlan: MealPlan;
   source: BookingSource;
   asHold?: boolean;
+  /** Negotiated EP room net — persisted on booking_lines. */
+  nightlyNet?: number | null;
   /** Shared tour / multi-room party id (UUID). */
   groupId?: string | null;
   /** Tour operator label for partner portal hydrate. */
@@ -187,6 +190,11 @@ export async function syncCreateReservationRemote(input: {
     source: SOURCE_MAP[input.source],
     confirm: !input.asHold,
     idempotencyKey: input.stayId,
+    ...(input.nightlyNet != null &&
+    Number.isFinite(input.nightlyNet) &&
+    input.nightlyNet >= 0
+      ? { nightlyNet: input.nightlyNet }
+      : {}),
     ...(input.groupId && isApiUuid(input.groupId) ? { groupId: input.groupId } : {}),
     ...(input.agencyName?.trim() ? { agencyName: input.agencyName.trim() } : {}),
   });
@@ -595,6 +603,30 @@ export async function syncUpdateStayNotesRemote(
   return { ok: true };
 }
 
+export async function syncSetBillingModeRemote(
+  apiBookingId: string,
+  billingMode: "standard" | "complementary" | "no_bill",
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isApiUuid(apiBookingId)) {
+    return { ok: false, error: "API_BOOKING_REQUIRED" };
+  }
+  const res = await runCommand<{
+    bookingId: string;
+    billingMode: string;
+    notes: string | null;
+  }>("reservations.setBillingMode", {
+    bookingId: apiBookingId,
+    billingMode,
+    idempotencyKey: commandIdempotencyKey(
+      "billing-mode",
+      apiBookingId,
+      billingMode,
+    ),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true };
+}
+
 export type GuestRosterRemoteAck = {
   bookingId: string;
   guestId: string;
@@ -689,6 +721,32 @@ export async function syncCancelRemote(
   return { ok: true };
 }
 
+/** Persist pre-CI negotiated rate / meal on booking_lines. */
+export async function syncUpdateBookingLineRemote(input: {
+  bookingId: string;
+  lineId: string;
+  nightlyNet?: number;
+  mealPlan?: MealPlan;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isApiUuid(input.bookingId) || !isApiUuid(input.lineId)) {
+    return { ok: false, error: "BOOKING_LINE_IDS_REQUIRED" };
+  }
+  const res = await runCommand("reservations.updateBookingLine", {
+    bookingId: input.bookingId,
+    lineId: input.lineId,
+    ...(input.nightlyNet != null ? { nightlyNet: input.nightlyNet } : {}),
+    ...(input.mealPlan != null ? { mealPlan: input.mealPlan } : {}),
+    idempotencyKey: commandIdempotencyKey(
+      "booking-line",
+      input.lineId,
+      String(input.nightlyNet ?? ""),
+      input.mealPlan ?? "",
+    ),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true };
+}
+
 export async function syncHkStatusRemote(input: {
   deskRoomId: string;
   status: HkStatus;
@@ -766,6 +824,7 @@ type ApiFolioLine = {
 
 type ApiBooking = {
   notes?: string | null;
+  billingMode?: "standard" | "complementary" | "no_bill" | null;
   id: string;
   confirmationNo: string;
   status: string;
@@ -951,6 +1010,13 @@ export function mapApiBookingToStay(
   const group = b.groupId ? opts?.groupsById?.get(b.groupId) : undefined;
   const groupName = group?.name?.trim() || null;
   const agencyName = b.agencyName?.trim() || groupName || null;
+  const notes = b.notes?.trim() || undefined;
+  const billingMode =
+    b.billingMode === "complementary" ||
+    b.billingMode === "no_bill" ||
+    b.billingMode === "standard"
+      ? b.billingMode
+      : billingModeFromNotes(notes);
   return {
     id: b.id,
     confirmationNo: b.confirmationNo,
@@ -973,7 +1039,10 @@ export function mapApiBookingToStay(
       agentId: b.agentId,
       agencyName,
     }),
-    nightlyNet: line?.netAmount ?? 3500,
+    nightlyNet:
+      line?.netAmount ??
+      rateSheetTypeMeta(typeCode)?.nightlyNet ??
+      0,
     groupId: b.groupId ?? null,
     groupName,
     agencyName,
@@ -981,7 +1050,8 @@ export function mapApiBookingToStay(
     audit: [],
     holdExpiresAt: b.status === "held" ? `${b.checkIn}T18:00:00` : null,
     depositPaid: 0,
-    notes: b.notes?.trim() || undefined,
+    notes,
+    billingMode,
     adults: b.adults ?? undefined,
     children: b.children ?? undefined,
     companions,
@@ -1138,4 +1208,113 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
 
 export function stayApiId(stay: Stay): string | undefined {
   return stay.apiBookingId;
+}
+
+/** Issue sealed tax invoice via API (gapless seq when DB bound). */
+export async function syncIssueFiscalDocRemote(input: {
+  folioId?: string | null;
+  kind: "PSBN" | "INV";
+  amount: number;
+  party: string;
+  partyType: "guest" | "agent";
+  guestName?: string;
+  stayRef?: string;
+  bookingId?: string;
+  settlementStatus?: "unpaid" | "partial" | "paid";
+  idempotencyKey?: string;
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        id: string;
+        docNo: string;
+        kind: string;
+        amount: number;
+        status: string;
+        settlementStatus: string;
+      };
+    }
+  | { ok: false; error: string }
+> {
+  const res = await runCommand<{
+    id: string;
+    docNo: string;
+    kind: string;
+    amount: number;
+    status: string;
+    settlementStatus: string;
+  }>("finance.issueFiscalDoc", {
+    folioId: input.folioId ?? null,
+    kind: input.kind,
+    amount: input.amount,
+    party: input.party,
+    partyType: input.partyType,
+    guestName: input.guestName,
+    stayRef: input.stayRef,
+    bookingId: input.bookingId,
+    settlementStatus: input.settlementStatus ?? "unpaid",
+    idempotencyKey: input.idempotencyKey ?? newIdempotencyKey(),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, data: res.data };
+}
+
+export async function syncSettleFiscalDocRemote(input: {
+  docId: string;
+  amount: number;
+  tender: "cash" | "card" | "mbob" | "bank" | "agent_credit" | "rma_qr";
+  externalRef?: string;
+  folioId?: string;
+  idempotencyKey?: string;
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        id: string;
+        docNo: string;
+        amount: number;
+        settlementStatus: string;
+        rcpDocNo: string;
+      };
+    }
+  | { ok: false; error: string }
+> {
+  const res = await runCommand<{
+    id: string;
+    docNo: string;
+    amount: number;
+    settlementStatus: string;
+    rcpDocNo: string;
+  }>("finance.settleFiscalDoc", {
+    docId: input.docId,
+    amount: input.amount,
+    tender: input.tender,
+    externalRef: input.externalRef,
+    folioId: input.folioId,
+    idempotencyKey: input.idempotencyKey ?? newIdempotencyKey(),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, data: res.data };
+}
+
+export async function syncVoidFiscalDocRemote(input: {
+  docId: string;
+  reason: string;
+  idempotencyKey?: string;
+}): Promise<
+  | { ok: true; data: { id: string; docNo: string; status: string; amount: number } }
+  | { ok: false; error: string }
+> {
+  const res = await runCommand<{
+    id: string;
+    docNo: string;
+    status: string;
+    amount: number;
+  }>("finance.voidFiscalDoc", {
+    docId: input.docId,
+    reason: input.reason,
+    idempotencyKey: input.idempotencyKey ?? newIdempotencyKey(),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, data: res.data };
 }

@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { runCommandRaw, sessionPropertyId } from "../lib/api";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -29,9 +30,80 @@ export function ReportsPage() {
   const reduce = useReducedMotion();
   const [searchParams] = useSearchParams();
   const intelParam = searchParams.get("intel");
-  const [studio, setStudio] = useState<"intelligence" | "drc">(
+  const [studio, setStudio] = useState<"intelligence" | "drc" | "ops">(
     intelParam ? "intelligence" : "intelligence",
   );
+  const [, startOps] = useTransition();
+  const [opsReport, setOpsReport] = useState("pos_sales");
+  const [opsRows, setOpsRows] = useState<Array<Record<string, unknown>>>([]);
+  const [opsError, setOpsError] = useState<string | null>(null);
+  const period = defaultPeriod();
+  const [from] = useState(period.from);
+  const [to] = useState(period.to);
+  const OPS_REPORTS = [
+    { id: "pos_sales", label: "POS sales summary" },
+    { id: "z_report", label: "Z-report / tenders" },
+    { id: "purchase_register", label: "Purchase register" },
+    { id: "stock_valuation", label: "Stock valuation" },
+    { id: "stock_movements", label: "Stock movements" },
+    { id: "food_cost", label: "Food cost" },
+    { id: "void_discount", label: "Voids & discounts" },
+    { id: "ap_aging", label: "AP aging" },
+    { id: "gst_sales", label: "GST sales pack" },
+    { id: "gst_purchase", label: "GST purchase pack" },
+    { id: "trial_balance", label: "Trial balance" },
+  ] as const;
+
+  const loadOps = useCallback(() => {
+    const propertyId = sessionPropertyId();
+    if (!propertyId) {
+      setOpsRows([]);
+      setOpsError("No active property selected.");
+      return;
+    }
+    startOps(async () => {
+      setOpsError(null);
+      const res = await runCommandRaw<{ rows: Array<Record<string, unknown>> }>("reports.run", {
+        propertyId,
+        reportId: opsReport,
+        date: to,
+        from,
+        to,
+      });
+      if (!res.ok) {
+        setOpsError(res.error);
+        setOpsRows([]);
+        toast.error("Report failed", { description: res.error });
+        return;
+      }
+      setOpsRows(res.data.rows ?? []);
+    });
+  }, [from, to, opsReport]);
+
+  useEffect(() => {
+    if (studio === "ops") loadOps();
+  }, [studio, loadOps]);
+
+  const exportOpsCsv = () => {
+    if (opsRows.length === 0) {
+      toast.error("No rows to export");
+      return;
+    }
+    const keys = Object.keys(opsRows[0] ?? {});
+    const esc = (v: unknown) => {
+      const s = String(v ?? "");
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = [keys.join(","), ...opsRows.map((r) => keys.map((k) => esc(r[k])).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${opsReport}-${from}-${to}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${opsRows.length} rows`);
+  };
   const selectedReport = useFiscalStore((s) => s.selectedReport);
   const setSelectedReport = useFiscalStore((s) => s.setSelectedReport);
   const reportPayload = useFiscalStore((s) => s.reportPayload);
@@ -40,9 +112,6 @@ export function ReportsPage() {
   const meta = DRC_REPORTS.find((r) => r.id === selectedReport)!;
   const stays = useFrontOfficeStore((s) => s.stays);
   const fiscalDocs = useExtrasStore((s) => s.fiscalDocs);
-  const period = defaultPeriod();
-  const [from] = useState(period.from);
-  const [to] = useState(period.to);
 
   const filter: MoneyFilter = useMemo(
     () => ({ from, to, query: "", status: "all", dept: "all" }),
@@ -62,7 +131,7 @@ export function ReportsPage() {
   return (
     <ModuleFrame
       title="Reports Studio"
-      description="Intelligence · ops glance · 16 DRC reports · BST-3 — live from desk RAM"
+      description="Intelligence · Postgres ops reports · 16 DRC reports"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <StatusLegend
@@ -71,7 +140,7 @@ export function ReportsPage() {
             items={[
               { id: "intel", label: "Intel", swatch: "var(--hos-brass)" },
               { id: "drc", label: "DRC", swatch: "var(--hos-primary)" },
-              { id: "live", label: "Live RAM", swatch: "var(--hos-emerald)" },
+              { id: "live", label: "Postgres", swatch: "var(--hos-emerald)" },
             ]}
           />
           <Button
@@ -90,16 +159,46 @@ export function ReportsPage() {
           >
             DRC pack
           </Button>
+          <Button
+            size="sm"
+            variant={studio === "ops" ? "primary" : "secondary"}
+            onClick={() => setStudio("ops")}
+            data-testid="reports-studio-ops"
+          >
+            Ops / POS
+          </Button>
+          {studio === "ops" ? (
+            <Button size="sm" onClick={exportOpsCsv}>
+              Export CSV
+            </Button>
+          ) : null}
           {studio === "drc" ? (
             <Button
               size="sm"
-              onClick={() =>
+              onClick={() => {
+                const csv = payload.rows
+                  .map((row) =>
+                    row
+                      .map((cell) => {
+                        const s = String(cell ?? "");
+                        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                      })
+                      .join(","),
+                  )
+                  .join("\n");
+                const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${meta.id}-${new Date().toISOString().slice(0, 10)}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
                 toast.success(`Exported ${meta.title}`, {
-                  description: "PDF + XLSX queued for owner inbox",
-                })
-              }
+                  description: `${payload.rows.length} rows downloaded as CSV`,
+                });
+              }}
             >
-              Export PDF / XLSX
+              Export CSV
             </Button>
           ) : null}
         </div>
@@ -114,6 +213,68 @@ export function ReportsPage() {
               : "agents"
           }
         />
+      ) : null}
+
+      {studio === "ops" ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
+          <GlassPanel className="max-h-[640px] overflow-auto p-2.5">
+            {OPS_REPORTS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setOpsReport(r.id)}
+                className={`mb-1.5 w-full rounded-xl border px-3 py-2.5 text-left text-xs font-semibold ${
+                  opsReport === r.id
+                    ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)]"
+                    : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </GlassPanel>
+          <GlassPanel className="p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-lg font-bold text-[var(--hos-ink)]">
+                {OPS_REPORTS.find((r) => r.id === opsReport)?.label ?? opsReport}
+              </h2>
+              <Badge tone="muted">Postgres</Badge>
+            </div>
+            <p className="mt-1 text-xs text-[var(--hos-ink-3)]">
+              {from} → {to}
+            </p>
+            {opsError ? (
+              <p className="mt-3 text-xs text-[var(--hos-danger)]">{opsError}</p>
+            ) : opsRows.length === 0 ? (
+              <p className="mt-3 text-xs text-[var(--hos-ink-3)]">No rows for this period.</p>
+            ) : (
+              <div className="mt-4 overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
+                      {Object.keys(opsRows[0] ?? {}).map((k) => (
+                        <th key={k} className="px-3 py-2 font-semibold">
+                          {k}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {opsRows.map((row, i) => (
+                      <tr key={i} className="border-b border-[var(--hos-line)]">
+                        {Object.keys(opsRows[0] ?? {}).map((k) => (
+                          <td key={k} className="px-3 py-2 font-medium text-[var(--hos-ink)]">
+                            {String(row[k] ?? "")}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </GlassPanel>
+        </div>
       ) : null}
 
       {studio === "drc" ? (
@@ -179,7 +340,7 @@ export function ReportsPage() {
               onClick={() => setSelectedReport(r.id)}
               className={`mb-1.5 w-full rounded-xl border px-3 py-2.5 text-left ${
                 selectedReport === r.id
-                  ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.1)]"
+                  ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)]"
                   : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
               }`}
             >

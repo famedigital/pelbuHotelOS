@@ -1,0 +1,43 @@
+---
+description: Hotel OS Coolify droplet deploy speed, Docker prune, and database care
+alwaysApply: true
+---
+
+# Hotel OS droplet care (Coolify)
+
+## Sizing truth
+
+- One DigitalOcean droplet runs **Coolify + self-hosted Supabase (`supabase-envoy`) + `hos-v2-desk` + `hos-v2-api` + `hos-v2-web`**.
+- **Production desk/API** = `v2/` (`hos-v2-desk` Vite SPA + `hos-v2-api` Fastify). Archive `v1/web/` is not the ship path. See `hos-v2-production.mdc`.
+- On a modest droplet (e.g. 4 vCPU / ~8 GiB RAM), full Docker/Nixpacks rebuilds taking **5–10 min** are normal — not a hang.
+- If a GitHub push does not auto-queue Coolify (flaky webhook), trigger the deploy explicitly or use the project's tarball/SSH workflow.
+
+## Deploy rules for agents
+
+- Prefer **normal** redeploy (reuse Docker build cache). Use force-rebuild only when native deps, base image, or lockfile resolution failed.
+- Do not treat 8–10 min as failure while status is `in_progress` and build logs keep moving (`tsc`, Vite bundle, exporting layers).
+- After deploy, verify Coolify's deployment queue shows `finished` for the expected commit and health-check `hos-v2-api` and `hos-v2-desk`.
+- **Same-droplet DB speed:** `hos-v2-api` should reach `supabase-envoy` over the internal Docker compose network rather than routing through the public SSL endpoint. Browsers stay on the public HTTPS URL. Never use `service_role` for ordinary reads that a staff-scoped client can perform.
+
+## Maintenance (safe)
+
+Run on the droplet when disk or build cache grows large (or after a force rebuild):
+
+```bash
+# SAFE — never prune volumes (-v) or wipe running Supabase data
+docker builder prune -af
+docker image prune -af
+docker container prune -f
+docker system df
+df -h /
+```
+
+- Large build cache is usually leftover BuildKit layers; pruning it is safe (the next build will just warm the cache once).
+- Keep droplet **swap** enabled (e.g. ~4G) so builds do not OOM. Do not disable it.
+- Reclaimable images and stopped containers are safe to prune; **volumes are never safe to prune**.
+
+## Do not
+
+- Run `docker system prune --volumes` or delete `supabase-envoy` volume mounts.
+- Resize or `db reset` live Coolify Postgres from an agent.
+- Assume Vercel, Fluid, or 10s serverless function limits apply here.

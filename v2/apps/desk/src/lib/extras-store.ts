@@ -12,18 +12,24 @@ import {
   allocateFolioNo,
   allocateInvoiceNo,
   allocatePsbnNo,
+  allocateReceiptNo,
   peekNextFolioNo,
   peekNextInvoiceNo,
   peekNextPsbnNo,
 } from "./doc-numbers";
+import { commandIdempotencyKey, isApiUuid, syncIssueFiscalDocRemote } from "./fo-remote";
 export type FiscalDoc = {
   id: string;
-  kind: "PSBN" | "INV";
+  kind: "PSBN" | "INV" | "RCP";
   docNo: string;
   party: string;
   partyType: "guest" | "agent";
+  /** Sealed taxable amount — immutable after issue. */
   amount: number;
-  status: "issued" | "void" | "paid";
+  /** Lifecycle (RRCO): never use paid here. */
+  status: "issued" | "void" | "superseded";
+  /** Collection state — independent of GST sales. */
+  settlementStatus: "unpaid" | "partial" | "paid";
   at: string;
   /** Lead guest / group when billed to agent city ledger. */
   guestName?: string;
@@ -31,7 +37,21 @@ export type FiscalDoc = {
   stayRef?: string;
   /** Stay id when issued from StayHub. */
   stayId?: string;
+  folioId?: string;
+  rcpDocNo?: string;
+  externalRef?: string;
+  tender?: string;
+  voidReason?: string;
 };
+
+/** Paid for AR / UI badges (settlement, not lifecycle). */
+export function fiscalIsPaid(d: FiscalDoc): boolean {
+  return d.settlementStatus === "paid";
+}
+
+export function fiscalIsVoid(d: FiscalDoc): boolean {
+  return d.status === "void" || d.status === "superseded";
+}
 
 export type TillShift = {
   id: string;
@@ -171,14 +191,35 @@ type ExtrasState = {
   /**
    * Desk-explicit tax invoice for a stay. Complementary / no-bill blocked.
    * Uses PSBN for agent city ledger, INV for walk-in / direct guest.
+   * Gapless sequence via finance.issueFiscalDoc when API/Postgres bound.
    */
-  issueStayTaxInvoice: (stayId: string) =>
+  issueStayTaxInvoice: (
+    stayId: string,
+  ) => Promise<
     | {
         ok: true;
         doc: FiscalDoc;
       }
-    | { ok: false; error: string };
+    | { ok: false; error: string }
+  >;
+  /** @deprecated Prefer settleFiscalWithReceipt — naked paid flip is not RRCO-safe. */
   markFiscalPaid: (id: string) => { ok: true } | { ok: false; error: string };
+  settleFiscalWithReceipt: (input: {
+    id: string;
+    tender: "cash" | "card" | "mbob" | "bank" | "agent_credit" | "rma_qr";
+    externalRef?: string;
+    amount?: number;
+  }) =>
+    | { ok: true; doc: FiscalDoc; rcpDocNo: string }
+    | { ok: false; error: string };
+  voidFiscalDoc: (
+    id: string,
+    reason: string,
+  ) => { ok: true; doc: FiscalDoc } | { ok: false; error: string };
+  reissueFiscalDoc: (
+    id: string,
+    reason: string,
+  ) => { ok: true; doc: FiscalDoc; priorDocNo: string } | { ok: false; error: string };
   peekGaplessDocNo: (kind: "PSBN" | "INV" | "FN") => string;
   closeTillShift: (counted: number) => TillShift;
   matchDeposit: (amount: number, ref: string, shiftId: string) => void;
@@ -248,6 +289,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "guest",
       amount: 28500,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date().toISOString(),
       guestName: "Jean-Pierre Dubois",
       stayRef: "PS-2026-1401",
@@ -260,6 +302,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "agent",
       amount: 168000,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date(Date.now() - 12 * 86400000).toISOString(),
       guestName: "Yangphel Autumn Cultural · group",
       stayRef: "GRP-YAP-104",
@@ -271,7 +314,8 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       party: "Yangphel Adventure Travel",
       partyType: "agent",
       amount: 92400,
-      status: "paid",
+      status: "issued",
+      settlementStatus: "paid",
       at: new Date(Date.now() - 28 * 86400000).toISOString(),
       guestName: "Sophie Laurent party",
       stayRef: "PS-2026-1188",
@@ -284,6 +328,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "agent",
       amount: 45600,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date(Date.now() - 45 * 86400000).toISOString(),
       guestName: "Marcus Weber · FIT",
       stayRef: "PS-2026-1092",
@@ -295,7 +340,8 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       party: "Yangphel Adventure Travel",
       partyType: "agent",
       amount: 18600,
-      status: "paid",
+      status: "issued",
+      settlementStatus: "paid",
       at: new Date(Date.now() - 5 * 86400000).toISOString(),
       guestName: "Henri Martin",
       stayRef: "PS-2026-1320",
@@ -308,6 +354,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "agent",
       amount: 71200,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date(Date.now() - 62 * 86400000).toISOString(),
       guestName: "Autumn trek · 4 rooms",
       stayRef: "GRP-YAP-091",
@@ -320,6 +367,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "agent",
       amount: 33800,
       status: "void",
+      settlementStatus: "unpaid",
       at: new Date(Date.now() - 70 * 86400000).toISOString(),
       guestName: "Cancelled hold · Dubois",
       stayRef: "PS-2026-1011",
@@ -332,6 +380,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "agent",
       amount: 125000,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date(Date.now() - 8 * 86400000).toISOString(),
       guestName: "Druk Asia Heritage Circuit",
       stayRef: "GRP-DA-44",
@@ -343,7 +392,8 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       party: "Druk Asia Tours & Treks",
       partyType: "agent",
       amount: 54200,
-      status: "paid",
+      status: "issued",
+      settlementStatus: "paid",
       at: new Date(Date.now() - 33 * 86400000).toISOString(),
       guestName: "Tokyo FIT · 2N",
       stayRef: "PS-2026-1204",
@@ -356,6 +406,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType: "agent",
       amount: 42000,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date(Date.now() - 3 * 86400000).toISOString(),
       guestName: "Blue Poppy weekend",
       stayRef: "GRP-BP-12",
@@ -555,15 +606,100 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
   peekGaplessDocNo: (kind) => peekGaplessDocNoExternal(kind),
 
   markFiscalPaid: (id) => {
+    const res = get().settleFiscalWithReceipt({
+      id,
+      tender: "cash",
+      externalRef: "desk-mark-paid",
+    });
+    return res.ok ? { ok: true } : { ok: false, error: res.error };
+  },
+
+  settleFiscalWithReceipt: ({ id, tender, externalRef, amount }) => {
     const hit = get().fiscalDocs.find((d) => d.id === id);
     if (!hit) return { ok: false, error: "FISCAL_DOC_NOT_FOUND" };
-    if (hit.status === "void") return { ok: false, error: "VOID_DOC_CANNOT_BE_PAID" };
+    if (hit.status !== "issued") {
+      return { ok: false, error: "ONLY_ISSUED_DOCS_CAN_BE_SETTLED" };
+    }
+    if (hit.kind === "RCP") return { ok: false, error: "NOT_A_TAX_INVOICE" };
+    const pay = Math.round((amount ?? hit.amount) * 100) / 100;
+    if (!(pay > 0) || pay > hit.amount + 0.009) {
+      return { ok: false, error: "PAYMENT_AMOUNT_INVALID" };
+    }
+    const rcpDocNo = allocateReceiptNo();
+    const fullyPaid = pay >= hit.amount - 0.009;
+    const updated: FiscalDoc = {
+      ...hit,
+      amount: hit.amount,
+      settlementStatus: fullyPaid ? "paid" : "partial",
+      rcpDocNo,
+      externalRef: externalRef?.trim() || hit.externalRef,
+      tender,
+    };
+    const rcp: FiscalDoc = {
+      id: crypto.randomUUID(),
+      kind: "RCP",
+      docNo: rcpDocNo,
+      party: hit.party,
+      partyType: hit.partyType,
+      amount: pay,
+      status: "issued",
+      settlementStatus: "paid",
+      at: new Date().toISOString(),
+      guestName: hit.guestName,
+      stayRef: hit.stayRef,
+      stayId: hit.stayId,
+      tender,
+      externalRef: externalRef?.trim() || undefined,
+    };
+    set((s) => ({
+      fiscalDocs: [rcp, ...s.fiscalDocs.map((d) => (d.id === id ? updated : d))],
+    }));
+    return { ok: true, doc: updated, rcpDocNo };
+  },
+
+  voidFiscalDoc: (id, reason) => {
+    const hit = get().fiscalDocs.find((d) => d.id === id);
+    if (!hit) return { ok: false, error: "FISCAL_DOC_NOT_FOUND" };
+    if (hit.status !== "issued") {
+      return { ok: false, error: "ONLY_ISSUED_DOCS_CAN_BE_VOIDED" };
+    }
+    if (hit.kind === "RCP") return { ok: false, error: "CANNOT_VOID_RECEIPT" };
+    const trimmed = reason.trim();
+    if (trimmed.length < 2) return { ok: false, error: "VOID_REASON_REQUIRED" };
+    const updated: FiscalDoc = {
+      ...hit,
+      status: "void",
+      voidReason: trimmed,
+      amount: hit.amount,
+    };
+    set((s) => ({
+      fiscalDocs: s.fiscalDocs.map((d) => (d.id === id ? updated : d)),
+    }));
+    return { ok: true, doc: updated };
+  },
+
+  reissueFiscalDoc: (id, reason) => {
+    const voided = get().voidFiscalDoc(id, reason);
+    if (!voided.ok) return voided;
+    const prior = voided.doc;
+    const kind = prior.kind === "PSBN" ? ("PSBN" as const) : ("INV" as const);
+    const doc = get().issueFiscal({
+      kind,
+      party: prior.party,
+      partyType: prior.partyType,
+      amount: prior.amount,
+      guestName: prior.guestName,
+      stayRef: prior.stayRef,
+      stayId: prior.stayId,
+    });
     set((s) => ({
       fiscalDocs: s.fiscalDocs.map((d) =>
-        d.id === id ? { ...d, status: "paid" as const } : d,
+        d.id === id
+          ? { ...d, status: "superseded" as const, voidReason: reason.trim() }
+          : d,
       ),
     }));
-    return { ok: true };
+    return { ok: true, doc, priorDocNo: prior.docNo };
   },
 
   issueFiscal: ({
@@ -584,6 +720,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       partyType,
       amount,
       status: "issued",
+      settlementStatus: "unpaid",
       at: new Date().toISOString(),
       guestName,
       stayRef,
@@ -593,7 +730,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
     return doc;
   },
 
-  issueStayTaxInvoice: (stayId) => {
+  issueStayTaxInvoice: async (stayId) => {
     const fo = useFrontOfficeStore.getState();
     const stay = fo.stays.find((s) => s.id === stayId);
     if (!stay) return { ok: false, error: "Stay not found" };
@@ -603,14 +740,15 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
     const existing = get().fiscalDocs.find(
       (d) =>
         d.stayId === stayId &&
-        d.status !== "void" &&
+        d.status === "issued" &&
         (d.kind === "INV" || d.kind === "PSBN"),
     );
     if (existing) {
+      const taxKind = existing.kind === "PSBN" ? ("PSBN" as const) : ("INV" as const);
       const linked = fo.attachTaxInvoice(stayId, {
         id: existing.id,
         docNo: existing.docNo,
-        kind: existing.kind,
+        kind: taxKind,
         at: existing.at,
       });
       if (!linked.ok) return linked;
@@ -631,19 +769,62 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
     const party = agentBill
       ? stay.agencyName!.trim()
       : stay.guestName.trim();
-    const doc = get().issueFiscal({
+    const partyType = agentBill ? ("agent" as const) : ("guest" as const);
+    const folioId =
+      partyType === "agent" && isApiUuid(stay.apiAgencyFolioId)
+        ? stay.apiAgencyFolioId
+        : stay.apiFolioId;
+    if (!isApiUuid(folioId)) {
+      return {
+        ok: false,
+        error: "Folio not synced to API — cannot issue gapless tax invoice",
+      };
+    }
+
+    const remote = await syncIssueFiscalDocRemote({
+      folioId,
       kind,
-      party,
-      partyType: agentBill ? "agent" : "guest",
       amount,
+      party,
+      partyType,
+      guestName: stay.guestName,
+      stayRef: stay.confirmationNo,
+      bookingId: isApiUuid(stay.apiBookingId) ? stay.apiBookingId : undefined,
+      settlementStatus: totals.balance <= 0.5 ? "paid" : "unpaid",
+      idempotencyKey: commandIdempotencyKey(
+        "tax-inv",
+        stay.apiBookingId ?? stay.id,
+        kind,
+        String(Math.round(amount * 100)),
+      ),
+    });
+    if (!remote.ok) return { ok: false, error: remote.error };
+
+    const doc: FiscalDoc = {
+      id: remote.data.id,
+      kind: remote.data.kind === "PSBN" ? "PSBN" : "INV",
+      docNo: remote.data.docNo,
+      party,
+      partyType,
+      amount: remote.data.amount,
+      status: "issued",
+      settlementStatus:
+        remote.data.settlementStatus === "paid"
+          ? "paid"
+          : remote.data.settlementStatus === "partial"
+            ? "partial"
+            : "unpaid",
+      at: new Date().toISOString(),
       guestName: stay.guestName,
       stayRef: stay.confirmationNo,
       stayId: stay.id,
-    });
+      folioId,
+    };
+    set((s) => ({ fiscalDocs: [doc, ...s.fiscalDocs] }));
     const linked = fo.attachTaxInvoice(stayId, {
       id: doc.id,
       docNo: doc.docNo,
-      kind: doc.kind,
+      kind,
       at: doc.at,
     });
     if (!linked.ok) return linked;
@@ -699,39 +880,14 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
   },
 
   forceChannelPush: async () => {
-    const at = new Date().toLocaleTimeString();
-    set((s) => ({
-      lastForcePush: at,
-      channelConns: s.channelConns.map((c) => ({
-        ...c,
-        status: "connected" as const,
-        lastPush: "just now",
-      })),
-      lastChannelPushStatus: "queued" as const,
-    }));
-    const { newIdempotencyKey, runCommand } = await import("./api");
-    const { ROOM_TYPE_IDS } = await import("./fo-remote");
-    const remote = await runCommand<{
-      channelBookingId: string;
-      bookingId: string;
-      folioId?: string;
-    }>("channel.acceptBooking", {
-      channelBookingId: crypto.randomUUID(),
-      guestName: `Channel · demo ${at}`,
-      roomTypeId: ROOM_TYPE_IDS.deluxe_twin,
-      idempotencyKey: newIdempotencyKey(),
-    });
     set({
-      lastChannelPushStatus: remote.ok ? "accepted" : "failed",
-      lastChannelPushError: remote.ok ? null : remote.error,
+      lastChannelPushStatus: "failed",
+      lastChannelPushError: "Channex / OTA channel manager sync is not connected yet.",
     });
-    if (!remote.ok) {
-      return { ok: false as const, error: remote.error };
-    }
-    void import("./front-office-store").then(({ useFrontOfficeStore }) => {
-      void useFrontOfficeStore.getState().hydrateFromApi();
-    });
-    return { ok: true as const, bookingId: remote.data.bookingId };
+    return {
+      ok: false as const,
+      error: "Channex / OTA channel manager sync is not connected yet.",
+    };
   },
 
   setStopSell: (v) => set({ stopSell: v }),
@@ -915,14 +1071,14 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
     const fo = useFrontOfficeStore.getState();
     const lower = q.toLowerCase();
     let a = "I can help with arrivals, balances, groups, and rooms. Try a more specific desk question.";
-    if (lower.includes("unassigned") || lower.includes("yangphel")) {
+    if (lower.includes("unassigned")) {
       const list = fo.stays
         .filter((s) => !s.roomId && ["confirmed", "held"].includes(s.status))
         .map((s) => `${s.confirmationNo} · ${s.guestName} · ${s.typeCode}`)
         .join("\n");
       a = list
         ? `Unassigned arrivals:\n${list}`
-        : "No unassigned near-term arrivals. Yangphel rooms are assigned.";
+        : "No unassigned near-term arrivals.";
     } else if (lower.includes("balance") || lower.includes("folio")) {
       const open = fo.stays
         .filter((s) => s.status === "checked_in" && folioBalance(s) > 0)
@@ -932,9 +1088,8 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
     } else if (lower.includes("dirty") || lower.includes("housekeep")) {
       const dirty = fo.rooms.filter((r) => r.hkStatus === "dirty").map((r) => r.number);
       a = dirty.length ? `Dirty rooms: ${dirty.join(", ")}` : "No dirty rooms.";
-    } else if (lower.includes("review") || lower.includes("apology")) {
-      a =
-        "Draft apology:\n\nKuzuzangpo — thank you for sharing your experience. We sincerely regret the inconvenience with your stay. Our Front Office Manager will call today to make this right, including a complimentary MAP dinner for your next visit.\n\nWith respect,\nDemo Hotel";
+    } else {
+      a = "Live LLM assistant is not connected yet. Local desk queries supported: unassigned arrivals, open folio balances, dirty rooms.";
     }
     set((s) => ({
       aiLog: [{ id: crypto.randomUUID(), q, a, at: new Date().toISOString() }, ...s.aiLog].slice(0, 20),

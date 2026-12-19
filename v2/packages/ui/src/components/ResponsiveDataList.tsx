@@ -58,7 +58,7 @@ export function ResponsiveDataList<T>({
               onClick={() => onRowClick?.(row.original)}
               className={cn(
                 "hos-glass-card hos-btn-tactile flex min-h-[48px] w-full flex-col gap-1 p-3 text-left",
-                onRowClick && "active:bg-[rgba(59,130,246,0.08)]",
+                onRowClick && "active:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]",
               )}
             >
               {renderCard ? (

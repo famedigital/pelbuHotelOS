@@ -185,7 +185,7 @@ export function SocialClipsStudio() {
             onClick={() => setTool(t.id)}
             className={`hos-btn-tactile rounded-xl border px-3 py-2 text-left text-xs transition ${
               tool === t.id
-                ? "border-[var(--hos-primary)] bg-[rgba(37,99,235,0.1)] text-[var(--hos-ink)]"
+                ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] text-[var(--hos-ink)]"
                 : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
             }`}
           >

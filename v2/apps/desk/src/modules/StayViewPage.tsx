@@ -68,6 +68,7 @@ import {
 import { deskCan } from "../lib/desk-auth";
 import { isApiUuid } from "../lib/fo-remote";
 import { rateCardById, useCommercialStore } from "../lib/commercial-store";
+import { useSettingsStore } from "../lib/settings-store";
 
 const GROUP_MEALS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
 
@@ -207,7 +208,7 @@ function UnassignedChip({
         </Button>
         <button
           type="button"
-          className="inline-flex min-h-8 cursor-grab items-center rounded-full border border-dashed border-[rgba(37,99,235,0.4)] bg-[rgba(37,99,235,0.06)] px-2.5 text-[11px] font-semibold text-[var(--hos-primary)] active:cursor-grabbing"
+          className="inline-flex min-h-8 cursor-grab items-center rounded-full border border-dashed border-[color-mix(in_srgb,var(--hos-primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)] px-2.5 text-[11px] font-semibold text-[var(--hos-primary)] active:cursor-grabbing"
           {...listeners}
           {...attributes}
         >
@@ -239,9 +240,9 @@ function RoomLabelCell({
       className={[
         "sticky left-0 z-[2] flex items-center gap-2 border-b border-r border-[var(--hos-line)] bg-[#f8fafc] px-2.5 text-left dark:bg-[#0f1623]",
         "transition-[background-color,box-shadow,transform] duration-150 ease-out",
-        "hover:bg-[rgba(37,99,235,0.1)] hover:shadow-[inset_3px_0_0_0_var(--hos-primary)]",
+        "hover:bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] hover:shadow-[inset_3px_0_0_0_var(--hos-primary)]",
         "active:scale-[0.99]",
-        isOver ? "bg-[rgba(37,99,235,0.14)] ring-2 ring-inset ring-[var(--hos-primary)]" : "",
+        isOver ? "bg-[color-mix(in_srgb,var(--hos-primary)_14%,transparent)] ring-2 ring-inset ring-[var(--hos-primary)]" : "",
       ].join(" ")}
       style={{ width: LABEL_W, minHeight: ROW_H }}
     >
@@ -304,12 +305,12 @@ function EmptyCell({
         weekend
           ? "bg-[rgba(15,23,42,0.04)] dark:bg-[rgba(255,255,255,0.03)]"
           : "bg-[var(--hos-cell)]",
-        isTodayCol ? "bg-[rgba(59,130,246,0.07)]" : "",
+        isTodayCol ? "bg-[color-mix(in_srgb,var(--hos-primary)_7%,transparent)]" : "",
         blocked
           ? "cursor-not-allowed bg-[repeating-linear-gradient(-45deg,transparent,transparent_4px,rgba(239,68,68,0.14)_4px,rgba(239,68,68,0.14)_8px)]"
-          : "hover:bg-[rgba(37,99,235,0.12)] hover:shadow-[inset_0_0_0_1px_rgba(37,99,235,0.35)] active:bg-[rgba(37,99,235,0.2)] active:scale-[0.98]",
+          : "hover:bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--hos-primary)_35%,transparent)] active:bg-[color-mix(in_srgb,var(--hos-primary)_20%,transparent)] active:scale-[0.98]",
         isOver || painting
-          ? "!bg-[rgba(37,99,235,0.2)] !shadow-[inset_0_0_0_2px_var(--hos-primary)]"
+          ? "!bg-[color-mix(in_srgb,var(--hos-primary)_20%,transparent)] !shadow-[inset_0_0_0_2px_var(--hos-primary)]"
           : "",
       ].join(" ")}
       style={{ width: CELL_W, minHeight: ROW_H }}
@@ -1675,7 +1676,50 @@ export function StayViewPage() {
           </div>
         ) : null}
 
-        {filteredRooms.length === 0 ? (
+        {rooms.length === 0 ? (
+          <div className="hos-cell flex flex-1 flex-col items-center justify-center gap-3 rounded-xl p-8 text-center">
+            <p className="m-0 text-sm font-medium text-[var(--hos-ink)]">
+              No rooms commissioned
+            </p>
+            <p className="m-0 max-w-sm text-[12px] text-[var(--hos-ink-3)]">
+              This hotel has zero inventory in the API. Build the rack once — rooms persist
+              across redeploys.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button
+                size="sm"
+                className="hos-btn-ink"
+                disabled={!canWriteStayview}
+                onClick={() => {
+                  if (!canWriteStayview) {
+                    toast.error("No StayView write permission");
+                    return;
+                  }
+                  const inv = useFrontOfficeStore.getState().commissionInventory({
+                    floors: 3,
+                    roomTypes: [
+                      { code: "deluxe_queen", name: "Deluxe Queen", count: 2, nightlyNet: 5900 },
+                      { code: "deluxe_king", name: "Deluxe King", count: 2, nightlyNet: 5900 },
+                      { code: "deluxe_twin", name: "Deluxe Twin", count: 8, nightlyNet: 5900 },
+                      { code: "suite", name: "Suite", count: 1, nightlyNet: 14350 },
+                    ],
+                  });
+                  if (!inv.ok) toast.error(inv.error);
+                  else toast.success(`Commissioned ${inv.roomCount} rooms · syncing…`);
+                }}
+              >
+                Build default rack
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => useSettingsStore.getState().openHotelOnboarding()}
+              >
+                Open setup wizard
+              </Button>
+            </div>
+          </div>
+        ) : filteredRooms.length === 0 ? (
           <div className="hos-cell flex flex-1 flex-col items-center justify-center gap-3 rounded-xl p-8 text-center">
             <p className="m-0 text-sm font-medium text-[var(--hos-ink)]">
               Nothing matches this view
@@ -1725,10 +1769,10 @@ export function StayViewPage() {
                     onClick={() => setRackAnchorDate(d)}
                     className={[
                       "flex flex-col items-center justify-center gap-0 border-r border-[var(--hos-line)] px-0.5 py-1 text-center transition-colors duration-150",
-                      "hover:bg-[rgba(37,99,235,0.1)] hover:text-[var(--hos-primary)]",
+                      "hover:bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] hover:text-[var(--hos-primary)]",
                       weekend ? "bg-[rgba(15,23,42,0.05)] dark:bg-[rgba(255,255,255,0.04)]" : "",
                       isToday
-                        ? "bg-[rgba(59,130,246,0.14)] text-[var(--hos-primary)] shadow-[inset_0_0_18px_-6px_rgba(59,130,246,0.5)]"
+                        ? "bg-[color-mix(in_srgb,var(--hos-primary)_14%,transparent)] text-[var(--hos-primary)] shadow-[inset_0_0_18px_-6px_color-mix(in_srgb,var(--hos-primary)_50%,transparent)]"
                         : "text-[var(--hos-ink-3)]",
                     ].join(" ")}
                     style={{ width: CELL_W }}
@@ -1768,7 +1812,7 @@ export function StayViewPage() {
                   return (
                     <div
                       key={`floor-${row.floor}`}
-                      className="absolute left-0 flex items-center bg-[rgba(37,99,235,0.05)] px-3 text-xs font-bold text-[var(--hos-ink-2)]"
+                      className="absolute left-0 flex items-center bg-[color-mix(in_srgb,var(--hos-primary)_5%,transparent)] px-3 text-xs font-bold text-[var(--hos-ink-2)]"
                       style={{
                         top: vRow.start,
                         height: vRow.size,

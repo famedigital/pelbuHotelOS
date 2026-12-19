@@ -13,12 +13,16 @@ import {
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import {
+  Bell,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   CloudOff,
   Contrast,
   KeyRound,
   LogOut,
   Moon,
+  Plus,
   Printer,
   Search,
   Sparkles,
@@ -26,7 +30,7 @@ import {
   Zap,
 } from "lucide-react";
 
-/** Legacy Display theme pack — tuned for 5–9yo FO monitors. */
+/** Display theme pack — brass-day = Levena Warm Stone, midnight-brass = Levena Dark, high-contrast = LCD safe. */
 type DeskTheme = "brass-day" | "high-contrast" | "midnight-brass";
 
 const DESK_THEMES: readonly DeskTheme[] = [
@@ -39,10 +43,9 @@ function migrateDeskTheme(raw: string | null): DeskTheme {
   if (raw === "brass-day" || raw === "high-contrast" || raw === "midnight-brass") {
     return raw;
   }
-  if (raw === "light") return "high-contrast";
+  if (raw === "light") return "brass-day";
   if (raw === "midnight" || raw === "dark") return "midnight-brass";
-  /* Default High Contrast — 5–9yo hotel LCDs wash out Brass Day. */
-  return "high-contrast";
+  return "brass-day";
 }
 
 function nextDeskTheme(theme: DeskTheme): DeskTheme {
@@ -165,6 +168,10 @@ const NightAuditPage = lazy(() =>
   import("../modules/NightAuditPage").then((m) => ({ default: m.NightAuditPage })),
 );
 const PosPage = lazy(() => import("../modules/PosPage").then((m) => ({ default: m.PosPage })));
+const SalesPage = lazy(() => import("../modules/SalesPage").then((m) => ({ default: m.SalesPage })));
+const RestaurantProfilePage = lazy(() =>
+  import("../modules/RestaurantProfilePage").then((m) => ({ default: m.RestaurantProfilePage })),
+);
 const KdsPage = lazy(() => import("../modules/KdsPage").then((m) => ({ default: m.KdsPage })));
 const HousekeepingPage = lazy(() =>
   import("../modules/HousekeepingPage").then((m) => ({ default: m.HousekeepingPage })),
@@ -421,7 +428,12 @@ function ProfileMenuPortal({
   onToggleTheme: () => void;
   onLogoutHotel: () => void;
 }) {
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const [pos, setPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left?: number;
+    right?: number;
+  } | null>(null);
 
   useLayoutEffect(() => {
     if (!open || !anchorRef.current) {
@@ -430,6 +442,13 @@ function ProfileMenuPortal({
     }
     const place = () => {
       const r = anchorRef.current!.getBoundingClientRect();
+      if (r.top > window.innerHeight * 0.55) {
+        setPos({
+          bottom: Math.max(12, window.innerHeight - r.top + 8),
+          left: Math.max(12, r.left),
+        });
+        return;
+      }
       setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
     };
     place();
@@ -471,8 +490,13 @@ function ProfileMenuPortal({
     <div
       role="menu"
       data-hos-profile-panel
-      className="hos-board-chrome fixed z-[200] w-48 overflow-hidden p-1"
-      style={{ top: pos.top, right: pos.right }}
+      className="hos-board-chrome fixed z-[200] w-52 overflow-hidden p-1.5"
+      style={{
+        top: pos.top,
+        bottom: pos.bottom,
+        left: pos.left,
+        right: pos.right,
+      }}
     >
       <button
         type="button"
@@ -604,7 +628,7 @@ export function App() {
   }, [deskStaff?.deskRole, navPro]);
 
   const [theme, setTheme] = useState<DeskTheme>(() => {
-    if (typeof window === "undefined") return "high-contrast";
+    if (typeof window === "undefined") return "brass-day";
     return migrateDeskTheme(localStorage.getItem("hos_theme"));
   });
 
@@ -878,6 +902,20 @@ export function App() {
         onSelect: () => navigate("/menu"),
       },
       {
+        id: "sales",
+        label: "POS sales register",
+        hint: "F&B",
+        group: "F&B",
+        onSelect: () => navigate("/sales"),
+      },
+      {
+        id: "restaurant-profile",
+        label: "Restaurant profile",
+        hint: "Outlet · TPN · printer",
+        group: "F&B",
+        onSelect: () => navigate("/restaurant"),
+      },
+      {
         id: "tables",
         label: "Restaurant tables",
         hint: "Floor · QR",
@@ -1068,7 +1106,30 @@ export function App() {
     navigate("/login", { replace: true });
   }, [navigate, sessionEnd]);
 
-  const railWidth = railCollapsed ? 64 : 210;
+  const railWidth = railCollapsed ? 70 : 228;
+  const activeRouteKey =
+    location.pathname === "/" || location.pathname === "/pin"
+      ? "pin"
+      : location.pathname.replace(/^\//, "").split("/")[0] || "desk";
+  const activeModuleTitle =
+    activeRouteKey === "pin"
+      ? "PIN Gateway"
+      : activeRouteKey === "ecosystem"
+        ? location.pathname.includes("driver")
+          ? "Fleet Marketplace"
+          : "Guide Marketplace"
+        : (TITLE[activeRouteKey] ?? "Desk");
+  const staffDisplayName = deskStaff?.fullName || "Karma";
+  const staffInitials = useMemo(
+    () =>
+      staffDisplayName
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w: string) => w[0]?.toUpperCase() ?? "")
+        .join("") || "KD",
+    [staffDisplayName],
+  );
 
   const isDeskRoute = location.pathname === "/desk";
   const isStayViewRoute = location.pathname === "/stayview";
@@ -1107,343 +1168,84 @@ export function App() {
   return (
     <div
       className={[
-        /* Transparent so GlassShell StillWaterSurface L0 shows through gaps */
-        "grid h-dvh max-w-full overflow-x-hidden overflow-y-hidden bg-transparent",
+        "flex h-dvh w-full max-w-full overflow-hidden bg-[var(--hos-canvas)]",
         isPhone ? "hos-fo-contrast" : "",
-        isChromeLess ? "grid-rows-[1fr]" : "grid-rows-[46px_1fr]",
       ].join(" ")}
     >
-        {isChromeLess ? null : (
-        <header
-          data-tour="header"
-          className="hos-surface-glass z-10 flex h-[46px] max-w-full shrink-0 items-center overflow-x-hidden overflow-y-visible px-3"
+      {/* —— Levena Floating Rounded Desktop/Tablet Sidebar —— */}
+      {isChromeLess ? null : (
+        <aside
+          style={{ width: railWidth }}
+          className="levena-sidebar m-3 mr-0 hidden shrink-0 flex-col overflow-hidden transition-[width] duration-200 md:flex"
+          aria-label="Desk navigation container"
         >
-          {/* Phone sticky top bar — keep under 390px (till + 2×48 controls fit) */}
-          <div className="flex w-full min-w-0 items-center gap-1.5 md:hidden">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <InnoraLogo
-                size="xs"
-                variant="sovereign"
-                showText={false}
-                animated={false}
-                className="shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1">
-                  <strong className="truncate text-[13px] font-bold tracking-tight text-[var(--hos-ink)]">
-                    {hotelName}
-                  </strong>
-                  <span className="hidden shrink-0 font-mono text-[10px] font-bold tracking-tight text-[var(--hos-brass)] min-[360px]:inline">
-                    {"★".repeat(Math.max(1, Math.min(5, dotStars)))}
-                  </span>
-                </div>
-                <p className="m-0 truncate font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
-                  {bizLabel}
-                </p>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                className="hos-btn-primary inline-flex size-9 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl"
-                data-tour="fast-book"
-                onClick={() => openFastBook()}
-                aria-label="Fast Book"
-                title="Fast Book"
-              >
-                <Zap className="size-4" strokeWidth={2.25} />
-              </button>
-              <div
-                className="hos-cell flex max-w-[6.5rem] items-center gap-1 rounded-full px-2 py-1 text-[10px]"
-                data-glow="emerald"
-              >
-                <LedBeacon tone="emerald" />
-                <CurrencyCell
-                  amount={tillBalance}
-                  showCents={false}
-                  className="truncate text-[11px] text-[var(--hos-ink)]"
-                />
-              </div>
-              <button
-                type="button"
-                className="hos-btn-tactile inline-flex size-9 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--hos-glass-border)] bg-[var(--hos-surface)]"
-                onClick={() => setPaletteOpen(true)}
-                aria-label="Search"
-              >
-                <Search className="size-4" strokeWidth={1.75} />
-              </button>
-              <div className="relative" data-hos-profile-menu>
-                <button
-                  ref={isPhone ? profileAnchorRef : undefined}
-                  type="button"
-                  onClick={() => setProfileOpen((v) => !v)}
-                  className="hos-btn-tactile flex size-9 min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--hos-glass-border)] bg-[var(--hos-surface)]"
-                  title="Staff menu"
-                  aria-label="Staff menu"
-                  aria-expanded={profileOpen}
-                  aria-haspopup="menu"
-                >
-                  <span className="hos-btn-primary flex size-6 items-center justify-center rounded-full text-[10px] font-semibold text-white">
-                    KD
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Tablet / desktop chrome */}
-          <div className="hidden w-full min-w-0 items-center gap-2 md:flex">
-            <div className="flex min-w-0 shrink-0 items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="hos-btn-tactile !h-8 !min-h-8 !px-2"
-                aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                onClick={() => setRailCollapsed((v) => !v)}
-              >
-                {railCollapsed ? "»" : "«"}
-              </Button>
-              <button
-                type="button"
-                className="hos-btn-tactile flex min-w-0 items-center gap-2 rounded-lg text-left"
-                onClick={() => setPrintOpen(true)}
-                title="innorahotel.com · Sovereign Desk"
-                aria-label="innorahotel.com · Sovereign Desk"
-              >
+          <div
+            className={[
+              "flex shrink-0 items-center gap-2.5 border-b border-[var(--hos-line)] px-3 py-3",
+              railCollapsed ? "justify-center" : "justify-between",
+            ].join(" ")}
+          >
+            <button
+              type="button"
+              className="flex min-w-0 items-center gap-2.5 text-left"
+              onClick={() => navigate("/desk")}
+              title={`${hotelName} · Sovereign Desk`}
+              aria-label={`${hotelName} · Sovereign Desk`}
+            >
+              <span className="levena-logo-badge">
                 <InnoraLogo
                   size="xs"
                   variant="sovereign"
                   showText={false}
                   animated={false}
-                  className="shrink-0"
                 />
-                <div className="min-w-0 max-w-[140px] lg:max-w-none">
-                  <div className="flex items-center gap-1.5">
-                    <strong className="truncate text-[14px] font-bold tracking-tight text-[var(--hos-ink)]">
+              </span>
+              {!railCollapsed ? (
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <strong className="truncate text-[14px] font-semibold tracking-tight text-[var(--hos-ink)]">
                       {hotelName}
                     </strong>
-                    <span className="hidden font-mono text-[10px] tracking-tight text-[var(--hos-brass)] xl:inline">
+                    <span className="hidden font-mono text-[9.5px] text-[var(--hos-accent-text,var(--hos-brass))] xl:inline">
                       {"★".repeat(Math.max(1, Math.min(5, dotStars)))}
                     </span>
                   </div>
-                  <p className="m-0 hidden truncate text-[10px] text-[var(--hos-ink-3)] lg:block font-mono">
-                    {hotelInitial || "PS"} · desk.innorahotel.com
+                  <p className="m-0 truncate font-mono text-[10px] font-medium text-[var(--hos-ink-3)]">
+                    {hotelInitial || "PS"} · Hotel OS
                   </p>
                 </div>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              data-tour="search"
-              onClick={() => setPaletteOpen(true)}
-              className="no-print mx-auto flex min-w-0 w-full max-w-[200px] flex-1 items-center gap-2 rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-left text-[12px] text-[var(--hos-ink-3)] shadow-[var(--hos-card-shadow)] transition-[box-shadow,border-color] hover:border-[color-mix(in_srgb,var(--hos-primary)_35%,var(--hos-line))] hover:shadow-[var(--hos-elevated-shadow)] lg:max-w-[320px] lg:px-3.5 lg:py-2 lg:text-[13px]"
-            >
-              <Search className="size-3 shrink-0 text-[var(--hos-primary)]" strokeWidth={1.75} />
-              <span className="truncate">Search reservation, guest, room #</span>
-              <KeycapBadge keys="⌘K" className="ml-auto hidden lg:inline-flex" />
+              ) : null}
             </button>
 
-            <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              <span className="hos-glass-card hidden items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--hos-ink-2)] lg:inline-flex">
-                <CalendarDays className="size-3 text-[var(--hos-primary)]" strokeWidth={1.75} />
-                <span className="font-mono tabular-nums tracking-tight">{bizLabel}</span>
-                <span className="text-[var(--hos-ink-3)]">· S1</span>
-              </span>
-
+            {!railCollapsed ? (
               <button
                 type="button"
-                onClick={() => navigate("/night-audit")}
-                className={[
-                  "hidden items-center gap-1.5 rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-[11px] font-medium text-[var(--hos-ink-2)] md:inline-flex",
-                  auditReady.blockers > 0 && auditReady.score < 50
-                    ? "!border-[color-mix(in_srgb,var(--hos-ruby)_40%,transparent)] !text-[var(--hos-ruby)]"
-                    : "",
-                ].join(" ")}
-                title="Night audit readiness"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[var(--hos-ink-3)] transition-colors hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]"
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                onClick={() => setRailCollapsed(true)}
               >
-                <span className="hidden lg:inline">Audit</span>
-                <span className="font-mono font-semibold tabular-nums text-[var(--hos-ink)]">
-                  {auditReady.score}%
-                </span>
+                <ChevronLeft className="size-4" strokeWidth={2} />
               </button>
-
-              {offlineSnap.pending > 0 || !offlineSnap.online ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void flushOfflineBuffer(runCommandRaw).then((r) => {
-                      toast.message(
-                        r.flushed
-                          ? `Flushed ${r.flushed}`
-                          : offlineSnap.online
-                            ? "Queue idle"
-                            : "Still offline",
-                        {
-                          description: `${offlineSnap.pending} pending · idempotent replay`,
-                        },
-                      );
-                    });
-                  }}
-                  className="hos-glass-card inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[var(--hos-brass-ink)]"
-                  title="Offline command buffer"
-                >
-                  <CloudOff className="size-3" strokeWidth={2} />
-                  <span className="font-mono tabular-nums">
-                    {offlineSnap.syncing ? "…" : offlineSnap.pending}
-                  </span>
-                </button>
-              ) : null}
-
-              <div
-                className="hos-glass-card flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px]"
-                data-glow={
-                  liveSnap.status === "live"
-                    ? "emerald"
-                    : liveSnap.status === "offline"
-                      ? "ruby"
-                      : "amber"
-                }
-                title={
-                  liveSnap.lastError
-                    ? `Live sync · ${liveSnap.lastError}`
-                    : `Live sync · ${liveSnap.mode} · cursor ${liveSnap.cursor}`
-                }
-              >
-                <LedBeacon
-                  tone={
-                    liveSnap.status === "live"
-                      ? "emerald"
-                      : liveSnap.status === "offline"
-                        ? "ruby"
-                        : "brass"
-                  }
-                  pulse={liveSnap.status !== "offline"}
-                />
-                <span className="hidden font-medium text-[var(--hos-ink-3)] lg:inline">
-                  {liveSnap.status === "live"
-                    ? "Live"
-                    : liveSnap.status === "poll"
-                      ? "Poll"
-                      : liveSnap.status === "connecting"
-                        ? "Sync"
-                        : liveSnap.status === "offline"
-                          ? "Offline"
-                          : "Till"}
-                </span>
-                <CurrencyCell
-                  amount={tillBalance}
-                  showCents
-                  className="text-[11px] text-[var(--hos-ink)]"
-                />
-              </div>
-
-              <button
-                type="button"
-                className="hos-btn-tactile no-print hidden size-8 items-center justify-center rounded-lg border border-[var(--hos-glass-border)] bg-[var(--hos-surface)] sm:inline-flex"
-                onClick={() => setDispatcherOpen(true)}
-                aria-label="Action dispatcher"
-                title="Action Dispatcher ⌘J"
-              >
-                <Sparkles className="size-3.5" strokeWidth={1.75} />
-              </button>
-
-              <button
-                type="button"
-                className="hos-btn-tactile no-print inline-flex size-8 items-center justify-center rounded-lg border border-[var(--hos-glass-border)] bg-[var(--hos-surface)]"
-                onClick={() => setPrintOpen(true)}
-                aria-label="Print passes"
-              >
-                <Printer className="size-3.5" strokeWidth={1.75} />
-              </button>
-
-              <Button
-                size="sm"
-                magnetic
-                data-tour="fast-book"
-                onClick={() => openFastBook()}
-                aria-label="Fast Book"
-                className="hos-btn-gemini hos-btn-spring !h-9 !min-h-9 gap-1.5 !rounded-full !px-4 text-[13px] font-medium"
-              >
-                <Zap className="size-3.5 lg:hidden" strokeWidth={2} />
-                <span className="hidden lg:inline">Fast Book</span>
-                <KeycapBadge
-                  keys="⌘B"
-                  className="hidden border-white/25 bg-white/12 text-white lg:inline"
-                />
-              </Button>
-
-              <div
-                role="group"
-                aria-label="Display theme"
-                className="hos-btn-tactile inline-flex h-8 items-center rounded-full border border-[var(--hos-glass-border)] bg-[var(--hos-surface)] p-0.5"
-                title={deskThemeTitle(theme)}
-              >
-                {(
-                  [
-                    { id: "brass-day" as const, label: "Day", Icon: Sun },
-                    { id: "high-contrast" as const, label: "HC", Icon: Contrast },
-                    { id: "midnight-brass" as const, label: "Night", Icon: Moon },
-                  ] as const
-                ).map(({ id, label, Icon }) => {
-                  const active = theme === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => selectTheme(id)}
-                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold uppercase tracking-[0.04em] transition ${
-                        active
-                          ? "bg-[var(--hos-primary)] text-[var(--hos-paper)] shadow-[var(--hos-primary-glow)]"
-                          : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
-                      }`}
-                      aria-pressed={active}
-                      aria-label={deskThemeTitle(id)}
-                      title={deskThemeTitle(id)}
-                    >
-                      <Icon className="size-3" strokeWidth={1.75} />
-                      <span className="hidden xl:inline">{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="relative" data-hos-profile-menu>
-                <button
-                  ref={!isPhone ? profileAnchorRef : undefined}
-                  type="button"
-                  onClick={() => setProfileOpen((v) => !v)}
-                  className="hos-btn-tactile flex items-center gap-1 rounded-full border border-[var(--hos-glass-border)] bg-[var(--hos-surface)] py-0.5 pl-0.5 pr-1.5 text-[10px] font-semibold text-[var(--hos-ink-2)]"
-                  title="Staff menu"
-                  aria-label="Staff menu"
-                  aria-expanded={profileOpen}
-                  aria-haspopup="menu"
-                >
-                  <span className="hos-btn-primary flex size-5 items-center justify-center rounded-full text-[9px] font-bold text-white">
-                    KD
-                  </span>
-                  <span className="hidden lg:inline">Karma</span>
-                </button>
-              </div>
-            </div>
+            ) : null}
           </div>
-        </header>
-        )}
-        <ProfileMenuPortal
-          open={profileOpen}
-          anchorRef={profileAnchorRef}
-          theme={theme}
-          onClose={closeProfile}
-          onSwitchStaff={onProfileSwitchStaff}
-          onToggleTheme={onProfileToggleTheme}
-          onLogoutHotel={onProfileLogoutHotel}
-        />
 
-        <div className="flex min-h-0 min-w-0 overflow-hidden">
-          {isChromeLess ? null : (
+          {railCollapsed ? (
+            <div className="flex justify-center border-b border-[var(--hos-line)] py-1.5">
+              <button
+                type="button"
+                className="inline-flex size-7 items-center justify-center rounded-lg text-[var(--hos-ink-3)] transition-colors hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                onClick={() => setRailCollapsed(false)}
+              >
+                <ChevronRight className="size-4" strokeWidth={2} />
+              </button>
+            </div>
+          ) : null}
+
           <nav
-            style={{ width: railWidth }}
-            className="hos-glass hos-scrollbar-slim hidden h-full shrink-0 overflow-y-auto border-b-0 border-l-0 border-t-0 p-2 md:flex md:flex-col"
+            className="hos-scrollbar-slim flex-1 overflow-y-auto px-2.5 py-2.5"
             aria-label="Desk modules"
           >
             <NavLink
@@ -1452,51 +1254,38 @@ export function App() {
               title="PIN Gateway"
               className={({ isActive }) =>
                 [
-                  "relative mb-1 flex items-center rounded-full py-2 text-[13px] transition-colors",
+                  "relative mb-1.5 flex h-10 items-center rounded-[14px] text-[13.5px] font-semibold transition-colors",
                   railCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
-                  isActive
-                    ? "font-medium text-[var(--hos-primary-on-container)]"
-                    : "font-medium text-[var(--hos-ink-2)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]",
+                  isActive || location.pathname === "/pin"
+                    ? "text-[var(--hos-accent-ink,#1f1603)]"
+                    : "text-[var(--hos-ink-2)] hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]",
                 ].join(" ")
               }
             >
               {location.pathname === "/" || location.pathname === "/pin" ? (
                 <motion.span
                   layoutId="activeNavPill"
-                  className="absolute inset-0 rounded-full bg-[var(--hos-primary-container)]"
+                  className="absolute inset-0 rounded-[14px] bg-[var(--hos-accent)] shadow-[var(--hos-accent-glow)]"
                   transition={springButter}
                 />
               ) : null}
               <span className="relative z-10 shrink-0">
-                <ModuleIcon id="pin" className="size-3.5" />
+                <ModuleIcon id="pin" className="size-4" />
               </span>
               {!railCollapsed ? (
                 <span className="relative z-10 truncate">PIN Gateway</span>
               ) : null}
             </NavLink>
+
             {visibleSidebarGroups.map((g) => (
-              <div key={g.id} className="mb-1">
+              <div key={g.id} className="mb-1.5">
                 {!railCollapsed ? (
-                  <h3 className="hos-rail-section" data-tone={g.tone}>
+                  <h3 className="m-0 px-3 pb-1 pt-2 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--hos-ink-3)]">
                     {g.label}
                   </h3>
                 ) : (
                   <div
-                    className="mx-auto mb-1 mt-2 h-0.5 w-5 rounded-full opacity-70"
-                    style={{
-                      background:
-                        g.tone === "sapphire"
-                          ? "var(--hos-primary)"
-                          : g.tone === "emerald"
-                            ? "var(--hos-emerald)"
-                            : g.tone === "brass"
-                              ? "var(--hos-brass)"
-                              : g.tone === "ruby"
-                                ? "var(--hos-ruby)"
-                                : g.tone === "teal"
-                                  ? "var(--hos-teal)"
-                                  : "var(--hos-ink-3)",
-                    }}
+                    className="mx-auto my-2 h-px w-6 bg-[var(--hos-line-2)]"
                     aria-hidden
                   />
                 )}
@@ -1519,7 +1308,6 @@ export function App() {
                     (id === "guide" && location.pathname === "/guide") ||
                     (id === "driver" && location.pathname === "/driver");
                   const badge = navBadge(id, arrivalsLeft, occPct, dirtyCount);
-                  // POS: new tab, full-screen till (no desk sidebar) — GoKora Restaurant style.
                   if (id === "pos") {
                     return (
                       <a
@@ -1529,16 +1317,17 @@ export function App() {
                         rel="noopener noreferrer"
                         title="POS · opens full-screen till in a new tab"
                         className={[
-                          "relative mb-0.5 flex items-center gap-2.5 truncate rounded-full px-3 py-2 text-[13px] transition-colors",
-                          "font-medium text-[var(--hos-ink-2)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_7%,transparent)] hover:text-[var(--hos-ink)]",
+                          "relative mb-0.5 flex h-10 items-center truncate rounded-[14px] text-[13.5px] font-semibold transition-colors",
+                          railCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
+                          "text-[var(--hos-ink-2)] hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]",
                         ].join(" ")}
                         onClick={(e) => {
                           e.preventDefault();
                           openPosTillTab();
                         }}
                       >
-                        <span className="relative z-10 shrink-0 text-[var(--hos-brass)]">
-                          <ModuleIcon id={id} className="size-3.5" />
+                        <span className="relative z-10 shrink-0 text-[var(--hos-accent-text,var(--hos-brass))]">
+                          <ModuleIcon id={id} className="size-4" />
                         </span>
                         {!railCollapsed ? (
                           <span className="relative z-10 min-w-0 flex-1 truncate">
@@ -1559,27 +1348,30 @@ export function App() {
                       title={TITLE[id] ?? id}
                       className={({ isActive }) =>
                         [
-                          "relative mb-0.5 flex items-center gap-2.5 truncate rounded-full px-3 py-2 text-[13px] transition-colors",
+                          "relative mb-0.5 flex h-10 items-center truncate rounded-[14px] text-[13.5px] font-semibold transition-colors",
+                          railCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
                           isActive || active
-                            ? "font-medium text-[var(--hos-primary-on-container)]"
-                            : "font-medium text-[var(--hos-ink-2)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_7%,transparent)] hover:text-[var(--hos-ink)]",
+                            ? "text-[var(--hos-accent-ink,#1f1603)]"
+                            : "text-[var(--hos-ink-2)] hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]",
                         ].join(" ")
                       }
                     >
                       {active ? (
                         <motion.span
                           layoutId="activeNavPill"
-                          className="absolute inset-0 rounded-full bg-[var(--hos-primary-container)]"
+                          className="absolute inset-0 rounded-[14px] bg-[var(--hos-accent)] shadow-[var(--hos-accent-glow)]"
                           transition={springButter}
                         />
                       ) : null}
                       <span
                         className={[
                           "relative z-10 shrink-0",
-                          active ? "text-[var(--hos-primary)]" : "",
+                          active
+                            ? "text-[var(--hos-accent-ink,#1f1603)]"
+                            : "text-[var(--hos-ink-3)]",
                         ].join(" ")}
                       >
-                        <ModuleIcon id={id} className="size-3.5" />
+                        <ModuleIcon id={id} className="size-4" />
                       </span>
                       {!railCollapsed ? (
                         <span className="relative z-10 min-w-0 flex-1 truncate">
@@ -1588,7 +1380,14 @@ export function App() {
                         </span>
                       ) : null}
                       {badge && !railCollapsed ? (
-                        <span className="relative z-10 ml-auto rounded-full bg-[color-mix(in_srgb,var(--hos-primary)_16%,transparent)] px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-[var(--hos-primary)]">
+                        <span
+                          className={[
+                            "relative z-10 ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                            active
+                              ? "bg-[var(--hos-accent-ink,#1f1603)]/15 text-[var(--hos-accent-ink,#1f1603)]"
+                              : "bg-[var(--hos-canvas-2)] text-[var(--hos-ink-2)]",
+                          ].join(" ")}
+                        >
                           {badge}
                         </span>
                       ) : null}
@@ -1597,9 +1396,15 @@ export function App() {
                 })}
               </div>
             ))}
+          </nav>
+
+          <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-[var(--hos-line)] p-2.5">
             <button
               type="button"
-              className="mt-auto flex items-center gap-2 rounded-full px-3 py-2 text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--hos-ink-2)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
+              className={[
+                "flex h-9 items-center rounded-[12px] text-[12px] font-semibold text-[var(--hos-ink-3)] transition-colors hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]",
+                railCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
+              ].join(" ")}
               onClick={() => {
                 const next = !navPro;
                 setNavPro(next);
@@ -1608,30 +1413,363 @@ export function App() {
               title={navPro ? "Show role modules only" : "Show all modules"}
             >
               <Zap className="size-3.5 shrink-0" aria-hidden />
-              {!railCollapsed ? (navPro ? "Simple rail" : "Show all") : null}
+              {!railCollapsed ? (
+                <span className="truncate">{navPro ? "Simple rail" : "Show all"}</span>
+              ) : null}
             </button>
-          </nav>
-          )}
 
-          <main
-            className={[
-              "desk-main min-h-0 min-w-0 max-w-full flex-1 box-border",
-              isChromeLess
-                ? "p-0"
-                : isStayViewRoute
-                  /* Edge-to-edge rack on phone; dock clearance matches glass-dock height once */
-                  ? "px-0 pt-0 pb-[var(--mobile-dock-clearance)] md:p-2 md:pb-2"
-                  : isPrintRoute
-                    /* Print Studio fills column; phone keeps dock clearance */
-                    ? "p-0 pb-[var(--mobile-dock-clearance)] md:pb-0"
-                  /* Symmetric gutters; md+ has no dock so drop the dock clearance */
-                  : "px-3 pt-3 pb-[var(--mobile-dock-clearance)] md:p-3 md:pb-3",
-              /* Non–zero-scroll modules need both axes (wide ledgers / mobile) */
-              isZeroScrollRoute
-                ? "flex flex-col overflow-hidden"
-                : "hos-scrollbar-slim overflow-auto",
-            ].join(" ")}
+            <div className="relative" data-hos-profile-menu>
+              <button
+                ref={!isPhone ? profileAnchorRef : undefined}
+                type="button"
+                onClick={() => setProfileOpen((v) => !v)}
+                className={[
+                  "flex w-full items-center rounded-[14px] p-1.5 text-left transition-colors hover:bg-[var(--hos-canvas-2)]",
+                  railCollapsed ? "justify-center" : "gap-2.5",
+                ].join(" ")}
+                title="Staff menu"
+                aria-label="Staff menu"
+                aria-expanded={profileOpen}
+                aria-haspopup="menu"
+              >
+                <span className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--hos-tile-1,var(--hos-primary-container))] text-[12px] font-bold text-[var(--hos-accent-ink,#1f1603)]">
+                  {staffInitials}
+                  <span
+                    className="absolute bottom-0 right-0 size-2.5 rounded-full border-2 border-[var(--hos-cell)] bg-[var(--hos-emerald)]"
+                    aria-hidden
+                  />
+                </span>
+                {!railCollapsed ? (
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold text-[var(--hos-ink)]">
+                      {staffDisplayName}
+                    </div>
+                    <div className="truncate text-[11px] font-medium text-[var(--hos-ink-3)]">
+                      {deskStaff?.deskRole ? deskStaff.deskRole.replace(/_/g, " ") : "Front Office"}
+                    </div>
+                  </div>
+                ) : null}
+              </button>
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* —— Right Main Workspace Column —— */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {isChromeLess ? null : (
+          <header
+            data-tour="header"
+            className="z-10 flex h-[52px] max-w-full shrink-0 items-center overflow-x-hidden overflow-y-visible border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 md:h-[64px] md:border-b-0 md:bg-transparent md:px-6"
           >
+            {/* Phone sticky top bar */}
+            <div className="flex w-full min-w-0 items-center gap-1.5 md:hidden">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="levena-logo-badge !size-8 !rounded-[10px]">
+                  <InnoraLogo
+                    size="xs"
+                    variant="sovereign"
+                    showText={false}
+                    animated={false}
+                    className="shrink-0"
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-1">
+                    <strong className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--hos-ink)]">
+                      {hotelName}
+                    </strong>
+                    <span className="hidden shrink-0 font-mono text-[10px] font-bold tracking-tight text-[var(--hos-accent-text,var(--hos-brass))] min-[360px]:inline">
+                      {"★".repeat(Math.max(1, Math.min(5, dotStars)))}
+                    </span>
+                  </div>
+                  <p className="m-0 truncate text-[11px] font-medium tabular-nums text-[var(--hos-ink-3)]">
+                    {activeModuleTitle} · {bizLabel}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  className="levena-cta inline-flex size-9 min-h-[40px] min-w-[40px] items-center justify-center rounded-[11px]"
+                  data-tour="fast-book"
+                  onClick={() => openFastBook()}
+                  aria-label="Fast Book"
+                  title="Fast Book"
+                >
+                  <Plus className="size-4" strokeWidth={2.4} />
+                </button>
+                <div
+                  className="levena-pill-btn flex max-w-[6.5rem] items-center gap-1 px-2 py-1 text-[10px]"
+                  data-glow="emerald"
+                >
+                  <LedBeacon tone="emerald" />
+                  <CurrencyCell
+                    amount={tillBalance}
+                    showCents={false}
+                    className="truncate text-[11px] font-semibold text-[var(--hos-ink)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="levena-pill-btn inline-flex size-9 min-h-[40px] min-w-[40px] items-center justify-center"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label="Search"
+                >
+                  <Search className="size-4" strokeWidth={1.8} />
+                </button>
+                <div className="relative" data-hos-profile-menu>
+                  <button
+                    ref={isPhone ? profileAnchorRef : undefined}
+                    type="button"
+                    onClick={() => setProfileOpen((v) => !v)}
+                    className="flex size-9 min-h-[40px] min-w-[40px] items-center justify-center rounded-full border border-[var(--hos-line)] bg-[var(--hos-tile-1,var(--hos-primary-container))]"
+                    title="Staff menu"
+                    aria-label="Staff menu"
+                    aria-expanded={profileOpen}
+                    aria-haspopup="menu"
+                  >
+                    <span className="text-[11px] font-bold text-[var(--hos-accent-ink,#1f1603)]">
+                      {staffInitials}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Tablet / desktop Levena topbar (breadcrumb left, compact utility pills right) */}
+            <div className="hidden w-full min-w-0 items-center justify-between gap-3 md:flex">
+              <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
+                <button
+                  type="button"
+                  onClick={() => navigate("/desk")}
+                  className="truncate font-medium text-[var(--hos-ink-3)] transition-colors hover:text-[var(--hos-ink)]"
+                >
+                  {hotelName}
+                </button>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-[var(--hos-ink-3)]"
+                  strokeWidth={2}
+                  aria-hidden
+                />
+                <span className="truncate font-semibold text-[var(--hos-ink)]">
+                  {activeModuleTitle}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  data-tour="search"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label="Search reservation, guest, room #"
+                  title="Search reservation, guest, room # (⌘K)"
+                  className="levena-pill-btn no-print inline-flex h-9 items-center gap-2 px-3 text-[13px] font-medium"
+                >
+                  <Search className="size-4 shrink-0 text-[var(--hos-ink-2)]" strokeWidth={1.8} />
+                  <span className="hidden xl:inline text-[var(--hos-ink-3)]">Search</span>
+                  <KeycapBadge keys="⌘K" className="hidden xl:inline-flex" />
+                </button>
+
+                {offlineSnap.pending > 0 || !offlineSnap.online ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void flushOfflineBuffer(runCommandRaw).then((r) => {
+                        toast.message(
+                          r.flushed
+                            ? `Flushed ${r.flushed}`
+                            : offlineSnap.online
+                              ? "Queue idle"
+                              : "Still offline",
+                          {
+                            description: `${offlineSnap.pending} pending · idempotent replay`,
+                          },
+                        );
+                      });
+                    }}
+                    className="levena-pill-btn inline-flex h-9 items-center gap-1.5 px-3 text-[11px] font-bold text-[var(--hos-brass-ink)]"
+                    title="Offline command buffer"
+                  >
+                    <CloudOff className="size-3.5" strokeWidth={2} />
+                    <span className="font-mono tabular-nums">
+                      {offlineSnap.syncing ? "…" : offlineSnap.pending}
+                    </span>
+                  </button>
+                ) : null}
+
+                <div
+                  className="levena-pill-btn flex h-9 items-center gap-2 px-3 text-[12.5px] font-semibold"
+                  data-glow={
+                    liveSnap.status === "live"
+                      ? "emerald"
+                      : liveSnap.status === "offline"
+                        ? "ruby"
+                        : "amber"
+                  }
+                  title={
+                    liveSnap.lastError
+                      ? `Live sync · ${liveSnap.lastError}`
+                      : `Live sync · ${liveSnap.mode} · cursor ${liveSnap.cursor}`
+                  }
+                >
+                  <LedBeacon
+                    tone={
+                      liveSnap.status === "live"
+                        ? "emerald"
+                        : liveSnap.status === "offline"
+                          ? "ruby"
+                          : "brass"
+                    }
+                    pulse={liveSnap.status !== "offline"}
+                  />
+                  <span className="hidden text-[var(--hos-ink-2)] lg:inline">
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarDays className="size-3.5 text-[var(--hos-ink-3)]" strokeWidth={1.75} />
+                      <span className="tabular-nums">{bizLabel}</span>
+                    </span>
+                    <span className="mx-1.5 text-[var(--hos-ink-3)]">·</span>
+                    <span>
+                      {liveSnap.status === "live"
+                        ? "Live"
+                        : liveSnap.status === "poll"
+                          ? "Poll"
+                          : liveSnap.status === "connecting"
+                            ? "Sync"
+                            : liveSnap.status === "offline"
+                              ? "Offline"
+                              : "Till"}
+                    </span>
+                  </span>
+                  <CurrencyCell
+                    amount={tillBalance}
+                    showCents
+                    className="text-[12.5px] font-semibold text-[var(--hos-ink)]"
+                  />
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Display theme"
+                  className="levena-seg-track inline-flex h-9 items-center gap-0.5 p-1"
+                  title={deskThemeTitle(theme)}
+                >
+                  {(
+                    [
+                      { id: "brass-day" as const, label: "Day", Icon: Sun },
+                      { id: "high-contrast" as const, label: "HC", Icon: Contrast },
+                      { id: "midnight-brass" as const, label: "Night", Icon: Moon },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = theme === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => selectTheme(id)}
+                        className={`inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold transition ${
+                          active
+                            ? "levena-seg-thumb text-[var(--hos-ink)]"
+                            : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
+                        }`}
+                        aria-pressed={active}
+                        aria-label={deskThemeTitle(id)}
+                        title={deskThemeTitle(id)}
+                      >
+                        <Icon className="size-3.5" strokeWidth={1.85} />
+                        <span className="hidden xl:inline">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate("/night-audit")}
+                  className={[
+                    "levena-pill-btn relative inline-flex h-9 items-center gap-1.5 px-2.5 text-[12px] font-semibold",
+                    auditReady.blockers > 0 && auditReady.score < 50
+                      ? "!border-[color-mix(in_srgb,var(--hos-ruby)_40%,transparent)] !text-[var(--hos-ruby)]"
+                      : "",
+                  ].join(" ")}
+                  title="Night audit readiness"
+                >
+                  <Bell className="size-4 text-[var(--hos-ink-2)]" strokeWidth={1.8} />
+                  <span className="tabular-nums text-[var(--hos-ink)]">
+                    {auditReady.score}%
+                  </span>
+                  {auditReady.blockers > 0 ? (
+                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--hos-accent)] px-1 text-[10px] font-bold text-[var(--hos-accent-ink,#1f1603)]">
+                      {auditReady.blockers}
+                    </span>
+                  ) : null}
+                </button>
+
+                <button
+                  type="button"
+                  className="levena-pill-btn no-print hidden size-9 items-center justify-center sm:inline-flex"
+                  onClick={() => setDispatcherOpen(true)}
+                  aria-label="Action dispatcher"
+                  title="Action Dispatcher ⌘J"
+                >
+                  <Sparkles className="size-4" strokeWidth={1.8} />
+                </button>
+
+                <button
+                  type="button"
+                  className="levena-pill-btn no-print hidden size-9 items-center justify-center lg:inline-flex"
+                  onClick={() => setPrintOpen(true)}
+                  aria-label="Print passes"
+                  title="Print passes"
+                >
+                  <Printer className="size-4" strokeWidth={1.8} />
+                </button>
+
+                <Button
+                  size="sm"
+                  magnetic
+                  data-tour="fast-book"
+                  onClick={() => openFastBook()}
+                  aria-label="Fast Book"
+                  className="levena-cta !h-9 !min-h-9 gap-1.5 !rounded-[11px] !px-3.5 text-[13px] font-semibold"
+                >
+                  <Plus className="size-4" strokeWidth={2.25} />
+                  <span className="hidden lg:inline">Fast Book</span>
+                  <KeycapBadge
+                    keys="⌘B"
+                    className="hidden border-[var(--hos-accent-ink,#1f1603)]/20 bg-[var(--hos-accent-ink,#1f1603)]/10 text-[var(--hos-accent-ink,#1f1603)] xl:inline"
+                  />
+                </Button>
+              </div>
+            </div>
+          </header>
+        )}
+
+        <ProfileMenuPortal
+          open={profileOpen}
+          anchorRef={profileAnchorRef}
+          theme={theme}
+          onClose={closeProfile}
+          onSwitchStaff={onProfileSwitchStaff}
+          onToggleTheme={onProfileToggleTheme}
+          onLogoutHotel={onProfileLogoutHotel}
+        />
+
+        <main
+          className={[
+            "desk-main min-h-0 min-w-0 max-w-full flex-1 box-border",
+            isChromeLess
+              ? "p-0"
+              : isStayViewRoute
+                ? "px-0 pt-0 pb-[var(--mobile-dock-clearance)] md:px-4 md:pb-4 md:pt-1"
+                : isPrintRoute
+                  ? "p-0 pb-[var(--mobile-dock-clearance)] md:pb-0"
+                  : "px-3 pt-2 pb-[var(--mobile-dock-clearance)] md:px-6 md:pb-5 md:pt-1",
+            isZeroScrollRoute
+              ? "flex flex-col overflow-hidden"
+              : "hos-scrollbar-slim overflow-auto",
+          ].join(" ")}
+        >
             <PageTransition
               routeKey={location.pathname}
               className={
@@ -1753,6 +1891,8 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/groups" element={<GroupsPage />} />
       <Route path="/night-audit" element={<NightAuditPage />} />
       <Route path="/pos" element={<PosPage />} />
+      <Route path="/sales" element={<SalesPage />} />
+      <Route path="/restaurant" element={<RestaurantProfilePage />} />
       <Route path="/menu" element={<MenuPage />} />
       <Route path="/tables" element={<DiningTablesPage />} />
       <Route path="/standees" element={<DiningStandeePage />} />

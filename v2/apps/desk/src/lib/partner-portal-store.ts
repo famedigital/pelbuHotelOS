@@ -850,7 +850,8 @@ export const usePartnerPortalStore = create<PartnerPortalState>((set, get) => ({
       .fiscalDocs.filter(
         (d) =>
           d.partyType === "agent" &&
-          d.status !== "paid" &&
+          d.settlementStatus !== "paid" &&
+          d.status !== "void" &&
           d.party.toLowerCase().includes(agency),
       );
     const buckets: { key: DepositMatchHint["bucket"]; amount: number }[] = agent

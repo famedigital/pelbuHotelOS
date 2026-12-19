@@ -27,6 +27,7 @@ import {
 } from "../lib/doc-numbers";
 import { rewriteDeskDocInitials } from "../lib/hotel-identity";
 import { loadDeptSop, saveDeptSop, type DeptSop } from "../lib/dept-sop";
+import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "../lib/api";
 
 type Tab = "property" | "rooms" | "fiscal" | "payments" | "sop";
 
@@ -163,7 +164,33 @@ export function SettingsPage() {
             onChange={(e) => s.updateProfile({ checkOutTime: e.target.value })}
           />
           <motion.div className="sm:col-span-2" whileTap={reduce ? undefined : { scale: 0.97 }}>
-            <Button onClick={() => toast.success("Property profile saved")}>Save property profile</Button>
+            <Button
+              onClick={() => {
+                const propertyId = sessionPropertyId();
+                if (!propertyId) {
+                  toast.error("No active property selected.");
+                  return;
+                }
+                void runCommandRaw("settings.updateProperty", {
+                  propertyId,
+                  name: s.hotelName,
+                  scRate: s.scEnabled ? s.scRate : 0,
+                  gstRate: s.bstEnabled ? (s.bstRate === 0.1 ? 0.05 : s.bstRate) : 0,
+                  gstEnabled: s.bstEnabled,
+                  checkInTime: s.checkInTime,
+                  checkOutTime: s.checkOutTime,
+                  idempotencyKey: newIdempotencyKey(),
+                }).then((res) => {
+                  if (!res.ok) {
+                    toast.error("Could not save property profile", { description: res.error });
+                    return;
+                  }
+                  toast.success("Property profile saved");
+                });
+              }}
+            >
+              Save property profile
+            </Button>
           </motion.div>
         </GlassPanel>
       ) : null}
@@ -204,7 +231,7 @@ export function SettingsPage() {
                 </tbody>
               </table>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input value={catCode} onChange={(e) => setCatCode(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Code" />
               <input value={catName} onChange={(e) => setCatName(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Name" />
               <Button size="sm" onClick={() => { s.addCategory(catCode, catName, 2); toast.success("Category added"); }}>Add cat</Button>
@@ -233,7 +260,7 @@ export function SettingsPage() {
                 </tbody>
               </table>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input value={roomNo} onChange={(e) => setRoomNo(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Room #" />
               <select value={floorId} onChange={(e) => setFloorId(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs">
                 {s.floors.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}

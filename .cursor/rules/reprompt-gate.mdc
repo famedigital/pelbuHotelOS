@@ -1,0 +1,29 @@
+---
+description: Always reprompt user asks first; never thrash mid-work on a new message
+alwaysApply: true
+---
+
+# Reprompt gate + no mid-work thrash
+
+## Every user message → reprompt first
+
+Before tools, edits, or task execution on a new user ask:
+
+1. **Rewrite** the raw message into one clear working prompt (goal, scope, constraints, done-when). Use personal skill `prompt-refine` / `reprompt` when helpful.
+2. **Show** a short block: `Reprompt:` + the rewritten prompt (≤12 lines). Skip only for bare acks (`ok`, `yes`, `lgtm`, a single slug confirm).
+3. **Then** execute that rewritten prompt — not the raw wording.
+
+Preserve paths, slugs, Nu amounts, errors, URLs, and hard constraints verbatim. Do not invent requirements. Do not open a long interview unless the ask is too thin to act.
+
+Explicit `/reprompt` or “reprompt this” → emit variants / scored spec only; do not start implementation until the user picks or says run.
+
+## New message while work is in flight
+
+If a turn is already mid-task (tools running, partial edits, deploy, e2e, heal) and a **new** user message arrives:
+
+1. **Do not** abandon, reset, or context-switch mid-unit. Finish the current safe checkpoint (complete the open edit/test/tool batch or leave the tree consistent).
+2. **Queue** the new message: one line `Queued:` + 1-sentence paraphrase. Do not start its implementation in the same thrash.
+3. After the checkpoint: **reprompt** the queued ask, then either merge it as a steer of the same task or start it as the next unit.
+4. Clear “stop / cancel / never mind” → halt new work, leave a consistent tree, confirm stopped. Do not keep implementing the cancelled ask.
+
+Never run two competing implementation plans in one turn. Never drop money/stock safety work because a later chat ping arrived.

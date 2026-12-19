@@ -1,13 +1,20 @@
 /** Hotel gate + staff/portal sessions (exclusive per role). */
 
 import { notifyPropertyChanged } from "./api";
+import { consumePosTabHandoff } from "./open-pos-till";
 
 const HOTEL_TOKEN = "hos.v2.hotel.token";
 const HOTEL_PROPERTY = "hos.v2.hotel.property";
 const PORTAL_TOKEN = "hos.v2.portal.token";
 const PORTAL_META = "hos.v2.portal.meta";
 
-export type SessionProperty = { id: string; slug: string; name: string };
+export type SessionProperty = {
+  id: string;
+  slug: string;
+  name: string;
+  /** When 0 / undefined and property is new — open commissioning wizard. */
+  roomCount?: number;
+};
 
 export type PortalMeta = {
   role: "agent" | "guide" | "driver";
@@ -24,13 +31,28 @@ export function writeHotelGate(token: string, property: SessionProperty): void {
   sessionStorage.setItem(HOTEL_PROPERTY, JSON.stringify(property));
   localStorage.setItem("hos.v2.propertyId", property.id);
   localStorage.setItem("hos.v2.propertySlug", property.slug);
-  // Existing hotels must never re-trigger the new-tenant setup wizard.
-  localStorage.setItem("hos_hotel_onboarded", "true");
-  localStorage.setItem("hos_hotel_onboard_dismissed", "true");
+  // Empty / not-yet-commissioned hotels open the setup wizard once.
+  const needsWizard =
+    property.slug === "new-hotel-setup" ||
+    property.roomCount === 0 ||
+    /new[- ]hotel|setup|commission/i.test(property.name);
+  if (needsWizard) {
+    localStorage.removeItem("hos_hotel_onboarded");
+    localStorage.removeItem("hos_hotel_onboard_dismissed");
+    localStorage.setItem("hos_open_setup_wizard", "1");
+  } else {
+    // Existing hotels must never re-trigger the new-tenant setup wizard.
+    localStorage.setItem("hos_hotel_onboarded", "true");
+    localStorage.setItem("hos_hotel_onboard_dismissed", "true");
+    localStorage.removeItem("hos_open_setup_wizard");
+  }
   notifyPropertyChanged();
 }
 
 export function readHotelToken(): string | null {
+  const existing = sessionStorage.getItem(HOTEL_TOKEN);
+  if (existing) return existing;
+  consumePosTabHandoff();
   return sessionStorage.getItem(HOTEL_TOKEN);
 }
 

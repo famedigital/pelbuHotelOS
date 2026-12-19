@@ -1,0 +1,17 @@
+---
+description: Production host is Coolify on the DigitalOcean droplet — not Vercel
+alwaysApply: true
+---
+
+# Host (Coolify droplet)
+
+- **Production** = DigitalOcean droplet running **Coolify** + self-hosted Supabase (**`supabase-envoy`**) + `hos-v2-desk` (`https://desk.innorahotel.com`), `hos-v2-api`, and `hos-v2-web` (`https://innorahotel.com`). Not Vercel. Not cloud Supabase.
+- **`v1/web/`** is archived — do not treat a v1/Next redeploy as a production desk ship. See `hos-v2-production.mdc`.
+- Long-running routes (OCR for passport/SDF/receipts via Hermes/API, reports, night audit) run with full droplet budgets — never shrink timeouts or add workarounds for Vercel 10s serverless limits.
+- Run `pnpm typecheck:v2` and `pnpm --dir v2 test` locally before pushing/deploying; Coolify builds fail on TypeScript errors after compilation.
+- Scheduled jobs (night audit, cron tasks) run on **Coolify / droplet cron** (`CRON_SECRET`), not `vercel.json`.
+- Secrets live in Coolify env and local gitignored `.env*` files. Never put credentials in docs or commits.
+- Local development ports: desk `http://127.0.0.1:5174`, API `http://127.0.0.1:4200`.
+- **SSH:** connect via the droplet's direct IP or SSH config alias (never through a proxied CDN hostname where port 22 times out).
+- Deploy timing, Docker prune, and build care: see `hos-droplet.mdc`. Cached builds taking ~5–10 min on a modest droplet are normal.
+- One `hos-v2` deploy at a time: see `hos-v2-deploy-lock.mdc`.

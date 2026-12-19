@@ -1,4 +1,4 @@
-import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -38,9 +38,11 @@ import {
   type PurchasePaymentMode,
 } from "../lib/fiscal-store";
 import { useInventoryStore } from "../lib/inventory-store";
+import { hydrateInventoryFromApi } from "../lib/inventory-remote";
+import { runCommandRaw, sessionPropertyId } from "../lib/api";
 
 type FilterTab = "all" | "credit" | "paid";
-type MainTab = "bills" | "cfm" | "drawer";
+type MainTab = "bills" | "cfm" | "drawer" | "suppliers";
 
 const CFM_RUNNER_FLOAT_BTN = 5000;
 
@@ -144,6 +146,20 @@ export function PurchasesPage() {
   );
   const skus = useInventoryStore((s) => s.skus);
   const [grnLines, setGrnLines] = useState<PurchaseLine[]>([]);
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string; phone?: string | null; tpn?: string | null }>>([]);
+  const [supplierDraft, setSupplierDraft] = useState({ name: "", phone: "", tpn: "" });
+
+  useEffect(() => {
+    void hydrateInventoryFromApi();
+    const propertyId = sessionPropertyId();
+    if (!propertyId) return;
+    void runCommandRaw<{ suppliers: Array<{ id: string; name: string; phone?: string | null; tpn?: string | null }> }>(
+      "suppliers.list",
+      { propertyId },
+    ).then((res) => {
+      if (res.ok) setSuppliers(res.data.suppliers ?? []);
+    });
+  }, []);
 
   const [advAmount, setAdvAmount] = useState(() =>
     String(
@@ -385,6 +401,7 @@ export function PurchasesPage() {
           { id: "bills", label: "Supplier bills" },
           { id: "cfm", label: "CFM advances", count: openAdvances.length },
           { id: "drawer", label: "Drawer movements" },
+          { id: "suppliers", label: "Suppliers", count: suppliers.length },
         ]}
       />
 
@@ -577,7 +594,7 @@ export function PurchasesPage() {
                 </select>
               </label>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
                 <label className="grid gap-1 text-[11px] font-medium">
                   Taxable
                   <input
@@ -714,21 +731,24 @@ export function PurchasesPage() {
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {grnLines.map((line, idx) => (
-                      <div key={idx} className="grid grid-cols-[1fr_70px_70px_auto] gap-1">
+                    {grnLines.map((line, idx) => {
+                      const sku = skus.find((s) => s.id === line.skuId);
+                      const isBar = Boolean(sku?.barKind);
+                      return (
+                      <div key={idx} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_90px_70px_70px_auto] sm:gap-1">
                         <select
                           value={line.skuId}
                           onChange={(e) => {
-                            const sku = skus.find((s) => s.id === e.target.value);
-                            if (!sku) return;
+                            const next = skus.find((s) => s.id === e.target.value);
+                            if (!next) return;
                             setGrnLines((rows) =>
                               rows.map((r, i) =>
                                 i === idx
                                   ? {
                                       ...r,
-                                      skuId: sku.id,
-                                      name: sku.name,
-                                      uom: sku.uom,
+                                      skuId: next.id,
+                                      name: next.name,
+                                      uom: next.barKind ? "bottle" : next.uom,
                                     }
                                   : r,
                               ),
@@ -741,6 +761,35 @@ export function PurchasesPage() {
                               {s.code} · {s.name}
                             </option>
                           ))}
+                        </select>
+                        <select
+                          value={line.uom}
+                          onChange={(e) =>
+                            setGrnLines((rows) =>
+                              rows.map((r, i) =>
+                                i === idx ? { ...r, uom: e.target.value } : r,
+                              ),
+                            )
+                          }
+                          className={fieldClass()}
+                          title="Purchase unit"
+                        >
+                          {isBar ? (
+                            <>
+                              <option value="bottle">Bottle</option>
+                              <option value="carton">Carton</option>
+                              <option value="ml">ml</option>
+                              <option value="ea">ea</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value={line.uom || "pc"}>{line.uom || "pc"}</option>
+                              <option value="pc">pc</option>
+                              <option value="kg">kg</option>
+                              <option value="L">L</option>
+                              <option value="box">box</option>
+                            </>
+                          )}
                         </select>
                         <input
                           type="number"
@@ -788,7 +837,8 @@ export function PurchasesPage() {
                           ×
                         </Button>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1101,6 +1151,72 @@ export function PurchasesPage() {
             )}
           </div>
         </div>
+      ) : null}
+
+      {mainTab === "suppliers" ? (
+        <GlassPanel className="flex flex-col gap-3 p-4">
+          <strong className="text-sm">Supplier master</strong>
+          <div className="grid gap-2 sm:grid-cols-4">
+            <input
+              value={supplierDraft.name}
+              onChange={(e) => setSupplierDraft((s) => ({ ...s, name: e.target.value }))}
+              placeholder="Supplier name"
+              className={fieldClass()}
+            />
+            <input
+              value={supplierDraft.phone}
+              onChange={(e) => setSupplierDraft((s) => ({ ...s, phone: e.target.value }))}
+              placeholder="Phone"
+              className={fieldClass()}
+            />
+            <input
+              value={supplierDraft.tpn}
+              onChange={(e) => setSupplierDraft((s) => ({ ...s, tpn: e.target.value }))}
+              placeholder="TPN"
+              className={fieldClass()}
+            />
+            <Button
+              size="sm"
+              onClick={() => {
+                const propertyId = sessionPropertyId();
+                if (!propertyId || !supplierDraft.name.trim()) {
+                  toast.error("Supplier name required");
+                  return;
+                }
+                start(async () => {
+                  const res = await runCommandRaw("suppliers.upsert", {
+                    propertyId,
+                    name: supplierDraft.name,
+                    phone: supplierDraft.phone || null,
+                    tpn: supplierDraft.tpn || null,
+                  });
+                  if (!res.ok) {
+                    toast.error("Could not save supplier", { description: res.error });
+                    return;
+                  }
+                  toast.success("Supplier saved");
+                  setSupplierDraft({ name: "", phone: "", tpn: "" });
+                  const list = await runCommandRaw<{ suppliers: typeof suppliers }>("suppliers.list", { propertyId });
+                  if (list.ok) setSuppliers(list.data.suppliers ?? []);
+                });
+              }}
+            >
+              Save supplier
+            </Button>
+          </div>
+          {suppliers.length === 0 ? (
+            <EmptyState title="No suppliers" description="Add the first supplier for this property." />
+          ) : (
+            <ul className="m-0 list-none space-y-1.5 p-0">
+              {suppliers.map((s) => (
+                <li key={s.id} className="hos-cell flex justify-between rounded-lg px-3 py-2 text-xs">
+                  <strong>{s.name}</strong>
+                  <span className="text-[var(--hos-ink-3)]">{s.phone || s.tpn || "—"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </GlassPanel>
       ) : null}
 
       {mainTab === "drawer" ? (

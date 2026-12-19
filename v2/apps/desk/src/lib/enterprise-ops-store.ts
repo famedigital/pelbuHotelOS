@@ -20,6 +20,7 @@ import {
   type PurchaseBill,
   type PurchaseCategoryId,
   type PurchasePaymentMode,
+  purchaseUomToReceiveUnit,
   suggestPurchaseJournalNo,
   useFiscalStore,
 } from "./fiscal-store";
@@ -32,10 +33,6 @@ import {
   sessionPropertyId,
 } from "./api";
 import {
-  mondayOfWeek,
-  seedRotaForWeek,
-  seedSalaryAdvances,
-  seedStaffRemarks,
   type RotaSlot,
   type SalaryAdvanceRow,
   type StaffRemark,
@@ -137,6 +134,7 @@ type EnterpriseState = {
   advances: AdvanceRow[];
   punches: PunchRow[];
   hrStaff: HrStaffRow[];
+  replaceHrStaff: (rows: HrStaffRow[]) => void;
   meters: UtilityMeter[];
   amc: AmcContract[];
   bankLines: BankLine[];
@@ -312,7 +310,7 @@ const SHIFTS = [
 ];
 
 const HR_SEED: HrStaffRow[] = [
-  { id: "st-1", name: "Karma Dorji", dept: "FO", role: "fo_manager", employeeCode: "101", tipPoints: 3, basicBtn: 35000, active: true, pin: "1234", phone: "+975-17610001" },
+  { id: "st-1", name: "Karma Dorji", dept: "FO", role: "owner", employeeCode: "101", tipPoints: 3, basicBtn: 35000, active: true, pin: "1111", phone: "+975-17610001" },
   { id: "st-2", name: "Pema Choden", dept: "FO", role: "fo_agent", employeeCode: "102", tipPoints: 2, basicBtn: 22000, active: true, pin: "2222", phone: "+975-17610002" },
   { id: "st-3", name: "Dema Lhamo", dept: "HK", role: "hk_attendant", employeeCode: "201", tipPoints: 1.5, basicBtn: 18000, active: true, pin: "3333", phone: "+975-17610003" },
   { id: "st-4", name: "Sonam Tobgay", dept: "F&B", role: "waiter", employeeCode: "301", tipPoints: 1.5, basicBtn: 18000, active: true, pin: "4444", phone: "+975-17610004" },
@@ -354,7 +352,8 @@ export const useEnterpriseOpsStore = create<EnterpriseState>((set, get) => ({
   punches: import.meta.env.DEV && String(import.meta.env.VITE_OPS_SEED ?? "") === "1"
     ? seedPunches()
     : [],
-  hrStaff: HR_SEED,
+  hrStaff: [],
+  replaceHrStaff: (rows) => set({ hrStaff: rows }),
   meters: [
     { id: "m-bpc", kind: "electricity", consumerNo: "BPC-184220", label: "Main BPC meter", lastUnits: 12480, lastBillBtn: 42850, dueDate: "2026-11-20" },
     { id: "m-water", kind: "water", consumerNo: "TW-9921", label: "Municipal water", lastUnits: 320, lastBillBtn: 4100, dueDate: "2026-11-15" },
@@ -368,9 +367,9 @@ export const useEnterpriseOpsStore = create<EnterpriseState>((set, get) => ({
   bankLines: [],
   employeeCodeMap: {},
   lockedTipPools: [],
-  salaryAdvances: seedSalaryAdvances(HR_SEED),
-  rotaSlots: seedRotaForWeek(HR_SEED, mondayOfWeek()),
-  staffRemarks: seedStaffRemarks(HR_SEED),
+  salaryAdvances: [],
+  rotaSlots: [],
+  staffRemarks: [],
 
   issueSalaryAdvance: ({ staffId, amountBtn, reason, periodYm }) => {
     const staff = get().hrStaff.find((s) => s.id === staffId);
@@ -792,13 +791,17 @@ export const useEnterpriseOpsStore = create<EnterpriseState>((set, get) => ({
 
     const cleanLines = (input.lines ?? [])
       .filter((l) => l.skuId && l.qty > 0)
-      .map((l) => ({
-        skuId: l.skuId,
-        name: l.name.trim(),
-        qty: Math.max(0, Number(l.qty) || 0),
-        uom: l.uom.trim() || "pc",
-        unitCost: Math.max(0, Number(l.unitCost) || 0),
-      }));
+      .map((l) => {
+        const uom = l.uom.trim() || "pc";
+        return {
+          skuId: l.skuId,
+          name: l.name.trim(),
+          qty: Math.max(0, Number(l.qty) || 0),
+          uom,
+          unitCost: Math.max(0, Number(l.unitCost) || 0),
+          receiveUnit: purchaseUomToReceiveUnit(uom),
+        };
+      });
 
     if (input.paymentMode === "cash" && advance) {
       const taxable = Math.max(0, input.taxableBtn);

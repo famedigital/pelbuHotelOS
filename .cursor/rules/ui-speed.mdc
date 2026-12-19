@@ -1,0 +1,18 @@
+---
+description: Fast v2 UI — @hotel-os/ui primitives, CSS tokens only, WCAG 2.2 and Core Web Vitals
+globs: "v2/**/*.{tsx,css}"
+alwaysApply: false
+---
+
+# UI speed
+
+Bar: WCAG 2.2, Core Web Vitals (LCP, INP, CLS), W3C design tokens as CSS variables, and shared primitives from `v2/packages/ui` (`@hotel-os/ui`). Follows `v2-design-system.mdc` (Alpine Glass).
+
+- **No Tailwind in `v2/`** (it is not installed). Use `var(--hos-*)` tokens and `hos-*` classes from `@hotel-os/ui/styles.css`. No raw hex colors in `v2/apps/*` — raw color lives only in token blocks (`tokens.css`).
+- Reuse shared primitives (`Button`, `Input`, `Tabs`, `MorphTabs`, `StaySheet`, `ModuleFrame`, `ResponsiveDataList`, `CommandPalette`) instead of inventing duplicate buttons or stylesheets.
+- Keep fonts fast: Dzongkha/secondary webfonts must never be render-blocking stylesheets.
+- Never set `user-scalable=no` or `maximum-scale=1` (WCAG 1.4.4).
+- **Glass = chrome only** (`.hos-glass-1/2/3`, ≤ 3 stacked layers). Never put `backdrop-filter` / `backdrop-blur` on modal scrims, virtualized grids, StayView rack cells, POS touch grids, or folio rows — inner rows, cells, inputs, and keypads stay **opaque** with ≥ 4.5:1 contrast.
+- Visible focus rings on all interactive controls. Minimum touch/target size 24px (WCAG 2.2 §2.5.8); mobile desk/POS controls comfortably sized for touch (`>= 44px`).
+- Animate `transform`/`opacity` only via `v2/packages/ui/src/motion.ts`. Do not add infinite animations. Respect `prefers-reduced-motion`, `prefers-reduced-transparency`, `prefers-contrast`, and `data-perf="low"`.
+- Format all currency with `MoneyText` / `.hos-num` (tabular numerals).

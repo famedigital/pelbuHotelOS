@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { PauseCircle } from "lucide-react";
+import { Maximize2, Minimize2, PauseCircle } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Link } from "react-router-dom";
@@ -17,6 +17,8 @@ import {
   useIsTablet,
 } from "@hos-v2/ui";
 import { verifyDeskManagerPin } from "../lib/desk-pin";
+import { readDeskProperty } from "../lib/desk-session";
+import { enterKiosk, isDocumentKiosk, leaveKiosk } from "../lib/kiosk";
 import {
   CATEGORIES,
   formatNu,
@@ -53,6 +55,13 @@ export function PosPage() {
   const [, start] = useTransition();
   const [pin, setPin] = useState("");
   const [heldOpen, setHeldOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => isDocumentKiosk());
+
+  useEffect(() => {
+    const sync = () => setIsFullscreen(isDocumentKiosk());
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
 
   const menu = useFnbStore((s) => s.menu);
   const outlets = useFnbStore((s) => s.outlets);
@@ -160,6 +169,7 @@ export function PosPage() {
         });
         try {
           printGuestCheck({
+            propertyName: readDeskProperty()?.name ?? "Hotel Restaurant",
             title: "Open check",
             tableLabel: snap.tableLabel,
             roomNumber: snap.roomNumber,
@@ -241,6 +251,7 @@ export function PosPage() {
         });
         try {
           printGuestCheck({
+            propertyName: readDeskProperty()?.name ?? "Hotel Restaurant",
             title: "Guest check",
             billNo: res.billNo,
             tableLabel: snap.tableLabel,
@@ -300,6 +311,33 @@ export function PosPage() {
             className="text-xs font-semibold text-[var(--hos-primary)] underline-offset-2 hover:underline"
           >
             Kitchen Pass →
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              if (isDocumentKiosk()) {
+                void leaveKiosk();
+              } else {
+                void enterKiosk().catch(() => {
+                  toast.info("Press F11 to toggle fullscreen in this browser.");
+                });
+              }
+            }}
+            title="Toggle fullscreen POS kiosk"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs font-semibold text-[var(--hos-ink)]"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="size-3.5" aria-hidden />
+            ) : (
+              <Maximize2 className="size-3.5" aria-hidden />
+            )}
+            Full screen
+          </button>
+          <Link
+            to="/desk"
+            className="text-xs font-medium text-[var(--hos-ink-muted)] underline-offset-2 hover:underline"
+          >
+            Desk
           </Link>
         </div>
       }

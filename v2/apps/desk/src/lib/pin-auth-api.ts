@@ -28,8 +28,8 @@ const LOCAL_DEMO_PINS: ReadonlyArray<{
   {
     staffId: "dept-fo",
     pin: "1111",
-    fullName: "Front Office",
-    deskRole: "fo",
+    fullName: "Karma Dorji",
+    deskRole: "owner",
     homeRoute: "/desk",
     employeeCode: "DEPT-FO",
   },
@@ -38,7 +38,7 @@ const LOCAL_DEMO_PINS: ReadonlyArray<{
     pin: "2222",
     fullName: "F&B",
     deskRole: "fnb",
-    homeRoute: "/pos",
+    homeRoute: "/pos?bare=1",
     employeeCode: "DEPT-FNB",
   },
   {
@@ -125,6 +125,8 @@ export type AuthProperty = {
   slug: string;
   name: string;
   organization_id?: string;
+  /** FO room inventory count — 0 opens setup wizard. */
+  roomCount?: number;
 };
 
 export type AuthStaff = {

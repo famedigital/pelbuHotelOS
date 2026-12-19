@@ -17,10 +17,18 @@ export function TelegramOverviewPage() {
         <KpiCard label="Applied today" value={String(overview?.appliedToday ?? "—")} />
         <KpiCard
           label="Bot"
-          value={overview?.botConfigured ? "Live" : "Dev"}
-          delta={overview?.botUsername}
+          value={overview?.botConfigured ? "Live" : "Needs token"}
+          delta={overview?.botUsername || "Set TELEGRAM_BOT_TOKEN on API"}
         />
       </div>
+
+      {!overview?.botConfigured ? (
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--hos-brass)_40%,transparent)] bg-[color-mix(in_srgb,var(--hos-brass)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--hos-brass-ink)]">
+          Bot token missing on API — Setup tab can register the webhook after{" "}
+          <code className="font-mono text-[11px]">TELEGRAM_BOT_TOKEN</code> is set. Pairing still
+          works once the token is live; chats now persist across redeploys.
+        </div>
+      ) : null}
 
       <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
         <strong className="text-sm text-[var(--hos-ink)]">How Innora Bot works</strong>

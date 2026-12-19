@@ -28,24 +28,24 @@ export function ModuleFrame({
   return (
     <div
       className={cn(
-        "hos-module-frame flex min-h-0 flex-col gap-2.5 md:gap-3",
+        "hos-module-frame flex min-h-0 w-full max-w-full min-w-0 flex-col gap-2.5 md:gap-3",
         fill && "h-full overflow-hidden",
         className,
       )}
     >
       <motion.header
-        className="hos-module-chrome flex shrink-0 flex-col gap-2 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between"
+        className="hos-module-chrome flex shrink-0 flex-col gap-2 py-1 sm:flex-row sm:items-end sm:justify-between"
         initial={reduce ? false : { opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={reduce ? undefined : springSoft}
       >
         <div className="min-w-0">
           {eyebrow ? <p className="hos-section-label mb-1">{eyebrow}</p> : null}
-          <h1 className="m-0 truncate text-[1.125rem] font-bold tracking-tight text-[var(--hos-ink)] md:text-sm">
+          <h1 className="m-0 truncate text-[1.5rem] font-semibold leading-[1.08] tracking-[-0.025em] text-[var(--hos-ink)] md:text-[1.85rem]">
             {title}
           </h1>
           {description ? (
-            <p className="m-0 mt-0.5 truncate text-[11px] leading-snug text-[var(--hos-ink-3)]">
+            <p className="m-0 mt-1 line-clamp-2 text-[13px] font-medium leading-snug text-[var(--hos-ink-3)]">
               {description}
             </p>
           ) : null}

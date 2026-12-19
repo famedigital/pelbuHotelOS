@@ -284,18 +284,20 @@ export function InvoiceModal({
 
   function issueTax() {
     start(() => {
-      const res = issueStayTaxInvoice(paper.id);
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(`Tax invoice created · ${res.doc.docNo}`, {
-        description:
-          res.doc.kind === "PSBN"
-            ? "Agent city ledger · gapless PSBN"
-            : "Guest fiscal INV · gapless sequence",
-      });
-      setKind("tax");
+      void (async () => {
+        const res = await issueStayTaxInvoice(paper.id);
+        if (!res.ok) {
+          toast.error(res.error);
+          return;
+        }
+        toast.success(`Tax invoice created · ${res.doc.docNo}`, {
+          description:
+            res.doc.kind === "PSBN"
+              ? "Agent city ledger · gapless PSBN"
+              : "Guest fiscal INV · gapless sequence",
+        });
+        setKind("tax");
+      })();
     });
   }
 
@@ -908,10 +910,10 @@ export function InvoiceModal({
                 <footer className="mt-auto border-t border-[#d8d0c6] pt-2 text-center text-[9px] tracking-wide text-[#5c534c]">
                   {kind === "tax"
                     ? taxIssued
-                      ? "This is a computer-generated tax invoice. Gapless fiscal sequence — do not alter."
-                      : "Preview only — press Create tax invoice to allocate a gapless fiscal number."
+                      ? "Sealed TAX INVOICE (RRCO). Edit = void+reissue only. Credit unpaid still counts in sales; Record payment issues RCP."
+                      : "Preview only — Create tax invoice seals a gapless fiscal number (may be unpaid / credit)."
                     : kind === "folio"
-                      ? "Working folio — settle before checkout. Tax invoice is optional and created separately when required."
+                      ? "Working folio — settle personal before checkout. Tax invoice is separate and sealed when issued."
                       : "Proforma for estimation only — not valid for GST / DRC submission."}
                 </footer>
               </article>

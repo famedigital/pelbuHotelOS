@@ -1,6 +1,8 @@
 import {
+  applyBarSale,
   assertCashTender,
   assertVoidPin,
+  DEFAULT_PEK_ML,
   settleFiscalForTender,
   splitAmount,
 } from "@hos-v2/domain";
@@ -14,6 +16,7 @@ import {
 } from "./api";
 import { deskManagerExpectedPin, verifyDeskManagerPin } from "./desk-pin";
 import { taxBreakdown, useFrontOfficeStore } from "./front-office-store";
+import { useInventoryStore } from "./inventory-store";
 
 /** Staff-readable POS errors — never toast raw Zod / API_UNREACHABLE codes. */
 export function humanizePosError(error: string): string {
@@ -80,14 +83,23 @@ async function syncPosOrderToApi(input: {
   tableLabel: string;
   coverCount: number;
   bookingId: string | null;
-  cart: { menuItemId: string; qty: number; note?: string }[];
+  cart: {
+    key: string;
+    menuItemId: string;
+    qty: number;
+    note?: string;
+    apiSynced?: boolean;
+  }[];
   fire: boolean;
   settle?: {
     tender: string;
     cashGivenBtn?: number;
     managerPin?: string;
   };
-}): Promise<{ ok: true; orderId: string } | { ok: false; error: string }> {
+}): Promise<
+  | { ok: true; orderId: string; syncedKeys: string[] }
+  | { ok: false; error: string }
+> {
   const opened = await ensureApiOrderId({
     existingOrderId: input.orderId,
     outletId: input.outletId,
@@ -97,7 +109,10 @@ async function syncPosOrderToApi(input: {
   });
   if (!opened.ok) return opened;
   const orderId = opened.orderId;
+  const syncedKeys: string[] = [];
+  /* Only push unsynced cart lines — re-add after Fire inflated settle (e.g. need 1732.5). */
   for (const line of input.cart) {
+    if (line.apiSynced) continue;
     const menuItemId = menuIdToUuid(line.menuItemId);
     const added = await runCommand("pos.addItem", {
       orderId,
@@ -109,6 +124,7 @@ async function syncPosOrderToApi(input: {
     if (!added.ok) {
       return { ok: false, error: added.error };
     }
+    syncedKeys.push(line.key);
   }
   if (input.fire) {
     const fired = await runCommand("pos.fire", {
@@ -128,7 +144,33 @@ async function syncPosOrderToApi(input: {
     });
     if (!settled.ok) return { ok: false, error: settled.error };
   }
-  return { ok: true, orderId };
+  return { ok: true, orderId, syncedKeys };
+}
+
+/** Drain linked bar SKUs for cart lines not yet stockDrained. Fail closed. */
+function drainBarStockForCart(
+  lines: CartLine[],
+  menu: MenuItem[],
+  ref: string,
+): { ok: true; drainedKeys: string[] } | { ok: false; error: string } {
+  const inv = useInventoryStore.getState();
+  const drainedKeys: string[] = [];
+  for (const line of lines) {
+    if (line.stockDrained) continue;
+    const item = menu.find((m) => m.id === line.menuItemId);
+    if (!item?.inventorySkuId || !item.sellSize) continue;
+    const drained = inv.sellBar({
+      skuId: item.inventorySkuId,
+      sellSize: item.sellSize,
+      qty: line.qty,
+      ref,
+    });
+    if (!drained.ok) {
+      return { ok: false, error: drained.error };
+    }
+    drainedKeys.push(line.key);
+  }
+  return { ok: true, drainedKeys };
 }
 
 export type PosCategory =
@@ -178,6 +220,11 @@ export type MenuItem = {
   alcoholAbv?: string;
   emoji: string;
   popular?: boolean;
+  /** Bar pour packs — pek drains pour ml; bottle drains full bottle. */
+  sellSize?: "pek" | "bottle" | "single" | "case";
+  inventorySkuId?: string;
+  bottleSizeMl?: number;
+  pourMl?: number;
 };
 
 export type CartLine = {
@@ -188,6 +235,10 @@ export type CartLine = {
   qty: number;
   netUnit: number;
   note?: string;
+  /** Set after successful pos.addItem — settle must not re-add (duplicate cash total). */
+  apiSynced?: boolean;
+  /** Bar stock already drained on Fire — settle must not drain again. */
+  stockDrained?: boolean;
 };
 
 export type KotLine = {
@@ -263,6 +314,8 @@ type FnbState = {
   search: string;
   cart: CartLine[];
   tableLabel: string;
+  /** Gokora / Innora path: Counter walk-in · Table floor · Room folio. */
+  saleKind: PosSaleKind;
   coverCount: number;
   selectedStayId: string | null;
   heldChecks: HeldCheck[];
@@ -278,6 +331,7 @@ type FnbState = {
   hydrateCatalog: () => Promise<{ ok: true } | { ok: false; error: string }>;
   setOutletId: (id: string) => void;
   selectTable: (label: string) => void;
+  setSaleKind: (kind: PosSaleKind) => void;
   setCategory: (c: PosCategory) => void;
   setSearch: (q: string) => void;
   setTableLabel: (t: string) => void;
@@ -298,7 +352,9 @@ type FnbState = {
   ) => Promise<
     { ok: true; offline?: boolean } | { ok: false; error: string }
   >;
-  addToCart: (menuItemId: string) => void;
+  addToCart: (
+    menuItemId: string,
+  ) => void | { ok: false; error: string };
   bumpQty: (key: string, delta: number) => void;
   setLineNote: (key: string, note: string) => void;
   voidCartLine: (
@@ -336,15 +392,23 @@ const DEFAULT_OUTLETS: PosOutlet[] = [
   { id: "10000000-0000-4000-8000-0000000000a2", code: "BAR", name: "Lobby Bar" },
 ];
 
+/** Gokora hospitality Counter parity: Counter walk-up + T-01…T-08 floor. */
 const DEFAULT_TABLES: DiningTable[] = [
+  { id: "counter", label: "Counter", seats: 1, status: "free" },
   { id: "t1", label: "T-01", seats: 2, status: "free" },
   { id: "t2", label: "T-02", seats: 4, status: "free" },
-  { id: "t3", label: "T-04", seats: 4, status: "free" },
-  { id: "t4", label: "T-08", seats: 6, status: "free" },
-  { id: "t5", label: "Bar-1", seats: 2, status: "free" },
-  { id: "t6", label: "Bar-2", seats: 2, status: "free" },
-  { id: "t7", label: "RS", seats: 1, status: "free" },
+  { id: "t3", label: "T-03", seats: 4, status: "free" },
+  { id: "t4", label: "T-04", seats: 4, status: "free" },
+  { id: "t5", label: "T-05", seats: 4, status: "free" },
+  { id: "t6", label: "T-06", seats: 6, status: "free" },
+  { id: "t7", label: "T-07", seats: 6, status: "free" },
+  { id: "t8", label: "T-08", seats: 8, status: "free" },
+  { id: "bar1", label: "Bar-1", seats: 2, status: "free" },
+  { id: "bar2", label: "Bar-2", seats: 2, status: "free" },
+  { id: "rs", label: "RS", seats: 1, status: "free" },
 ];
+
+export type PosSaleKind = "counter" | "table" | "room";
 
 export const CATEGORIES: { id: PosCategory; label: string }[] = [
   { id: "restaurant", label: "Restaurant" },
@@ -491,6 +555,68 @@ const MENU = [
     emoji: "🍻",
   },
   {
+    id: "m-old-monk-pek",
+    name: "Old Monk Pek",
+    category: "bar",
+    station: "bar",
+    netPrice: 150,
+    dietary: ["alcohol"],
+    portion: "30ml pek",
+    alcoholAbv: "42.8%",
+    emoji: "🥃",
+    sellSize: "pek",
+    inventorySkuId: "sku-spirit",
+    bottleSizeMl: 300,
+    pourMl: 30,
+    popular: true,
+  },
+  {
+    id: "m-old-monk-btl",
+    name: "Old Monk Bottle",
+    category: "bar",
+    station: "bar",
+    netPrice: 1200,
+    dietary: ["alcohol"],
+    portion: "300ml btl",
+    alcoholAbv: "42.8%",
+    emoji: "🍾",
+    sellSize: "bottle",
+    inventorySkuId: "sku-spirit",
+    bottleSizeMl: 300,
+    pourMl: 30,
+  },
+  {
+    id: "m-red-label-pek",
+    name: "Red Label Pek",
+    category: "bar",
+    station: "bar",
+    netPrice: 250,
+    dietary: ["alcohol"],
+    portion: "30ml pek",
+    alcoholAbv: "40%",
+    emoji: "🥃",
+    sellSize: "pek",
+    inventorySkuId: "sku-red-label",
+    bottleSizeMl: 750,
+    pourMl: 30,
+    popular: true,
+  },
+  {
+    id: "m-red-label-btl",
+    name: "Red Label Bottle",
+    category: "bar",
+    station: "bar",
+    netPrice: 4500,
+    dietary: ["alcohol"],
+    portion: "750ml btl",
+    alcoholAbv: "40%",
+    emoji: "🍾",
+    sellSize: "bottle",
+    inventorySkuId: "sku-red-label",
+    bottleSizeMl: 750,
+    pourMl: 30,
+  },
+  {
     id: "m-ara",
     name: "Ara (house)",
     category: "bar",
@@ -522,6 +648,20 @@ const MENU = [
     portion: "30ml",
     alcoholAbv: "40%",
     emoji: "🥃",
+  },
+  {
+    id: "m-druk-btl",
+    name: "Druk Lager Bottle",
+    category: "bar",
+    station: "bar",
+    netPrice: 180,
+    dietary: ["alcohol"],
+    portion: "330ml",
+    alcoholAbv: "5%",
+    emoji: "🍺",
+    sellSize: "bottle",
+    inventorySkuId: "sku-beer",
+    bottleSizeMl: 330,
   },
   {
     id: "10000000-0000-4000-8000-000000000202",
@@ -710,8 +850,9 @@ export const useFnbStore = create<FnbState>((set, get) => ({
   category: "restaurant",
   search: "",
   cart: [],
-  tableLabel: "T-01",
-  coverCount: 2,
+  tableLabel: "Counter",
+  saleKind: "counter",
+  coverCount: 1,
   selectedStayId: null,
   heldChecks: [],
   kots: [],
@@ -723,6 +864,59 @@ export const useFnbStore = create<FnbState>((set, get) => ({
   voidPin: "",
 
   hydrateCatalog: async () => {
+    const applyMenu = (
+      remote: {
+        id: string;
+        name: string;
+        category: string;
+        station: string;
+        netPrice: number;
+        eightySixed?: boolean;
+        sellSize?: "pek" | "bottle" | "single" | "case" | null;
+        inventorySkuCode?: string | null;
+      }[],
+    ) => {
+      const localById = new Map(MENU.map((m) => [m.id, m]));
+      const skus = useInventoryStore.getState().skus;
+      const skuByCode = new Map(
+        skus.map((s) => [s.code.toUpperCase(), s] as const),
+      );
+      const merged: MenuItem[] = remote
+        .filter((m) => !m.eightySixed)
+        .map((m) => {
+          const local = localById.get(m.id);
+          const code = (m.inventorySkuCode ?? "").trim().toUpperCase();
+          const sku = code ? skuByCode.get(code) : undefined;
+          const sellSize =
+            m.sellSize ?? local?.sellSize;
+          return {
+            id: m.id,
+            name: m.name,
+            category: (m.category as PosCategory) || "restaurant",
+            station: (m.station as KdsStation) || "kitchen",
+            netPrice: m.netPrice,
+            dietary: local?.dietary ?? ["veg"],
+            portion: local?.portion,
+            emoji: local?.emoji ?? "🍽️",
+            popular: local?.popular,
+            alcoholAbv: local?.alcoholAbv,
+            sellSize: sellSize || undefined,
+            inventorySkuId: sku?.id ?? local?.inventorySkuId,
+            bottleSizeMl: sku?.bottleSizeMl ?? local?.bottleSizeMl,
+            pourMl: sku?.standardPourMl ?? local?.pourMl,
+          };
+        });
+      /* Live builds boot with [] — never leave POS blank if API returns empty. */
+      if (merged.length === 0) {
+        for (const m of MENU) merged.push(m);
+      } else {
+        for (const m of MENU) {
+          if (!merged.some((x) => x.id === m.id)) merged.push(m);
+        }
+      }
+      return merged;
+    };
+
     try {
       const snap = await apiGet<{
         ok: boolean;
@@ -737,25 +931,6 @@ export const useFnbStore = create<FnbState>((set, get) => ({
         }[];
         shift: PosShift | null;
       }>(`/v1/pos/catalog?propertyId=${sessionPropertyId()}`);
-      const localById = new Map(MENU.map((m) => [m.id, m]));
-      const merged: MenuItem[] = snap.menu.map((m) => {
-        const local = localById.get(m.id);
-        return {
-          id: m.id,
-          name: m.name,
-          category: (m.category as PosCategory) || "restaurant",
-          station: (m.station as KdsStation) || "kitchen",
-          netPrice: m.netPrice,
-          dietary: local?.dietary ?? ["veg"],
-          portion: local?.portion,
-          emoji: local?.emoji ?? "🍽️",
-          popular: local?.popular,
-          alcoholAbv: local?.alcoholAbv,
-        };
-      });
-      for (const m of MENU) {
-        if (!merged.some((x) => x.id === m.id)) merged.push(m);
-      }
       const outletsRaw = snap.outlets.length ? snap.outlets : DEFAULT_OUTLETS;
       const outlets = outletsRaw.every((o) => UUID_RE.test(o.id))
         ? outletsRaw
@@ -763,39 +938,74 @@ export const useFnbStore = create<FnbState>((set, get) => ({
       set({
         outlets,
         outletId: outlets[0]?.id ?? DEFAULT_OUTLETS[0]!.id,
-        menu: merged,
+        menu: applyMenu(snap.menu ?? []),
         shift: snap.shift,
       });
-      const kds = await apiGet<{
-        ok: boolean;
-        tickets: {
-          id: string;
-          ticketNo: string;
-          station: string;
-          status: string;
-          tableLabel: string;
-          createdAt: number;
-          orderId: string;
-          lines: { menuItemId: string; name: string; qty: number; note?: string }[];
-        }[];
-      }>(`/v1/kds/tickets?propertyId=${sessionPropertyId()}`);
-      set({
-        kots: kds.tickets.map((t) => ({
-          id: t.id,
-          ticketNo: t.ticketNo,
-          station: t.station as KdsStation,
-          status: t.status as KotStatus,
-          createdAt: t.createdAt,
-          bumpedAt: t.status === "bumped" ? Date.now() : null,
-          tableLabel: t.tableLabel,
-          roomNumber: null,
-          guestName: null,
-          orderId: t.orderId,
-          lines: t.lines,
-        })),
-      });
+      try {
+        const kds = await apiGet<{
+          ok: boolean;
+          tickets: {
+            id: string;
+            ticketNo: string;
+            station: string;
+            status: string;
+            tableLabel: string;
+            createdAt: number;
+            orderId: string;
+            lines: { menuItemId: string; name: string; qty: number; note?: string }[];
+          }[];
+        }>(`/v1/kds/tickets?propertyId=${sessionPropertyId()}`);
+        set({
+          kots: kds.tickets.map((t) => ({
+            id: t.id,
+            ticketNo: t.ticketNo,
+            station: t.station as KdsStation,
+            status: t.status as KotStatus,
+            createdAt: t.createdAt,
+            bumpedAt: t.status === "bumped" ? Date.now() : null,
+            tableLabel: t.tableLabel,
+            roomNumber: null,
+            guestName: null,
+            orderId: t.orderId,
+            lines: t.lines,
+          })),
+        });
+      } catch {
+        /* KDS optional — menu already applied */
+      }
+      try {
+        const floor = await runCommand<{
+          tables: Array<{
+            id: string;
+            label: string;
+            seats: number;
+            status: string;
+          }>;
+        }>("dining.ensureFloor", {
+          propertyId: sessionPropertyId(),
+          idempotencyKey: newIdempotencyKey(),
+        });
+        if (floor.ok && floor.data?.tables?.length) {
+          set({
+            tables: floor.data.tables.map((t) => ({
+              id: t.id,
+              label: t.label,
+              seats: t.seats,
+              status:
+                t.status === "seated" || t.status === "billed"
+                  ? t.status
+                  : ("free" as const),
+            })),
+          });
+        }
+      } catch {
+        /* Floor optional — DEFAULT_TABLES remain */
+      }
       return { ok: true };
     } catch (e) {
+      if (get().menu.length === 0) {
+        set({ menu: applyMenu([]) });
+      }
       return {
         ok: false,
         error: e instanceof Error ? e.message : "Catalog hydrate failed",
@@ -807,6 +1017,9 @@ export const useFnbStore = create<FnbState>((set, get) => ({
   selectTable: (label) =>
     set((s) => ({
       tableLabel: label,
+      saleKind: (label === "Counter" ? "counter" : "table") as PosSaleKind,
+      selectedStayId: label === "Counter" ? null : s.selectedStayId,
+      coverCount: label === "Counter" ? 1 : s.coverCount,
       apiOrderId: null,
       tables: s.tables.map((t) =>
         t.label === label
@@ -814,11 +1027,42 @@ export const useFnbStore = create<FnbState>((set, get) => ({
           : t,
       ),
     })),
+  setSaleKind: (kind) => {
+    if (kind === "counter") {
+      set((s) => ({
+        saleKind: "counter",
+        tableLabel: "Counter",
+        selectedStayId: null,
+        coverCount: 1,
+        apiOrderId: null,
+        tables: s.tables.map((t) =>
+          t.label === "Counter"
+            ? { ...t, status: t.status === "free" ? "seated" : t.status }
+            : t,
+        ),
+      }));
+      return;
+    }
+    if (kind === "room") {
+      set({ saleKind: "room" });
+      return;
+    }
+    set((s) => ({
+      saleKind: "table",
+      tableLabel: s.tableLabel === "Counter" ? "T-01" : s.tableLabel,
+      apiOrderId: null,
+    }));
+  },
   setCategory: (c) => set({ category: c }),
   setSearch: (q) => set({ search: q }),
   setTableLabel: (t) => set({ tableLabel: t }),
   setCoverCount: (n) => set({ coverCount: Math.max(1, n) }),
-  setSelectedStayId: (id) => set({ selectedStayId: id }),
+  setSelectedStayId: (id) =>
+    set((s) => ({
+      selectedStayId: id,
+      saleKind: id ? ("room" as const) : s.saleKind === "room" ? ("counter" as const) : s.saleKind,
+      tableLabel: id && s.tableLabel === "Counter" ? "RS" : s.tableLabel,
+    })),
   setKdsStation: (s) => set({ kdsStation: s }),
   setSettleOpen: (open) => set({ settleOpen: open }),
   setCashTendered: (n) => set({ cashTendered: Math.max(0, n) }),
@@ -894,6 +1138,23 @@ export const useFnbStore = create<FnbState>((set, get) => ({
   addToCart: (menuItemId) => {
     const item = get().menu.find((m) => m.id === menuItemId);
     if (!item) return;
+    if (item.inventorySkuId && item.sellSize) {
+      const sku = useInventoryStore
+        .getState()
+        .skus.find((s) => s.id === item.inventorySkuId);
+      if (!sku) return { ok: false, error: "Bar stock SKU missing" };
+      const inCart = get().cart
+        .filter((l) => l.menuItemId === menuItemId)
+        .reduce((n, l) => n + l.qty, 0);
+      const probe = applyBarSale({
+        onHand: sku.onHand,
+        sellSize: item.sellSize,
+        qty: inCart + 1,
+        pourMl: item.pourMl ?? sku.standardPourMl ?? DEFAULT_PEK_ML,
+        bottleSizeMl: item.bottleSizeMl ?? sku.bottleSizeMl,
+      });
+      if (!probe.ok) return { ok: false, error: probe.error };
+    }
     set((s) => {
       const existing = s.cart.find((l) => l.menuItemId === menuItemId && !l.note);
       if (existing) {
@@ -920,9 +1181,22 @@ export const useFnbStore = create<FnbState>((set, get) => ({
   },
 
   bumpQty: (key, delta) => {
+    const line = get().cart.find((l) => l.key === key);
+    if (line?.stockDrained) {
+      return;
+    }
     set((s) => ({
       cart: s.cart
-        .map((l) => (l.key === key ? { ...l, qty: l.qty + delta } : l))
+        .map((l) =>
+          l.key === key
+            ? {
+                ...l,
+                qty: l.qty + delta,
+                /* Qty change after Fire must re-push — clear sync flag. */
+                apiSynced: false,
+              }
+            : l,
+        )
         .filter((l) => l.qty > 0),
     }));
   },
@@ -987,8 +1261,9 @@ export const useFnbStore = create<FnbState>((set, get) => ({
       cashTendered: 0,
       settleOpen: false,
       apiOrderId: null,
-      tableLabel: "T-01",
-      coverCount: 2,
+      tableLabel: "Counter",
+      saleKind: "counter" as const,
+      coverCount: 1,
     });
     return { ok: true, id };
   },
@@ -1066,16 +1341,42 @@ export const useFnbStore = create<FnbState>((set, get) => ({
       coverCount: state.coverCount,
       bookingId,
       cart: state.cart.map((l) => ({
+        key: l.key,
         menuItemId: l.menuItemId,
         qty: l.qty,
         note: l.note,
+        apiSynced: l.apiSynced,
       })),
       fire: true,
     });
     if (!remote.ok) return { ok: false, error: remote.error };
+    if (remote.syncedKeys.length) {
+      const keyed = new Set(remote.syncedKeys);
+      set((s) => ({
+        cart: s.cart.map((l) =>
+          keyed.has(l.key) ? { ...l, apiSynced: true } : l,
+        ),
+      }));
+    }
+
+    /* Bar stock leaves on Fire (pour / bottle), not wait for Settle. */
+    const stock = drainBarStockForCart(
+      get().cart,
+      get().menu,
+      remote.orderId,
+    );
+    if (!stock.ok) return { ok: false, error: stock.error };
+    if (stock.drainedKeys.length) {
+      const drained = new Set(stock.drainedKeys);
+      set((s) => ({
+        cart: s.cart.map((l) =>
+          drained.has(l.key) ? { ...l, stockDrained: true } : l,
+        ),
+      }));
+    }
 
     const byStation = new Map<KdsStation, CartLine[]>();
-    for (const line of state.cart) {
+    for (const line of get().cart) {
       const list = byStation.get(line.station) ?? [];
       list.push(line);
       byStation.set(line.station, list);
@@ -1244,9 +1545,11 @@ export const useFnbStore = create<FnbState>((set, get) => ({
       coverCount: state.coverCount,
       bookingId,
       cart: settleCart.map((l) => ({
+        key: l.key,
         menuItemId: l.menuItemId,
         qty: l.qty,
         note: l.note,
+        apiSynced: l.apiSynced,
       })),
       fire: !state.apiOrderId,
       settle: {
@@ -1258,6 +1561,25 @@ export const useFnbStore = create<FnbState>((set, get) => ({
       },
     });
     if (!remote.ok) return { ok: false, error: remote.error };
+    if (remote.syncedKeys.length) {
+      const keyed = new Set(remote.syncedKeys);
+      set((s) => ({
+        cart: s.cart.map((l) =>
+          keyed.has(l.key) ? { ...l, apiSynced: true } : l,
+        ),
+      }));
+    }
+
+    /* Drain only lines not already taken on Fire (settle-without-fire path). */
+    const stock = drainBarStockForCart(
+      settleCart,
+      get().menu,
+      remote.orderId,
+    );
+    if (!stock.ok) {
+      console.error("[fnb] bar stock drain after settle", stock.error);
+      return { ok: false, error: stock.error };
+    }
 
     if (tender === "room_charge" && stay) {
       await fo.hydrateFromApi();

@@ -1,5 +1,5 @@
 import { Package, Plus, Minus } from "lucide-react";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -21,6 +21,8 @@ import {
   useInventoryStore,
   type StockSku,
 } from "../lib/inventory-store";
+import { hydrateInventoryFromApi, persistInventoryMove } from "../lib/inventory-remote";
+import { runCommandRaw, sessionPropertyId } from "../lib/api";
 
 type CatFilter = "all" | StockSku["category"];
 
@@ -43,6 +45,18 @@ export function StockPage() {
     "waste",
   );
   const [adjustNote, setAdjustNote] = useState("");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [skuCode, setSkuCode] = useState("");
+  const [skuName, setSkuName] = useState("");
+  const [skuCategory, setSkuCategory] = useState("kitchen");
+  const [skuUom, setSkuUom] = useState("ea");
+
+  useEffect(() => {
+    void hydrateInventoryFromApi().then((res) => {
+      if (!res.ok) setLoadError(res.error);
+      else setLoadError(null);
+    });
+  }, []);
 
   const low = useMemo(() => lowStockSkus(skus), [skus]);
   const filtered = useMemo(
@@ -94,7 +108,7 @@ export function StockPage() {
               <Badge tone="teal">F&B · HK</Badge>
             </div>
             <p className="m-0 mt-0.5 text-xs text-[var(--hos-ink-3)]">
-              Opening baseline · sales/waste reduced · live on hand
+              Postgres SKU ledger · opening · movements · live on hand
             </p>
           </div>
           <Link
@@ -104,6 +118,10 @@ export function StockPage() {
             Purchase / GRN entry →
           </Link>
         </div>
+
+        {loadError ? (
+          <p className="m-0 text-xs text-[var(--hos-danger)]">{loadError}</p>
+        ) : null}
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <KpiCard
@@ -215,6 +233,53 @@ export function StockPage() {
           )}
         </GlassPanel>
 
+        <GlassPanel className="flex flex-col gap-2 p-3.5">
+          <strong className="text-sm text-[var(--hos-ink)]">New SKU</strong>
+          <div className="grid gap-2 sm:grid-cols-4">
+            <input value={skuCode} onChange={(e) => setSkuCode(e.target.value)} placeholder="Code" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs" />
+            <input value={skuName} onChange={(e) => setSkuName(e.target.value)} placeholder="Name" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+            <select value={skuCategory} onChange={(e) => setSkuCategory(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs">
+              <option value="kitchen">Kitchen</option>
+              <option value="bar">Bar</option>
+              <option value="housekeeping">Housekeeping</option>
+              <option value="general">General</option>
+            </select>
+            <input value={skuUom} onChange={(e) => setSkuUom(e.target.value)} placeholder="UOM" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+          </div>
+          <Button
+            size="sm"
+            onClick={() => {
+              const propertyId = sessionPropertyId();
+              if (!propertyId || !skuCode.trim() || !skuName.trim()) {
+                toast.error("SKU code and name required");
+                return;
+              }
+              start(() => {
+                void (async () => {
+                  const res = await runCommandRaw("inventory.skus.upsert", {
+                    propertyId,
+                    code: skuCode,
+                    name: skuName,
+                    category: skuCategory,
+                    baseUom: skuUom || "ea",
+                  });
+                  if (!res.ok) {
+                    toast.error(res.error);
+                    return;
+                  }
+                  toast.success("SKU saved");
+                  setSkuCode("");
+                  setSkuName("");
+                  const hyd = await hydrateInventoryFromApi();
+                  if (!hyd.ok) setLoadError(hyd.error);
+                })();
+              });
+            }}
+          >
+            Save SKU
+          </Button>
+        </GlassPanel>
+
         <div className="grid gap-3 lg:grid-cols-2">
           <GlassPanel className="flex flex-col gap-2 p-3.5">
             <strong className="text-sm text-[var(--hos-ink)]">Manual adjustment</strong>
@@ -289,17 +354,33 @@ export function StockPage() {
                 className="flex-1"
                 onClick={() => {
                   start(() => {
-                    const res = adjustStock({
-                      skuId: adjustSkuId,
-                      delta: Number(adjustDelta) || 0,
-                      reason: adjustReason,
-                      note: adjustNote,
-                    });
-                    if (!res.ok) toast.error(res.error);
-                    else {
-                      toast.success("Stock adjusted");
-                      setAdjustNote("");
-                    }
+                    void (async () => {
+                      const delta = Number(adjustDelta) || 0;
+                      const persisted = await persistInventoryMove({
+                        skuId: adjustSkuId,
+                        kind: adjustReason,
+                        qtyDelta: delta,
+                        note: adjustNote,
+                      });
+                      if (persisted.ok) {
+                        toast.success("Stock adjusted");
+                        setAdjustNote("");
+                        return;
+                      }
+                      const res = adjustStock({
+                        skuId: adjustSkuId,
+                        delta,
+                        reason: adjustReason,
+                        note: adjustNote,
+                      });
+                      if (!res.ok) toast.error(persisted.error || res.error);
+                      else {
+                        toast.success("Stock adjusted locally", {
+                          description: persisted.error,
+                        });
+                        setAdjustNote("");
+                      }
+                    })();
                   });
                 }}
               >

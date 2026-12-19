@@ -23,7 +23,7 @@ function tone(st: HkStatus): string {
   if (st === "dirty")
     return "border-[rgba(245,158,11,0.45)] bg-[rgba(245,158,11,0.12)]";
   if (st === "occupied")
-    return "border-[rgba(59,130,246,0.4)] bg-[rgba(59,130,246,0.12)]";
+    return "border-[color-mix(in_srgb,var(--hos-primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)]";
   return "border-[rgba(239,68,68,0.4)] bg-[rgba(239,68,68,0.12)]";
 }
 

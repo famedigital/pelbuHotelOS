@@ -1,4 +1,11 @@
 import { quoteNight, permission, type RateEntryMode } from "@hos-v2/domain";
+import {
+  createRoomPersist,
+  getDb,
+  queryParams,
+  upsertRoomTypePersist,
+} from "@hos-v2/db";
+import { hashPin } from "./auth-pin.js";
 import { z } from "zod";
 import {
   assertPermission,
@@ -60,6 +67,17 @@ registerCommand("settings.upsertRoomType", async (raw, ctx) => {
     store.roomTypes.push(row);
   }
 
+  const db = getDb();
+  if (db) {
+    const persisted = await upsertRoomTypePersist(db, row);
+    if (!persisted.ok) {
+      if (!existing) {
+        store.roomTypes = store.roomTypes.filter((t) => t.id !== id);
+      }
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+
   ctx.audit({
     action: "settings.upsertRoomType",
     entityType: "room_type",
@@ -104,7 +122,9 @@ registerCommand("settings.createRoom", async (raw, ctx) => {
     return { ok: true, data: dup };
   }
   if (input.id) {
-    const byId = store.rooms.find((r) => r.id === input.id);
+    const byId = store.rooms.find(
+      (r) => r.id === input.id && r.propertyId === input.propertyId,
+    );
     if (byId) return { ok: true, data: byId };
   }
 
@@ -117,6 +137,23 @@ registerCommand("settings.createRoom", async (raw, ctx) => {
     hkStatus: "clean",
   };
   store.rooms.push(row);
+
+  const db = getDb();
+  if (db) {
+    const persisted = await createRoomPersist(db, {
+      id: row.id,
+      propertyId: row.propertyId,
+      roomTypeId: row.roomTypeId,
+      number: row.number,
+      floor: row.floor,
+      hkStatus: row.hkStatus,
+    });
+    if (!persisted.ok) {
+      store.rooms = store.rooms.filter((r) => r.id !== row.id);
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+
   ctx.audit({
     action: "settings.createRoom",
     entityType: "room",
@@ -151,6 +188,25 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
   if (input.gstEnabled !== undefined) p.gstEnabled = input.gstEnabled;
   if (input.checkInTime !== undefined) p.checkInTime = input.checkInTime;
   if (input.checkOutTime !== undefined) p.checkOutTime = input.checkOutTime;
+
+  const db = getDb();
+  if (db) {
+    try {
+      await queryParams(
+        `UPDATE v2.properties
+         SET name = $2,
+             sc_rate = $3,
+             gst_rate = $4,
+             gst_enabled = $5,
+             updated_at = now()
+         WHERE id = $1::uuid`,
+        [p.id, p.name, p.scRate, p.gstRate, p.gstEnabled],
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `PROPERTY_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  }
 
   ctx.audit({
     action: "settings.updateProperty",
@@ -193,6 +249,22 @@ registerCommand("hr.createStaff", async (raw, ctx) => {
     active: true,
   };
   store.staff.push(row);
+  const db = getDb();
+  if (db) {
+    try {
+      const pinHash = input.pin ? hashPin(input.pin) : null;
+      await queryParams(
+        `INSERT INTO v2.staff (id, property_id, display_name, role, desk_role, pin_hash, pin_reset_required, can_login, active)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $4, $5, $6, true, true)
+         ON CONFLICT (id) DO NOTHING`,
+        [row.id, row.propertyId, row.displayName, row.role, pinHash, !input.pin],
+      );
+    } catch (err) {
+      store.staff = store.staff.filter((s) => s.id !== row.id);
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `STAFF_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  }
   ctx.audit({
     action: "hr.createStaff",
     entityType: "staff",
@@ -220,23 +292,53 @@ registerCommand("hr.setStaffPin", async (raw, ctx) => {
   const staff = store.staff.find(
     (s) => s.id === input.staffId && s.propertyId === input.propertyId,
   );
-  if (!staff) return { ok: false, error: "Staff not found", code: "NOT_FOUND" };
-  staff.pinSet = true;
-  if (input.role) staff.role = input.role;
+  const db = getDb();
+  if (db) {
+    try {
+      const pinHash = hashPin(input.pin);
+      const updated = await queryParams<{ id: string }>(
+        `UPDATE v2.staff
+         SET pin_hash = $1,
+             pin_reset_required = false,
+             pin_set_at = now(),
+             role = COALESCE($2, role),
+             desk_role = COALESCE($2, desk_role),
+             version = version + 1
+         WHERE id = $3::uuid AND property_id = $4::uuid
+         RETURNING id`,
+        [pinHash, input.role ?? null, input.staffId, input.propertyId],
+      );
+      if (updated.length === 0 && !staff) {
+        return { ok: false, error: "Staff not found", code: "NOT_FOUND" };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `STAFF_PIN_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  } else if (!staff) {
+    return { ok: false, error: "Staff not found", code: "NOT_FOUND" };
+  }
+  if (staff) {
+    staff.pinSet = true;
+    if (input.role) staff.role = input.role;
+  }
 
   ctx.audit({
     action: "hr.setStaffPin",
     entityType: "staff",
-    entityId: staff.id,
-    after: { role: staff.role, pinSet: true },
+    entityId: input.staffId,
+    after: { role: input.role ?? staff?.role, pinSet: true },
   });
   ctx.emit({
     type: "staff.role_changed",
     aggregateType: "staff",
-    aggregateId: staff.id,
-    payload: { role: staff.role },
+    aggregateId: input.staffId,
+    payload: { role: staff?.role ?? input.role },
   });
-  return { ok: true, data: staff };
+  return {
+    ok: true,
+    data: staff ?? { id: input.staffId, propertyId: input.propertyId, role: input.role, pinSet: true },
+  };
 });
 
 registerCommand("rates.createPlan", async (raw, ctx) => {
@@ -267,6 +369,22 @@ registerCommand("rates.createPlan", async (raw, ctx) => {
     mealPlan: input.mealPlan,
     currency: "BTN",
   };
+  const db = getDb();
+  if (db) {
+    try {
+      await queryParams(
+        `INSERT INTO v2.rate_plans (id, property_id, code, name, currency, meal_plan)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`,
+        [row.id, row.propertyId, row.code, row.name, row.currency, row.mealPlan],
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/duplicate key|unique constraint/i.test(msg)) {
+        return { ok: false, error: "Rate plan code exists", code: "CONFLICT" };
+      }
+      return { ok: false, error: `RATE_PLAN_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  }
   store.ratePlans.push(row);
   ctx.audit({
     action: "rates.createPlan",
@@ -338,6 +456,22 @@ registerCommand("rates.publishRange", async (raw, ctx) => {
     serviceChargeRate: p.scRate,
   });
   const days = datesInclusive(input.fromDate, input.toDate);
+  const db = getDb();
+  if (db && days.length > 0) {
+    try {
+      await queryParams(
+        `INSERT INTO v2.rates (property_id, rate_plan_id, room_type_id, stay_date, net_amount)
+         SELECT $1::uuid, $2::uuid, $3::uuid, d::date, $4::numeric(12,2)
+         FROM unnest($5::text[]) AS d
+         ON CONFLICT (rate_plan_id, room_type_id, stay_date) DO UPDATE
+           SET net_amount = EXCLUDED.net_amount, version = v2.rates.version + 1`,
+        [input.propertyId, input.ratePlanId, input.roomTypeId, quoted.amountBtn, days],
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `RATES_PUBLISH_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  }
   let upserted = 0;
   for (const stayDate of days) {
     const existing = store.rates.find(

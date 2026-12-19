@@ -59,7 +59,7 @@ export function CommandPalette({
             aria-modal
             className={cn(
               "relative z-[1] w-full max-w-xl overflow-hidden rounded-[16px] border border-white/14",
-              "bg-[rgba(255,255,255,0.9)] shadow-[0_24px_80px_-20px_rgba(37,99,235,0.45)] backdrop-blur-[28px]",
+              "bg-[rgba(255,255,255,0.9)] shadow-[0_24px_80px_-20px_color-mix(in_srgb,var(--hos-primary)_45%,transparent)] backdrop-blur-[28px]",
             )}
             initial={reduce ? false : { opacity: 0, y: -12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -91,7 +91,7 @@ export function CommandPalette({
                             item.onSelect();
                             onOpenChange(false);
                           }}
-                          className="flex cursor-pointer items-center justify-between rounded-[8px] px-3 py-2 text-sm text-[var(--hos-ink)] aria-selected:bg-[rgba(37,99,235,0.12)] aria-selected:text-[var(--hos-primary)]"
+                          className="flex cursor-pointer items-center justify-between rounded-[8px] px-3 py-2 text-sm text-[var(--hos-ink)] aria-selected:bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] aria-selected:text-[var(--hos-primary)]"
                         >
                           <span>{item.label}</span>
                           {item.hint ? (

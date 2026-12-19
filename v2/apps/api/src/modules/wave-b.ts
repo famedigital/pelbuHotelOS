@@ -13,8 +13,11 @@ import {
   createReservationPersist,
   ensureAgencyFolioPersist,
   getDb,
+  queryParams,
   releaseRoomBlockPersist,
   updateBookingGuestRosterPersist,
+  updateBookingBillingModePersist,
+  updateBookingLinePersist,
   updateBookingNotesPersist,
   updateBookingStatusPersist,
   upsertGuestPersist,
@@ -39,6 +42,8 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
       checkOut: z.string(),
       roomTypeId: z.string().uuid(),
       ratePlanId: z.string().uuid().optional(),
+      /** Negotiated EP room net (BTN). Wins over rate-plan cell when set. */
+      nightlyNet: z.number().finite().min(0).max(10_000_000).optional(),
       mealPlan: z.enum(["EP", "CP", "MAP", "AP"]).default("EP"),
       groupId: z.string().uuid().optional(),
       agentId: z.string().uuid().optional(),
@@ -81,8 +86,11 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
     guestId = g.id;
   }
 
-  let netAmount: number | null = null;
-  if (input.ratePlanId) {
+  let netAmount: number | null =
+    input.nightlyNet != null && Number.isFinite(input.nightlyNet)
+      ? input.nightlyNet
+      : null;
+  if (netAmount == null && input.ratePlanId) {
     const cell = store.rates.find(
       (r) =>
         r.propertyId === input.propertyId &&
@@ -111,6 +119,7 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
     checkOut: input.checkOut,
     source: input.source,
     agencyName: input.agencyName?.trim() || null,
+    billingMode: "standard" as const,
     lines: [
       {
         id: lineId,
@@ -906,6 +915,82 @@ registerCommand("reservations.updateNotes", async (raw, ctx) => {
   return { ok: true, data: { bookingId: booking.id, notes: booking.notes } };
 });
 
+registerCommand("reservations.setBillingMode", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      bookingId: z.string().uuid(),
+      billingMode: z.enum(["standard", "complementary", "no_bill"]),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("stayview", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const booking = store.bookings.find(
+    (b) => b.id === input.bookingId && b.propertyId === input.propertyId,
+  );
+  if (!booking) return { ok: false, error: "Booking not found", code: "NOT_FOUND" };
+
+  const prevMode = booking.billingMode ?? "standard";
+  booking.billingMode = input.billingMode;
+  if (input.billingMode === "complementary") {
+    const tag = "FOC complementary — do not issue tax invoice";
+    const notes = booking.notes?.trim() ?? "";
+    booking.notes = notes.includes("FOC complementary")
+      ? notes
+      : [notes, tag].filter(Boolean).join(" · ");
+    for (const line of booking.lines) {
+      line.netAmount = 0;
+      line.mealPlan = "EP";
+    }
+  }
+
+  const db = getDb();
+  if (db) {
+    const persisted = await updateBookingBillingModePersist(db, {
+      propertyId: input.propertyId,
+      bookingId: booking.id,
+      billingMode: input.billingMode,
+      zeroPackageRate: input.billingMode === "complementary",
+    });
+    if (!persisted.ok) {
+      booking.billingMode = prevMode;
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+    if (
+      input.billingMode === "complementary" &&
+      booking.notes != null
+    ) {
+      const notesOk = await updateBookingNotesPersist(db, {
+        propertyId: input.propertyId,
+        bookingId: booking.id,
+        notes: booking.notes,
+      });
+      if (!notesOk.ok) {
+        return { ok: false, error: notesOk.error, code: "PERSIST" };
+      }
+    }
+  }
+
+  ctx.audit({
+    action: "reservations.setBillingMode",
+    entityType: "booking",
+    entityId: booking.id,
+    after: { billingMode: input.billingMode },
+  });
+  return {
+    ok: true,
+    data: {
+      bookingId: booking.id,
+      billingMode: booking.billingMode,
+      notes: booking.notes ?? null,
+    },
+  };
+});
+
 registerCommand("reservations.checkOut", async (raw, ctx) => {
   const input = z
     .object({
@@ -1005,6 +1090,24 @@ registerCommand("reservations.confirm", async (raw, ctx) => {
     return { ok: false, error: `Not a hold (${booking.status})`, code: "STATE" };
   }
   booking.status = "confirmed";
+  const dbConfirm = getDb();
+  if (dbConfirm) {
+    const persisted = await updateBookingStatusPersist(dbConfirm, {
+      propertyId: input.propertyId,
+      bookingId: booking.id,
+      status: "confirmed",
+    });
+    if (!persisted.ok) {
+      booking.status = "held";
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+  ctx.audit({
+    action: "reservations.confirm",
+    entityType: "booking",
+    entityId: booking.id,
+    after: { status: "confirmed" },
+  });
   ctx.emit({
     type: "booking.confirmed",
     aggregateType: "booking",
@@ -1033,11 +1136,30 @@ registerCommand("reservations.cancel", async (raw, ctx) => {
   if (["checked_in", "checked_out", "cancelled"].includes(booking.status)) {
     return { ok: false, error: `Cannot cancel ${booking.status}`, code: "STATE" };
   }
+  const priorStatus = booking.status;
   booking.status = "cancelled";
   for (const a of store.assignments) {
     if (a.bookingId === booking.id) a.active = false;
   }
   for (const line of booking.lines) line.roomId = null;
+  const dbCancel = getDb();
+  if (dbCancel) {
+    const persisted = await updateBookingStatusPersist(dbCancel, {
+      propertyId: input.propertyId,
+      bookingId: booking.id,
+      status: "cancelled",
+    });
+    if (!persisted.ok) {
+      booking.status = priorStatus;
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+  ctx.audit({
+    action: "reservations.cancel",
+    entityType: "booking",
+    entityId: booking.id,
+    after: { status: "cancelled" },
+  });
   ctx.emit({
     type: "booking.cancelled",
     aggregateType: "booking",
@@ -1045,6 +1167,87 @@ registerCommand("reservations.cancel", async (raw, ctx) => {
     payload: {},
   });
   return { ok: true, data: { bookingId: booking.id, status: "cancelled" } };
+});
+
+/** Pre-arrival rate / meal plan edit — durable booking_lines update. */
+registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      bookingId: z.string().uuid(),
+      lineId: z.string().uuid(),
+      nightlyNet: z.number().finite().min(0).max(10_000_000).optional(),
+      mealPlan: z.enum(["EP", "CP", "MAP", "AP"]).optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("reservations", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (input.nightlyNet == null && input.mealPlan == null) {
+    return { ok: false, error: "nightlyNet or mealPlan required", code: "VALIDATION" };
+  }
+
+  const booking = store.bookings.find(
+    (b) => b.id === input.bookingId && b.propertyId === input.propertyId,
+  );
+  if (!booking) return { ok: false, error: "Booking not found", code: "NOT_FOUND" };
+  if (["cancelled", "no_show"].includes(booking.status)) {
+    return { ok: false, error: `Cannot edit rate on ${booking.status}`, code: "STATE" };
+  }
+  const line = booking.lines.find((l) => l.id === input.lineId);
+  if (!line) return { ok: false, error: "Booking line not found", code: "NOT_FOUND" };
+
+  const priorNet = line.netAmount;
+  const priorMeal = line.mealPlan;
+  if (input.nightlyNet != null) line.netAmount = input.nightlyNet;
+  if (input.mealPlan != null) line.mealPlan = input.mealPlan;
+
+  const dbLine = getDb();
+  if (dbLine) {
+    const persisted = await updateBookingLinePersist(dbLine, {
+      propertyId: input.propertyId,
+      bookingId: booking.id,
+      lineId: line.id,
+      netAmount: input.nightlyNet,
+      mealPlan: input.mealPlan,
+    });
+    if (!persisted.ok) {
+      line.netAmount = priorNet;
+      line.mealPlan = priorMeal;
+      return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+
+  ctx.audit({
+    action: "reservations.updateBookingLine",
+    entityType: "booking_line",
+    entityId: line.id,
+    after: {
+      nightlyNet: line.netAmount,
+      mealPlan: line.mealPlan,
+    },
+  });
+  ctx.emit({
+    type: "booking.line_updated",
+    aggregateType: "booking",
+    aggregateId: booking.id,
+    payload: {
+      lineId: line.id,
+      nightlyNet: line.netAmount,
+      mealPlan: line.mealPlan,
+    },
+  });
+  return {
+    ok: true,
+    data: {
+      bookingId: booking.id,
+      lineId: line.id,
+      nightlyNet: line.netAmount,
+      mealPlan: line.mealPlan,
+    },
+  };
 });
 
 registerCommand("guests.upsert", async (raw, ctx) => {
@@ -1291,6 +1494,19 @@ registerCommand("groups.create", async (raw, ctx) => {
     name: input.name,
     agentId: null as string | null,
   };
+  const db = getDb();
+  if (db) {
+    try {
+      await queryParams(
+        `INSERT INTO v2.groups (id, property_id, name, agent_id)
+         VALUES ($1::uuid, $2::uuid, $3, $4::uuid)`,
+        [row.id, row.propertyId, row.name, row.agentId],
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `GROUP_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  }
   store.groups.push(row);
   ctx.emit({
     type: "group.block_created",
@@ -1448,6 +1664,10 @@ registerCommand("night_audit.run", async (raw, ctx) => {
       noShows: noShows.length,
       expiredHolds: holds.length,
       status: "closed",
+      /* RRCO boundary: night audit never issues INV or flips paid. */
+      issuedFiscalDocs: 0,
+      markedFiscalPaid: 0,
+      mutatedFiscalAmounts: 0,
     },
   };
 });

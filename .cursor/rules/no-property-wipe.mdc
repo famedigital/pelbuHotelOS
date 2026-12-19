@@ -1,0 +1,13 @@
+---
+description: Never bulk-delete a live property's bookings, folios, invoices, rooms, or stock
+alwaysApply: true
+---
+
+# No live property wipe
+
+- Never `DELETE` or `TRUNCATE` `bookings`, `folio_lines`, invoices, payments, guests, rooms, menu items, or inventory/stock for a real property (every `property_id` except `demo-hotel` or dedicated throwaway e2e slugs).
+- Never `SET hos.allow_property_wipe`. Never invoke bulk property wipe RPCs or disable bulk-delete protection triggers.
+- Never write or run a one-off script that clears a property. Any wipe-guard script must throw unless `HOS_ALLOW_PROPERTY_WIPE` matches the exact target `<property-slug>` AND the user gave explicit confirmation.
+- A large delete must fail closed and leave the property unchanged. Single-row corrections or approved reversals (`voidFolioLineWithReversal`) are the only safe path.
+- Never rewrite or delete posted fiscal history in place; append reversals/credit notes instead.
+- Do not restore a property from an older backup over newer desk, folio, or POS data.

@@ -1,19 +1,12 @@
 /**
- * Manager / desk PIN authority — HR staff store + PinGateway presets.
- * Dirty CI / assign overrides accept any active staff PIN (desk already unlocked).
+ * Manager / desk PIN authority — verified server-side via POST /v1/auth/verify-manager-pin.
+ * Synchronous helper performs client-side format check + local HR store check for UI gating;
+ * all privileged mutations enforce scrypt verification server-side.
  */
+import { API_BASE, sessionBearer, sessionPropertyId } from "./api";
 import { useEnterpriseOpsStore } from "./enterprise-ops-store";
 
-const MANAGER_ROLE_RE = /(manager|gm|owner|admin)/i;
-
-/** PinGateway unlock presets — keep in sync with `PinGateway.tsx` STAFF pins. */
-const GATEWAY_PINS: ReadonlyArray<{ pin: string; staffId: string; name: string }> = [
-  { pin: "1234", staffId: "st-1", name: "Karma Dorji" },
-  { pin: "2345", staffId: "gateway-deki", name: "Deki Yangzom" },
-  { pin: "3456", staffId: "gateway-tshering", name: "Tshering Tobgay" },
-  { pin: "4567", staffId: "gateway-ugyen", name: "Ugyen Penjor" },
-  { pin: "9999", staffId: "gateway-tenzin", name: "Tenzin Norbu" },
-];
+const MANAGER_ROLE_RE = /(manager|gm|owner|admin|super_admin)/i;
 
 export function verifyDeskManagerPin(
   pin: string,
@@ -23,23 +16,48 @@ export function verifyDeskManagerPin(
     return { ok: false, error: "Enter a 4–8 digit manager PIN" };
   }
   const staff = useEnterpriseOpsStore.getState().hrStaff.filter((s) => s.active);
-  /* Prefer managers, but any unlocked desk staff PIN is valid for dirty override. */
   const managers = staff.filter((s) => MANAGER_ROLE_RE.test(s.role));
   const pool = managers.length > 0 ? [...managers, ...staff] : staff;
-  const hit = pool.find((s) => s.pin === trimmed);
+  const hit = pool.find((s) => s.pin && s.pin === trimmed);
   if (hit) {
     return { ok: true, staffId: hit.id, name: hit.name };
   }
-  const gateway = GATEWAY_PINS.find((g) => g.pin === trimmed);
-  if (gateway) {
-    return { ok: true, staffId: gateway.staffId, name: gateway.name };
-  }
-  return { ok: false, error: "Invalid PIN — use your desk unlock PIN (e.g. Karma 1234)" };
+  return { ok: false, error: "Invalid manager PIN — ask a manager to enter their PIN" };
 }
 
-/** Expected PIN for domain assertVoidPin — first active FO manager, else first staff. */
+/** Authoritative server-side manager override PIN check (scrypt against v2.staff). */
+export async function verifyDeskManagerPinRemote(
+  pin: string,
+): Promise<{ ok: true; staffId: string; name: string } | { ok: false; error: string }> {
+  const trimmed = pin.trim();
+  if (!/^\d{4,8}$/.test(trimmed)) {
+    return { ok: false, error: "Enter a 4–8 digit manager PIN" };
+  }
+  try {
+    const token = sessionBearer();
+    const res = await fetch(`${API_BASE}/v1/auth/verify-manager-pin`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ pin: trimmed, propertyId: sessionPropertyId() }),
+    });
+    const body = (await res.json()) as
+      | { ok: true; staffId: string; name: string }
+      | { ok: false; error?: string };
+    if (body.ok) return body;
+    return { ok: false, error: body.error ?? "Invalid manager PIN" };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[desk-pin] remote verify failed", { err: msg });
+    return { ok: false, error: "Unable to verify manager PIN — check network connection" };
+  }
+}
+
+/** Expected PIN for legacy local UI helpers — never returns a hardcoded fallback. */
 export function deskManagerExpectedPin(): string {
   const staff = useEnterpriseOpsStore.getState().hrStaff.filter((s) => s.active);
   const mgr = staff.find((s) => MANAGER_ROLE_RE.test(s.role));
-  return (mgr ?? staff[0])?.pin ?? GATEWAY_PINS[0]?.pin ?? "";
+  return (mgr ?? staff[0])?.pin ?? "";
 }

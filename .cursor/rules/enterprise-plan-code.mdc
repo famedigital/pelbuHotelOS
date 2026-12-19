@@ -1,0 +1,29 @@
+---
+description: Prevention — plans must not invent bugs; coding stays aware of money, tenant, and UI invariants
+alwaysApply: true
+---
+
+# Plan + code prevention (Hotel OS Bhutan)
+
+Stop bugs in the plan and the first edit. Cleanup and live heals are debt paydown — never the happy path.
+
+## Planning (design / task breakdown)
+
+Refuse plans that would create defects:
+
+- Name money, folio, room-inventory, and stock side effects before UI chrome: `bookings`, `folio_lines`, `property_sequences` (gapless GST serials), atomic PL/pgSQL (`SELECT ... FOR UPDATE`), `idempotency_key` (UUID v4), `property_id` isolation, and quiet saves.
+- Call out anti-patterns from `learn-from-bugs.mdc` (nested Dialog asks, placeholder text saved as values, stale slim-pull caches, optimistic money commits, Save starvation).
+- No "ship then heal live properties" as the design; no wipe-as-fix; no invented schema (e.g. `stays` / `folio_charges`); no Indian tax rules; no offline money outbox.
+- Every step touching bookings, folios, POS/KOT, night audit, or stock lists the gate that proves it (`pnpm typecheck:v2`, `pnpm --dir v2 test`, `pnpm --dir v2 test:e2e:fo`).
+- Prefer smaller, scoped diffs that cannot regress fiscal sequences or balances over big rewrites.
+
+## Coding (before each edit lands)
+
+Awareness checklist:
+
+- Is every query and mutation strictly scoped to the verified `property_id` (no client-trusted tenant IDs, no `service_role` bypass for ordinary reads)?
+- Are multi-step money/inventory changes wrapped in atomic Postgres transactions with `SELECT ... FOR UPDATE` and a client-supplied UUID `idempotency_key`?
+- Are posted `folio_lines` and journal entries strictly append-only (reversals via `voidFolioLineWithReversal`, never in-place edits)?
+- Are money actions fail-closed (blocked offline, null property, insufficient stock/room conflict; pending → server ack → success)?
+- Do nested UI asks render as in-sheet panels rather than stacked Dialog overlays? Do amount inputs stay raw digits (no live commas)?
+- After editing, run the smallest matching gate before claiming done (`pnpm typecheck:v2`, targeted domain unit test, or `pnpm --dir v2 test:e2e:fo`).

@@ -12,21 +12,21 @@ import { cn } from "../lib/cn.js";
 import { springSnappy, volaroEase } from "../motion/presets.js";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-full text-[14px] font-medium tracking-[0.01em] disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hos-primary)] focus-visible:ring-offset-2 will-change-transform",
+  "inline-flex items-center justify-center gap-1.5 rounded-[11px] text-[13.5px] font-semibold tracking-[-0.005em] disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hos-accent,var(--hos-primary))] focus-visible:ring-offset-2 will-change-transform",
   {
     variants: {
       variant: {
         primary:
-          "hos-btn-primary hos-btn-spring text-white shadow-[var(--hos-primary-glow)]",
+          "levena-cta hos-btn-primary hos-btn-spring text-[var(--hos-accent-ink,#1f1603)]",
         ghost:
-          "border border-transparent bg-transparent text-[var(--hos-primary)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)]",
-        danger: "rounded-full bg-[var(--hos-ruby)] text-white shadow-[0_1px_2px_rgba(197,34,31,0.25)]",
+          "border border-transparent bg-transparent text-[var(--hos-ink-2)] hover:bg-[var(--hos-canvas-2)] hover:text-[var(--hos-ink)]",
+        danger: "rounded-[11px] bg-[var(--hos-ruby)] text-white shadow-[0_1px_2px_rgba(179,38,27,0.25)]",
         secondary:
-          "border border-transparent bg-[var(--hos-primary-container)] text-[var(--hos-primary-on-container)] hover:brightness-[0.97]",
+          "border border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink)] shadow-[0_1px_1px_rgba(20,20,18,0.03)] hover:border-[var(--hos-line-2)] hover:bg-[var(--hos-canvas-2)]",
       },
       size: {
-        sm: "h-9 min-h-[36px] px-4 text-[13px]",
-        md: "h-10 min-h-[40px] px-5",
+        sm: "h-8 min-h-[32px] rounded-[9px] px-3 text-[12.5px]",
+        md: "h-10 min-h-[40px] px-4",
         lg: "h-12 min-h-[48px] px-6 text-[15px]",
       },
     },

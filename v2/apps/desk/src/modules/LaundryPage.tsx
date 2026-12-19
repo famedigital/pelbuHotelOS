@@ -204,7 +204,7 @@ export function LaundryPage() {
                   onClick={() => setSpeed(s)}
                   className={`min-h-11 flex-1 rounded-lg px-2 py-2 text-xs font-semibold capitalize ${
                     speed === s
-                      ? "border border-[var(--hos-primary)]/40 bg-[rgba(37,99,235,0.12)] text-[var(--hos-primary)]"
+                      ? "border border-[var(--hos-primary)]/40 bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
                       : "border border-[var(--hos-line)]"
                   }`}
                 >
