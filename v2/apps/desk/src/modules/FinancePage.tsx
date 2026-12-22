@@ -43,6 +43,7 @@ import {
   type MoneyFilter,
 } from "../lib/finance-reports";
 import { PaidUnpaidBar } from "./PaidUnpaidBar";
+import { BillsReceivablePayableDesk } from "./BillsReceivablePayableDesk";
 
 type FinTab =
   | "overview"
@@ -53,6 +54,7 @@ type FinTab =
   | "bs"
   | "tb"
   | "fiscal"
+  | "bills"
   | "till";
 
 const FIN_TABS: readonly FinTab[] = [
@@ -64,6 +66,7 @@ const FIN_TABS: readonly FinTab[] = [
   "bs",
   "tb",
   "fiscal",
+  "bills",
   "till",
 ] as const;
 
@@ -390,9 +393,12 @@ export function FinancePage() {
             { id: "bs", label: "Balance sheet" },
             { id: "tb", label: "Trial balance" },
             { id: "fiscal", label: "Fiscal", count: docs.length },
+            { id: "bills", label: "Bills R / P" },
             { id: "till", label: "Till" },
           ]}
         />
+
+        {tab === "bills" ? <BillsReceivablePayableDesk /> : null}
 
         {tab === "overview" ? (
           <div className="grid gap-4 lg:grid-cols-2">

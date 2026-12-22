@@ -1,0 +1,119 @@
+/* Exact Gokora Classic Pine tokens scoped to the Restaurant Counter & KDS Pass. */
+.hosp-scope {
+  --river: #2e4a52;
+  --river-2: #3d636c;
+  --canvas: #e7ecf0;
+  --paper: #f5f7f8;
+  --paper-2: #ebeff2;
+  --ink: #121210;
+  --ink-mute: #3d4540;
+  --ink-soft: #4a5a54;
+  --pine: var(--river);
+  --pine-2: var(--river-2);
+  --saffron: #f5a311;
+  --saffron-ink: #14201b;
+  --saffron-wash: color-mix(in srgb, var(--saffron) 18%, var(--paper));
+  --danger: #b42318;
+  --line: #c5d0cc;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: Figtree, Roboto, "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.hosp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0px;
+  border: 1px solid transparent;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+  cursor: pointer;
+  padding: 0 0.75rem;
+}
+
+.hosp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hosp-btn-pine {
+  background: var(--pine);
+  border-color: var(--pine);
+  color: #ffffff;
+}
+
+.hosp-btn-pine:hover:not(:disabled) {
+  background: var(--pine-2);
+  border-color: var(--pine-2);
+}
+
+.hosp-btn-saffron {
+  background: var(--saffron);
+  border-color: var(--saffron);
+  color: var(--saffron-ink);
+  font-weight: 600;
+}
+
+.hosp-btn-saffron:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--saffron) 90%, #000);
+}
+
+.hosp-btn-line {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.hosp-btn-line:hover:not(:disabled) {
+  border-color: var(--pine);
+  background: var(--paper-2);
+}
+
+/* Exact Gokora bottom function-key bar */
+.tshong-fkey {
+  display: flex;
+  min-height: 2.75rem;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.125rem;
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--paper) 16%, transparent);
+  background: linear-gradient(180deg, var(--river-2) 0%, var(--river) 100%);
+  color: var(--paper);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.tshong-fkey small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.78;
+}
+
+.tshong-fkey:last-child {
+  border-right: 0;
+}
+
+.tshong-fkey:hover {
+  background: var(--pine-2);
+}
+
+.tshong-fkey-go,
+.tshong-fkey-go:hover {
+  background: var(--saffron);
+  color: var(--saffron-ink);
+}
+
+.tshong-fkey-go small {
+  opacity: 0.9;
+  color: var(--saffron-ink);
+}

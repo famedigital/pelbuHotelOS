@@ -4,7 +4,7 @@
  */
 
 import {
-  TYPES,
+  useCommercialStore,
   type Agent,
   type MealPlan,
   type RateCard,
@@ -189,7 +189,7 @@ export function composeRateSheetPack(input: {
   const selected = input.cards.filter(
     (c) => c.active && input.cardIds.includes(c.id),
   );
-  const rows: RateSheetRow[] = TYPES.map((t) => {
+  const rows: RateSheetRow[] = useCommercialStore.getState().roomTypes.map((t) => {
     const photos = media.find((m) => m.typeCode === t.code)?.photos ?? [];
     const cardCols = selected.map((card) => {
       const cell = input.cells.find(

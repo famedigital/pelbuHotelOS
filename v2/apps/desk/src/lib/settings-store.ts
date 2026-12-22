@@ -28,6 +28,19 @@ function bootHotelName(): string {
   return name || slug || "Hotel";
 }
 
+function onboardedKey(propertyId: string | null): string {
+  return propertyId ? `hos_hotel_onboarded:${propertyId}` : "hos_hotel_onboarded";
+}
+
+function readOnboarded(propertyId: string | null): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(onboardedKey(propertyId)) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export type Dzongkhag =
   | "Paro"
   | "Thimphu"
@@ -57,7 +70,43 @@ export type SettingsRoom = {
   categoryId: string;
 };
 
+/** Print / invoice identity persisted on `v2.properties` (server truth). */
+export type PropertyPrintProfile = {
+  tpn: string;
+  tradeLicense: string;
+  dzongkhag: string;
+  address: string;
+  phone: string;
+  email: string;
+  logoUrl: string;
+  invoiceFooter: string;
+  bankName: string;
+  bankAccount: string;
+  mbobAccount: string;
+  dotStars: number | null;
+  checkInTime: string;
+  checkOutTime: string;
+};
+
+/** `/v1/settings/snapshot` payload (DB-backed when the API has Postgres). */
+export type SettingsSnapshot = {
+  property?: {
+    id: string;
+    name: string;
+    slug?: string;
+    scRate?: number;
+    gstRate?: number;
+    gstEnabled?: boolean;
+  };
+  profile?: PropertyPrintProfile | null;
+  roomTypes?: { id: string; code: string; name: string; baseOccupancy?: number }[];
+  rooms?: { id: string; number: string; floor: string | null; roomTypeId: string }[];
+};
+
 type SettingsState = {
+  /** Tenant whose profile is loaded; null until the first snapshot. */
+  profilePropertyId: string | null;
+  profileLoaded: boolean;
   hotelName: string;
   dzongkhag: Dzongkhag;
   tpn: string;
@@ -65,6 +114,13 @@ type SettingsState = {
   tradeLicense: string;
   checkInTime: string;
   checkOutTime: string;
+  address: string;
+  phone: string;
+  email: string;
+  logoUrl: string;
+  invoiceFooter: string;
+  bankName: string;
+  mbobAccount: string;
   scEnabled: boolean;
   scRate: number;
   tipPoolSharePct: number;
@@ -105,6 +161,10 @@ type SettingsState = {
   startStaffTour: () => void;
   closeStaffTour: () => void;
   completeStaffTour: () => void;
+  /** Blank every tenant-scoped field before another property's snapshot lands. */
+  resetForProperty: (propertyId: string | null) => void;
+  /** Apply server identity, fiscal rates, print profile and inventory. */
+  applyServerSnapshot: (propertyId: string, snap: SettingsSnapshot) => void;
   updateProfile: (patch: Partial<Pick<SettingsState,
     | "hotelName"
     | "dzongkhag"
@@ -113,6 +173,11 @@ type SettingsState = {
     | "tradeLicense"
     | "checkInTime"
     | "checkOutTime"
+    | "address"
+    | "phone"
+    | "email"
+    | "logoUrl"
+    | "invoiceFooter"
   >>) => void;
   updateFiscal: (patch: Partial<Pick<SettingsState,
     | "scEnabled"
@@ -130,63 +195,79 @@ type SettingsState = {
     | "mbobQrNote"
     | "bnbAccountName"
     | "bnbAccountNo"
+    | "bankName"
+    | "mbobAccount"
     | "tillFloatLimit"
     | "tillMaxCash"
   >>) => void;
+  /** Floor label to pick when adding rooms; persisted on the room row (`rooms.floor`). */
   addFloor: (label: string) => void;
-  addCategory: (code: string, name: string, maxOcc: number) => void;
-  addRoom: (number: string, floorId: string, categoryId: string) => void;
 };
+
+const DZONGKHAG_VALUES: Dzongkhag[] = [
+  "Paro",
+  "Thimphu",
+  "Punakha",
+  "Bumthang",
+  "Wangdue",
+  "Haa",
+  "Trashigang",
+];
+
+function asDzongkhag(raw: string | null | undefined, fallback: Dzongkhag): Dzongkhag {
+  const hit = DZONGKHAG_VALUES.find((d) => d.toLowerCase() === (raw ?? "").trim().toLowerCase());
+  return hit ?? fallback;
+}
 
 const BOOT_INITIAL = bootHotelInitial();
 const BOOT_NAME = bootHotelName();
 
+/** Tenant-scoped blanks — never another hotel's TPN, rooms or bank details. */
+function blankTenantFields(hotelName: string, initial: string) {
+  return {
+    hotelName,
+    dzongkhag: "Thimphu" as Dzongkhag,
+    tpn: "",
+    dotStars: 3,
+    tradeLicense: "",
+    checkInTime: "14:00",
+    checkOutTime: "12:00",
+    address: "",
+    phone: "",
+    email: "",
+    logoUrl: "",
+    invoiceFooter: "",
+    bankName: "",
+    mbobAccount: "",
+    hotelInitial: initial,
+    psbnPrefix: `${initial}PSBN`,
+    invPrefix: `${initial}INV`,
+    mbobMerchantId: "",
+    mbobQrNote: "",
+    bnbAccountName: hotelName,
+    bnbAccountNo: "",
+    floors: [] as FloorDef[],
+    categories: [] as RoomCategory[],
+    rooms: [] as SettingsRoom[],
+  };
+}
+
 export const useSettingsStore = create<SettingsState>((set) => ({
-  hotelName: BOOT_NAME,
-  dzongkhag: "Thimphu",
-  tpn: "",
-  dotStars: 4,
-  tradeLicense: "",
-  checkInTime: "14:00",
-  checkOutTime: "12:00",
+  profilePropertyId: null,
+  profileLoaded: false,
+  ...blankTenantFields(BOOT_NAME, BOOT_INITIAL),
   scEnabled: true,
   scRate: 0.1,
   tipPoolSharePct: 100,
   bstEnabled: false,
   bstRate: 0.1,
-  hotelInitial: BOOT_INITIAL,
-  psbnPrefix: `${BOOT_INITIAL}PSBN`,
-  invPrefix: `${BOOT_INITIAL}INV`,
   drcEinvoiceStatus: "staged",
-  mbobMerchantId: "",
-  mbobQrNote: "",
-  bnbAccountName: BOOT_NAME,
-  bnbAccountNo: "",
   tillFloatLimit: 10000,
   tillMaxCash: 100000,
-  floors: [
-    { id: "fl-g", label: "Ground", sort: 0 },
-    { id: "fl-1", label: "1st Floor", sort: 1 },
-    { id: "fl-2", label: "2nd Floor", sort: 2 },
-    { id: "fl-3", label: "3rd Floor", sort: 3 },
-  ],
-  categories: [
-    { id: "cat-dq", code: "deluxe_queen", name: "Deluxe Queen", maxOcc: 2 },
-    { id: "cat-dk", code: "deluxe_king", name: "Deluxe King", maxOcc: 2 },
-    { id: "cat-dt", code: "deluxe_twin", name: "Deluxe Twin", maxOcc: 2 },
-    { id: "cat-su", code: "suite", name: "Suite", maxOcc: 2 },
-  ],
-  rooms: [
-    { id: "sr-207", number: "207", floorId: "fl-2", categoryId: "cat-dq" },
-    { id: "sr-407", number: "407", floorId: "fl-1", categoryId: "cat-dk" },
-    { id: "sr-201", number: "201", floorId: "fl-2", categoryId: "cat-dt" },
-    { id: "sr-502", number: "502", floorId: "fl-3", categoryId: "cat-su" },
-  ],
 
-  hasCompletedHotelOnboarding:
-    typeof window !== "undefined"
-      ? localStorage.getItem("hos_hotel_onboarded") === "true"
-      : false,
+  hasCompletedHotelOnboarding: readOnboarded(
+    typeof window !== "undefined" ? localStorage.getItem("hos.v2.propertyId") : null,
+  ),
   hasCompletedStaffTour:
     typeof window !== "undefined"
       ? localStorage.getItem("hos_staff_tour_completed") === "true"
@@ -204,22 +285,24 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   completeHotelOnboarding: (patch) => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("hos_hotel_onboarded", "true");
-    }
-    set((s) => ({
-      ...s,
-      hotelName: patch.hotelName,
-      dzongkhag: patch.dzongkhag,
-      dotStars: patch.dotStars,
-      tradeLicense: patch.tradeLicense,
-      tpn: patch.tpn,
-      scEnabled: patch.scEnabled,
-      bstEnabled: patch.bstEnabled,
-      hasCompletedHotelOnboarding: true,
-      isHotelOnboardingOpen: false,
-      isStaffTourOpen: true, // Automatically transition smoothly into the interactive staff tour!
-    }));
+    set((s) => {
+      if (typeof window !== "undefined") {
+        localStorage.setItem(onboardedKey(s.profilePropertyId), "true");
+      }
+      return {
+        ...s,
+        hotelName: patch.hotelName,
+        dzongkhag: patch.dzongkhag,
+        dotStars: patch.dotStars,
+        tradeLicense: patch.tradeLicense,
+        tpn: patch.tpn,
+        scEnabled: patch.scEnabled,
+        bstEnabled: patch.bstEnabled,
+        hasCompletedHotelOnboarding: true,
+        isHotelOnboardingOpen: false,
+        isStaffTourOpen: true,
+      };
+    });
   },
 
   startStaffTour: () => set({ isStaffTourOpen: true }),
@@ -231,31 +314,106 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     set({ hasCompletedStaffTour: true, isStaffTourOpen: false });
   },
 
+  resetForProperty: (propertyId) => {
+    const { name, slug } = readBootProperty();
+    const hotelName = name || slug || "Hotel";
+    const initial = bootHotelInitial();
+    set({
+      ...blankTenantFields(hotelName, initial),
+      profilePropertyId: propertyId,
+      profileLoaded: false,
+      hasCompletedHotelOnboarding: readOnboarded(propertyId),
+    });
+  },
+
+  applyServerSnapshot: (propertyId, snap) =>
+    set((s) => {
+      const switched = s.profilePropertyId !== propertyId;
+      const base = switched ? blankTenantFields(s.hotelName, s.hotelInitial) : {};
+      const p = snap.profile ?? null;
+      const prop = snap.property;
+      const floorLabels = [
+        ...new Set((snap.rooms ?? []).map((r) => r.floor?.trim() || "—")),
+      ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const floors: FloorDef[] = floorLabels.map((label, i) => ({
+        id: `fl:${label}`,
+        label,
+        sort: i,
+      }));
+      const categories: RoomCategory[] = (snap.roomTypes ?? []).map((t) => ({
+        id: t.id,
+        code: t.code,
+        name: t.name,
+        maxOcc: t.baseOccupancy ?? 2,
+      }));
+      const rooms: SettingsRoom[] = (snap.rooms ?? [])
+        .map((r) => ({
+          id: r.id,
+          number: r.number,
+          floorId: `fl:${r.floor?.trim() || "—"}`,
+          categoryId: r.roomTypeId,
+        }))
+        .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+      const fiscal =
+        prop && typeof prop.scRate === "number"
+          ? {
+              scEnabled: prop.scRate > 0,
+              scRate: prop.scRate > 0 ? prop.scRate : s.scRate,
+              bstEnabled: Boolean(prop.gstEnabled),
+              bstRate: prop.gstRate && prop.gstRate > 0 ? prop.gstRate : s.bstRate,
+            }
+          : {};
+      const hasInventory = snap.rooms !== undefined || snap.roomTypes !== undefined;
+      return {
+        ...base,
+        ...fiscal,
+        profilePropertyId: propertyId,
+        profileLoaded: p != null || (!switched && s.profileLoaded),
+        hasCompletedHotelOnboarding:
+          readOnboarded(propertyId) || (hasInventory ? rooms.length > 0 : s.rooms.length > 0),
+        hotelName: prop?.name?.trim() || s.hotelName,
+        ...(p
+          ? {
+              tpn: p.tpn,
+              tradeLicense: p.tradeLicense,
+              dzongkhag: asDzongkhag(p.dzongkhag, "Thimphu"),
+              address: p.address,
+              phone: p.phone,
+              email: p.email,
+              logoUrl: p.logoUrl,
+              invoiceFooter: p.invoiceFooter,
+              bankName: p.bankName,
+              bnbAccountNo: p.bankAccount,
+              bnbAccountName: prop?.name?.trim() || s.hotelName,
+              mbobAccount: p.mbobAccount,
+              mbobMerchantId: p.mbobAccount,
+              dotStars: p.dotStars ?? 3,
+              checkInTime: p.checkInTime,
+              checkOutTime: p.checkOutTime,
+            }
+          : {}),
+        ...(hasInventory || switched ? { floors, categories, rooms } : {}),
+      };
+    }),
+
   updateProfile: (patch) => set((s) => ({ ...s, ...patch })),
   updateFiscal: (patch) => set((s) => ({ ...s, ...patch })),
   updatePayments: (patch) => set((s) => ({ ...s, ...patch })),
 
   addFloor: (label) =>
-    set((s) => ({
-      floors: [
-        ...s.floors,
-        { id: crypto.randomUUID(), label, sort: s.floors.length },
-      ],
-    })),
-
-  addCategory: (code, name, maxOcc) =>
-    set((s) => ({
-      categories: [
-        ...s.categories,
-        { id: crypto.randomUUID(), code, name, maxOcc },
-      ],
-    })),
-
-  addRoom: (number, floorId, categoryId) =>
-    set((s) => ({
-      rooms: [
-        ...s.rooms,
-        { id: crypto.randomUUID(), number, floorId, categoryId },
-      ],
-    })),
+    set((s) => {
+      const clean = label.trim();
+      if (!clean || s.floors.some((f) => f.label === clean)) return s;
+      return { floors: [...s.floors, { id: `fl:${clean}`, label: clean, sort: s.floors.length }] };
+    }),
 }));
+
+/** Profile fields the print header needs; empty list = ready to print. */
+export function missingPrintProfileFields(): string[] {
+  const s = useSettingsStore.getState();
+  const missing: string[] = [];
+  if (!s.tpn.trim()) missing.push("TPN");
+  if (!s.address.trim()) missing.push("Address");
+  if (!s.phone.trim()) missing.push("Phone");
+  return missing;
+}

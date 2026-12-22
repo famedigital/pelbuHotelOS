@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button, EmptyState, ModuleFrame } from "@hos-v2/ui";
 import { newIdempotencyKey, runCommand, sessionPropertyId } from "../lib/api";
 import { qrImageUrl, tableBadge } from "../lib/standee-print";
+import "../styles/hospitality.css";
 
 type FloorTable = {
   id: string;
@@ -127,7 +128,7 @@ export function DiningTablesPage() {
               return (
                 <div
                   key={t.id}
-                  className="flex flex-col gap-2 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3"
+                  className="flex flex-col gap-2 border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <strong className="text-sm text-[var(--hos-ink)]">

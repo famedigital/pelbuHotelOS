@@ -12,4 +12,7 @@ export * from "./fiscal/index.js";
 export * from "./gst/index.js";
 export * from "./dot/index.js";
 export * from "./hr/index.js";
+export * from "./catalog/index.js";
+export * from "./rates/meal-quote.js";
 
+export * from "./registry/index.js";

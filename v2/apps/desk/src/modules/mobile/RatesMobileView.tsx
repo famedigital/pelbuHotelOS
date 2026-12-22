@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { formatNu, useFrontOfficeStore } from "../../lib/front-office-store";
 import {
-  TYPES,
   cellBandNet,
   cellsForCard,
   useCommercialStore,
@@ -44,6 +43,7 @@ import {
 } from "../../lib/rate-sheet-share";
 import { RateSheetPrintOverlay } from "../RateSheetPrintOverlay";
 import { RateSheetShareModal } from "../RateSheetShareModal";
+import { RateCardMealCosts } from "../RateCardMealCosts";
 
 const OCC_BANDS: { id: OccupancyBand; label: string; hint: string }[] = [
   { id: "double", label: "Double", hint: "2 adults" },
@@ -98,6 +98,7 @@ export function RatesMobileView() {
   const createRateCard = useCommercialStore((s) => s.createRateCard);
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
   const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
+  const TYPES = useCommercialStore((s) => s.roomTypes);
   const quoteDisplay = useCommercialStore((s) => s.quoteDisplay);
   const shownFromNet = useCommercialStore((s) => s.shownFromNet);
   const netFromShown = useCommercialStore((s) => s.netFromShown);
@@ -130,7 +131,7 @@ export function RatesMobileView() {
     () =>
       visible.reduce((s, c) => s + cellBandNet(c, "double"), 0) /
       Math.max(1, TYPES.length),
-    [visible],
+    [visible, TYPES.length],
   );
   const sample = quoteDisplay(Math.round(avgNet || 0));
   const fieldMode =
@@ -155,18 +156,18 @@ export function RatesMobileView() {
     confidential: selected?.kind === "mou",
   });
 
-  const submitNew = () => {
-    const res = createRateCard({
+  const submitNew = async () => {
+    const res = await createRateCard({
       code: newCode,
       name: newName,
       kind: newKind,
-      cloneFromId: cloneFrom || undefined,
+      cloneFromId: cloneFrom || selected?.id || undefined,
     });
     if (!res.ok) {
-      toast.error(res.error);
+      toast.error("Rate card not saved", { description: res.error });
       return;
     }
-    toast.success("Rate card created", { description: newName || newCode });
+    toast.success("Rate card saved", { description: newName || newCode });
     setShowNew(false);
     setNewCode("");
     setNewName("");
@@ -198,7 +199,9 @@ export function RatesMobileView() {
       });
       return;
     }
-    setOccupancyRate(selected.id, type, band, netFromShown(Number(raw) || 0));
+    void setOccupancyRate(selected.id, type, band, netFromShown(Number(raw) || 0)).then((res) => {
+      if (!res.ok) toast.error("Rate not saved", { description: res.error });
+    });
     setEditDrafts((d) => {
       const next = { ...d };
       delete next[draftKey(type, band)];
@@ -440,7 +443,7 @@ export function RatesMobileView() {
               <Button
                 size="sm"
                 className="hos-btn-ink !min-h-11 w-full !rounded-xl"
-                onClick={submitNew}
+                onClick={() => void submitNew()}
               >
                 Create card
               </Button>
@@ -484,9 +487,10 @@ export function RatesMobileView() {
                 aria-label="Archive rate card"
                 className="hos-btn-tactile inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ruby,#ef4444)]"
                 onClick={() => {
-                  const res = archiveRateCard(selected.id);
-                  if (!res.ok) toast.error(res.error);
-                  else toast.success("Archived");
+                  void archiveRateCard(selected.id).then((res) => {
+                    if (!res.ok) toast.error("Archive failed", { description: res.error });
+                    else toast.success("Archived");
+                  });
                 }}
               >
                 <Archive className="size-4" strokeWidth={2} />
@@ -687,8 +691,14 @@ export function RatesMobileView() {
               quoteDisplay={quoteDisplay}
               scOn={scOn}
               gstOn={gstOn}
-              disabled={!selected}
+              disabled={!selected || mealPlan !== "EP"}
             />
+            {mealPlan !== "EP" ? (
+              <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
+                {mealPlan} = room rate + this card&apos;s meal costs. Edit room rates on EP.
+              </p>
+            ) : null}
+            {selected ? <RateCardMealCosts card={selected} /> : null}
             <Button
               size="sm"
               className="hos-btn-ink !min-h-12 w-full !rounded-xl"
@@ -718,19 +728,10 @@ export function RatesMobileView() {
                       key={a.id}
                       type="button"
                       onClick={() => {
-                        if (on) {
-                          const pub =
-                            activeCards.find((c) => c.code === "PUBLIC")?.id ??
-                            activeCards[0]?.id;
-                          if (!pub) return;
-                          const res = assignAgentRateCard(a.id, pub);
-                          if (!res.ok) toast.error(res.error);
-                          else toast.success(`${a.code} → PUBLIC`);
-                          return;
-                        }
-                        const res = assignAgentRateCard(a.id, selected.id);
-                        if (!res.ok) toast.error(res.error);
-                        else toast.success(`${a.code} → ${selected.code}`);
+                        void assignAgentRateCard(a.id, on ? null : selected.id).then((res) => {
+                          if (!res.ok) toast.error("Assign failed", { description: res.error });
+                          else toast.success(on ? `${a.code} → PUBLIC` : `${a.code} → ${selected.code}`);
+                        });
                       }}
                       className={`min-h-11 rounded-full border px-3 text-[12px] font-semibold ${
                         on

@@ -4,7 +4,7 @@
  */
 import { create } from "zustand";
 import { assertGuestIdDocument } from "@hos-v2/domain";
-import { newIdempotencyKey } from "./api";
+import { API_BASE, newIdempotencyKey, sessionBearer, sessionPropertyId } from "./api";
 import { verifyDeskManagerPin } from "./desk-pin";
 import {
   apiIdToDeskRoomId,
@@ -40,6 +40,7 @@ import {
 import { allocateFolioNo, allocateReceiptNo } from "./doc-numbers";
 import { propertyTaxBreakdown } from "./property-tax-policy";
 import { deskCan } from "./desk-auth";
+import { stayMealNightNet } from "./commercial-store";
 import {
   BILLING_MODE_LABEL,
   stayBillingMode,
@@ -367,6 +368,10 @@ type FrontOfficeState = UiState & {
   /** Bumped on FO mutations — drives live badges / deferred UI without deep compares. */
   liveRevision: number;
   bumpLiveRevision: () => void;
+  /** Tenant whose rooms/stays are in memory; a different session property forces a reset. */
+  hydratedPropertyId: string | null;
+  /** Drop every tenant-scoped row (rooms, stays, groups, blocks, open sheets). */
+  resetForProperty: (propertyId: string | null) => void;
   /** Pull desk/day + reservations from API; merge by apiBookingId. */
   hydrateFromApi: () => Promise<{ ok: true; merged: number } | { ok: false; error: string }>;
   /** Close business date via API night_audit.run then advance local date. */
@@ -535,6 +540,25 @@ type FrontOfficeState = UiState & {
     actor?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   upsertGroupMeta: (meta: GroupMeta) => void;
+  /** Append server-acked agency-folio lines (tax policy / settlement) to their stays. */
+  applyAgencyLineAcks: (
+    folios: {
+      folioId: string;
+      lines: {
+        id: string;
+        kind: string;
+        description: string;
+        netAmount: number;
+        scAmount: number;
+        gstAmount: number;
+        totalAmount: number;
+        postedAt: string;
+      }[];
+      balance: number;
+    }[],
+    auditMessage: string,
+    actor?: string,
+  ) => void;
   applyGroupMealPlan: (
     groupId: string,
     mealPlan: MealPlan,
@@ -586,16 +610,6 @@ type FrontOfficeState = UiState & {
     | { ok: false; error: string }
   >;
   setMoveModal: (v: UiState["moveModal"]) => void;
-  /** First-time commissioning — rebuild FO room inventory from wizard room types. */
-  commissionInventory: (input: {
-    floors: number;
-    roomTypes: Array<{
-      code: string;
-      name: string;
-      count: number;
-      nightlyNet: number;
-    }>;
-  }) => { ok: true; roomCount: number } | { ok: false; error: string };
   setRoomHkStatus: (
     roomId: string,
     hkStatus: HkStatus,
@@ -695,7 +709,7 @@ export function computeMonthStayviewStats(
     if (nights <= 0) continue;
     bookings += 1;
     roomNightsSold += nights;
-    const meal = mealPlanNightlyNet(stay.mealPlan);
+    const meal = stayMealNet(stay, stay.mealPlan);
     projectedRevenue += nights * (stay.nightlyNet + meal);
   }
 
@@ -878,12 +892,17 @@ function paymentLine(
   };
 }
 
-/** Desk meal package net per night — keep in sync with StayHub matrix. */
-export function mealPlanNightlyNet(plan: MealPlan): number {
-  if (plan === "CP") return 450;
-  if (plan === "MAP") return 950;
-  if (plan === "AP") return 1450;
-  return 0;
+/** Meal net for one night of this stay (rate card meal costs × real pax). */
+export function stayMealNet(
+  stay: Partial<Pick<Stay, "adults" | "children" | "agencyName">>,
+  plan: MealPlan,
+): number {
+  return stayMealNightNet({
+    plan,
+    adults: stay.adults,
+    children: stay.children,
+    agencyName: stay.agencyName,
+  });
 }
 
 export const EXTRA_BED_NIGHTLY_NET = 1500;
@@ -955,7 +974,8 @@ export function buildStayPackageFolioLines(
     | "roomId"
     | "groupId"
     | "source"
-  >,
+  > &
+    Partial<Pick<Stay, "adults" | "children" | "agencyName">>,
   typeName: string,
   plans?: DailyStayPlan[],
 ): FolioLine[] {
@@ -976,7 +996,7 @@ export function buildStayPackageFolioLines(
     const plan = byDate.get(d);
     const nightly = plan?.nightlyNet ?? stay.nightlyNet;
     const meal = plan?.mealPlan ?? stay.mealPlan;
-    const mealNet = mealPlanNightlyNet(meal);
+    const mealNet = stayMealNet(stay, meal);
     /* Skip Nu 0 package lines — FOC / complementary must leave folio empty. */
     if (nightly > 0) {
       lines.push(
@@ -1720,44 +1740,47 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
 
   bumpLiveRevision: () => set((s) => ({ liveRevision: s.liveRevision + 1 })),
 
+  hydratedPropertyId: null,
+  resetForProperty: (propertyId) =>
+    set((s) => ({
+      hydratedPropertyId: propertyId,
+      rooms: [],
+      stays: [],
+      groupMeta: {},
+      roomBlocks: [],
+      selectedStayId: null,
+      fastBookOpen: false,
+      fastBookPrefill: null,
+      moveModal: null,
+      liveRevision: s.liveRevision + 1,
+    })),
+
   hydrateFromApi: async () => {
+    const propertyId = sessionPropertyId();
+    const prevProperty = get().hydratedPropertyId;
+    if (prevProperty !== propertyId && (prevProperty !== null || LIVE_FO_BOOT)) {
+      get().resetForProperty(propertyId);
+    }
     const remote = await hydrateFrontOfficeRemote();
+    /* Session switched while the request was in flight — the newer hydrate owns the store. */
+    if (sessionPropertyId() !== propertyId) {
+      return { ok: false, error: "Property changed during hydrate" };
+    }
     if (!remote.ok) {
       set({ apiOffline: true });
       return remote;
     }
-    /* Tenant inventory comes from API — never paint Yangphel ROOM_SEED on a live property. */
-    let rooms =
-      remote.rooms.length > 0
-        ? remote.rooms
-        : LIVE_FO_BOOT
-          ? []
-          : get().rooms;
-    /* Never block FO hydrate on inventory upsert (401 / unauthed desk). */
-    if (remote.rooms.length === 0 && !LIVE_FO_BOOT) {
+    /* Tenant inventory is whatever Postgres holds for this property — never a carry-over rack. */
+    const rooms = remote.rooms.length > 0 ? remote.rooms : LIVE_FO_BOOT ? [] : get().rooms;
+    if (remote.rooms.length === 0 && !LIVE_FO_BOOT && rooms.length > 0) {
       void ensureInventoryRemote(rooms).then((inv) => {
         if (!inv.ok) {
-          console.warn("[fo] ensureInventory deferred (read path still live)", inv.error);
+          console.warn("[fo] dev ensureInventory deferred (read path still live)", inv.error);
         }
       });
     }
     if (remote.rooms.length === 0 && LIVE_FO_BOOT) {
-      const localRooms = get().rooms;
-      if (localRooms.length > 0) {
-        /* Commission finished but API lag / prior memory-only rooms — push then keep rack. */
-        rooms = localRooms;
-        void ensureInventoryRemote(localRooms).then((inv) => {
-          if (!inv.ok) {
-            console.error("[fo] live ensureInventory after empty hydrate failed", inv.error);
-            return;
-          }
-          void get().hydrateFromApi();
-        });
-      } else {
-        console.error(
-          "[fo] hydrate returned 0 rooms for live property — commission inventory or check PIN hotel",
-        );
-      }
+      console.warn("[fo] property has no rooms yet — run the hotel setup wizard", { propertyId });
     }
     const mapOpts = {
       apiRooms: remote.apiRooms,
@@ -1855,6 +1878,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         selectedStayId = remapped?.id ?? null;
       }
       return {
+        hydratedPropertyId: propertyId,
         businessDate: remote.businessDate,
         rackAnchorDate: remote.businessDate,
         rooms,
@@ -1901,92 +1925,6 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   openFastBook: (prefill = null) => set({ fastBookOpen: true, fastBookPrefill: prefill }),
   closeFastBook: () => set({ fastBookOpen: false, fastBookPrefill: null }),
   setMoveModal: (v) => set({ moveModal: v }),
-
-  commissionInventory: (input) => {
-    const floors = Math.max(1, Math.min(8, Math.floor(input.floors)));
-    const types = input.roomTypes
-      .map((t) => {
-        const raw = t.code.trim().toLowerCase().replace(/\s+/g, "_") || "deluxe_twin";
-        return {
-          code: raw.slice(0, 32),
-          name: t.name.trim() || "Standard",
-          count: Math.max(0, Math.min(120, Math.floor(t.count))),
-          nightlyNet: Math.max(0, Math.floor(t.nightlyNet)),
-        };
-      })
-      .filter((t) => t.count > 0);
-    if (types.length === 0) {
-      return { ok: false, error: "Add at least one room type with count ≥ 1" };
-    }
-    const slots = types.flatMap((t) =>
-      Array.from({ length: t.count }, () => ({
-        code: t.code,
-        name: t.name,
-        nightlyNet: t.nightlyNet,
-      })),
-    );
-    const total = slots.length;
-    if (total < floors) {
-      return { ok: false, error: "Room count must be ≥ floor count" };
-    }
-    if (total > 120) {
-      return { ok: false, error: "Max 120 rooms in desk commissioning" };
-    }
-    const perFloor = Math.ceil(total / floors);
-    const next: Room[] = [];
-    let n = 0;
-    for (let f = 1; f <= floors; f++) {
-      for (let i = 1; i <= perFloor && n < total; i++) {
-        const slot = slots[n]!;
-        n += 1;
-        const number = `${f}${String(i).padStart(2, "0")}`;
-        next.push({
-          id: `rm-${number}`,
-          number,
-          floor: f,
-          typeCode: slot.code,
-          typeName: slot.name,
-          hkStatus: "clean",
-        });
-      }
-    }
-    const rateByCode = new Map(types.map((t) => [t.code, t.nightlyNet]));
-    const fallbackRate = types[0]!.nightlyNet;
-    const validIds = new Set(next.map((r) => r.id));
-    set((s) => ({
-      rooms: next,
-      stays: s.stays.map((st) => {
-        const room = st.roomId ? next.find((r) => r.id === st.roomId) : undefined;
-        const nightlyNet = room
-          ? (rateByCode.get(room.typeCode) ?? fallbackRate)
-          : fallbackRate;
-        if (st.roomId && !validIds.has(st.roomId)) {
-          return {
-            ...st,
-            roomId: null,
-            roomNumber: null,
-            nightlyNet,
-            audit: [
-              audit(
-                `Room inventory recommissioned · unassigned (rack Nu. ${nightlyNet.toLocaleString("en-BT")})`,
-              ),
-              ...st.audit,
-            ],
-          };
-        }
-        return { ...st, nightlyNet };
-      }),
-    }));
-    /* Persist to API/Postgres so next hydrate does not wipe the rack. */
-    void ensureInventoryRemote(next).then((inv) => {
-      if (!inv.ok) {
-        console.error("[fo] commissionInventory ensureInventory failed", inv.error);
-        return;
-      }
-      void get().hydrateFromApi();
-    });
-    return { ok: true, roomCount: next.length };
-  },
 
   setRoomHkStatus: (roomId, hkStatus, actor = ACTOR_DEFAULT) => {
     const room = get().rooms.find((r) => r.id === roomId);
@@ -2988,7 +2926,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       ? get().rooms.find((r) => r.id === fresh.roomId)
       : undefined;
     const typeName = room?.typeName ?? fresh.typeCode;
-    const mealNet = mealPlanNightlyNet(fresh.mealPlan);
+    const mealNet = stayMealNet(fresh, fresh.mealPlan);
     const extraNights = remote.data.addedNights;
     const newLines: FolioLine[] = [];
 
@@ -3992,6 +3930,48 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       });
       if (!synced.ok) return { ok: false, error: synced.error };
     }
+    if (
+      patch.dailyPlans &&
+      patch.dailyPlans.length > 0 &&
+      isApiUuid(stay.apiBookingId) &&
+      isApiUuid(stay.apiBookingLineId)
+    ) {
+      const token =
+        sessionBearer() || sessionStorage.getItem("hos.v2.staff.token") || "";
+      if (token) {
+        void fetch(
+          `${API_BASE}/v1/bookings/${stay.apiBookingId}/lines/${stay.apiBookingLineId}/daily-plans`,
+          {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              dailyPlans: patch.dailyPlans.map((d) => ({
+                date: d.date,
+                mealPlan: d.mealPlan,
+                nightlyNet: d.nightlyNet,
+              })),
+            }),
+          },
+        )
+          .then((res) => {
+            if (!res.ok) {
+              console.error("[fo] daily-plans save failed", {
+                bookingId: stay.apiBookingId,
+                status: res.status,
+              });
+            }
+          })
+          .catch((err: unknown) => {
+            console.error("[fo] daily-plans save unreachable", {
+              bookingId: stay.apiBookingId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          });
+      }
+    }
 
     set((s) => ({
       stays: s.stays.map((st) =>
@@ -4016,6 +3996,42 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   upsertGroupMeta: (meta) => {
     set((s) => ({
       groupMeta: { ...s.groupMeta, [meta.id]: meta },
+    }));
+  },
+
+  applyAgencyLineAcks: (folios, auditMessage, actor = ACTOR_DEFAULT) => {
+    const byFolio = new Map(folios.map((f) => [f.folioId, f]));
+    const claimed = new Set<string>();
+    set((s) => ({
+      stays: s.stays.map((st) => {
+        const folioId = st.apiAgencyFolioId;
+        if (!folioId || claimed.has(folioId)) return st;
+        const ack = byFolio.get(folioId);
+        if (!ack) return st;
+        claimed.add(folioId);
+        const known = new Set(st.folioLines.map((l) => l.id));
+        const added: FolioLine[] = ack.lines
+          .filter((l) => !known.has(l.id))
+          .map((l) => ({
+            id: l.id,
+            postedAt: l.postedAt,
+            kind: l.kind === "payment" ? "payment" : "adjustment",
+            description: l.description,
+            netAmount: l.netAmount,
+            scAmount: l.scAmount,
+            bstAmount: l.gstAmount,
+            totalAmount: l.totalAmount,
+            voided: false,
+            stream: "master",
+          }));
+        return {
+          ...st,
+          folioLines: [...st.folioLines, ...added],
+          apiAgencyBalance: ack.balance,
+          audit: added.length > 0 ? [audit(auditMessage, actor), ...st.audit] : st.audit,
+        };
+      }),
+      liveRevision: s.liveRevision + 1,
     }));
   },
 

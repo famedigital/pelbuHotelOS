@@ -28,6 +28,36 @@ import {
 } from "./hermes-queries.js";
 import { ocrIdentityOrSdf } from "./ocr.js";
 import { applyOcrToBooking } from "./apply-roster.js";
+import {
+  HOTEL_BOT_HELP,
+  answerHotelSupport,
+  parseConfirmedTaskIntent,
+  type PendingTaskIntent,
+} from "./hotel-support-kb.js";
+
+type PendingConfirmEntry = {
+  id: string;
+  propertyId: string;
+  chatId: number;
+  intent: PendingTaskIntent;
+  expiresAt: number;
+};
+
+const pendingTaskConfirms = new Map<string, PendingConfirmEntry>();
+
+async function executePendingTask(entry: PendingConfirmEntry): Promise<string> {
+  if (entry.intent.kind === "mark_room_clean") {
+    const res = hermesMarkRoomClean(entry.propertyId, entry.intent.roomNumber);
+    logEvent(entry.propertyId, entry.chatId, "in", "task_confirmed_clean", {
+      roomNumber: entry.intent.roomNumber,
+      ok: res.ok,
+    });
+    return res.ok
+      ? `✅ Done — <b>Room ${entry.intent.roomNumber}</b> marked CLEAN.`
+      : `Could not mark Room ${entry.intent.roomNumber} clean: ${res.error}`;
+  }
+  return "Unknown task.";
+}
 
 export type TelegramUpdate = {
   update_id?: number;
@@ -291,11 +321,30 @@ async function handleTextCommand(
   if (cmd === "/help") {
     await sendMessage(
       chatId,
-      effectiveRole
-        ? hermesHelpForRole(effectiveRole)
-        : "Link your Telegram user on desk Hermes to unlock commands in this group.",
+      effectiveRole ? `${hermesHelpForRole(effectiveRole)}\n\n${HOTEL_BOT_HELP}` : HOTEL_BOT_HELP,
     );
     return { handled: true, detail: "help" };
+  }
+  if (cmd === "/confirm") {
+    const pending = pendingTaskConfirms.get(String(chatId));
+    if (!pending || pending.expiresAt < Date.now() || pending.propertyId !== chat.propertyId) {
+      pendingTaskConfirms.delete(String(chatId));
+      await sendMessage(chatId, "No pending task to confirm.");
+      return { handled: true, detail: "confirm_none" };
+    }
+    if (!effectiveRole || !canHermes(effectiveRole, "hk_clean", { staffLinked })) {
+      await sendMessage(chatId, "Only linked FO / HK / Manager staff can confirm room tasks.");
+      return { handled: true, detail: "acl_deny" };
+    }
+    pendingTaskConfirms.delete(String(chatId));
+    const reply = await executePendingTask(pending);
+    await sendMessage(chatId, reply);
+    return { handled: true, detail: "task_confirmed" };
+  }
+  if (cmd === "/cancel") {
+    const removed = pendingTaskConfirms.delete(String(chatId));
+    await sendMessage(chatId, removed ? "Cancelled pending task." : "No pending task to cancel.");
+    return { handled: true, detail: "task_cancelled" };
   }
   if (cmd === "/status") {
     const prop = store.ensureDemoProperty(chat.propertyId);
@@ -467,6 +516,25 @@ export async function handleTelegramUpdate(
     await answerCallbackQuery(cb.id);
     if (cb.data === "noop") {
       return { handled: true, detail: "noop" };
+    }
+    const taskCb = cb.data.match(/^task_(ok|no):([0-9a-f-]{36})$/i);
+    if (taskCb) {
+      const action = taskCb[1]!.toLowerCase();
+      const id = taskCb[2]!;
+      const pending = pendingTaskConfirms.get(String(chatId));
+      if (!pending || pending.id !== id || pending.expiresAt < Date.now()) {
+        pendingTaskConfirms.delete(String(chatId));
+        await sendMessage(chatId, "Task confirmation expired — please ask again.");
+        return { handled: true, detail: "task_expired" };
+      }
+      pendingTaskConfirms.delete(String(chatId));
+      if (action === "no") {
+        await sendMessage(chatId, "Cancelled — no changes made.");
+        return { handled: true, detail: "task_cancelled" };
+      }
+      const reply = await executePendingTask(pending);
+      await sendMessage(chatId, reply);
+      return { handled: true, detail: "task_confirmed" };
     }
     const m = cb.data.match(/^attach:([0-9a-f-]{36})$/i);
     if (!m) return { handled: true, detail: "unknown_callback" };
@@ -640,7 +708,50 @@ export async function handleTelegramUpdate(
   }
 
   if (text) {
-    await sendMessage(chatId, "Unknown command — try /help.");
+    // 1. Check if staff is asking Hermes to DO a safe task -> ALWAYS preview + require human confirm!
+    const taskIntent = parseConfirmedTaskIntent(text);
+    if (taskIntent) {
+      const staff = resolveStaffLinked(chat.propertyId, msg.from?.id);
+      const role =
+        chat.role === "agent"
+          ? null
+          : staff.roleOverride ?? (chat.chatType === "private" ? chat.role : null);
+      if (!role || !canHermes(role, "hk_clean", { staffLinked: true })) {
+        await sendMessage(chatId, "Only linked FO / HK / Manager staff can run room tasks.");
+        return { handled: true, detail: "task_acl_deny" };
+      }
+      const confirmId = randomUUID();
+      pendingTaskConfirms.set(String(chatId), {
+        id: confirmId,
+        propertyId: chat.propertyId,
+        chatId,
+        intent: taskIntent,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+      await sendMessage(
+        chatId,
+        `<b>Confirm action</b>\n${taskIntent.label}\n\nNothing has been changed yet. Tap Confirm or reply <code>/confirm</code>.`,
+        {
+          inline_keyboard: [
+            [
+              { text: "✅ Confirm", callback_data: `task_ok:${confirmId}` },
+              { text: "❌ Cancel", callback_data: `task_no:${confirmId}` },
+            ],
+          ],
+        },
+      );
+      return { handled: true, detail: "task_preview" };
+    }
+
+    // 2. Otherwise answer how-to question using Hotel OS KB (offline + optional Groq/Gemini LLM)
+    const prop = store.properties.get(chat.propertyId);
+    const reply = await answerHotelSupport({
+      text,
+      propertyName: prop?.name ?? null,
+      paired: true,
+    });
+    logEvent(chat.propertyId, chatId, "out", "support_reply", { q: text.slice(0, 120) });
+    await sendMessage(chatId, reply);
   }
-  return { handled: true, detail: "text_nudge" };
+  return { handled: true, detail: "support_reply" };
 }

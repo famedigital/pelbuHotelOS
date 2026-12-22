@@ -80,8 +80,8 @@ type DragPayload =
   | { kind: "unassigned"; stayId: string; label: string }
   | { kind: "ribbon"; stayId: string; label: string };
 
-type FloorFilter = "all" | "1" | "2" | "3";
-type TypeFilter = "all" | "deluxe_king" | "deluxe_twin" | "deluxe_queen" | "suite";
+type FloorFilter = "all" | `${number}`;
+type TypeFilter = "all" | string;
 type HkFilter = "all" | "clean" | "dirty" | "ooo";
 /** One-tap desk focus — system does the filter work */
 type AttentionFocus =
@@ -598,6 +598,18 @@ export function StayViewPage() {
   const [blockReason, setBlockReason] = useState("Maintenance");
   const [floorFilter, setFloorFilter] = useState<FloorFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const tenantTypes = useCommercialStore((s) => s.roomTypes);
+  const rackFloors = useMemo(
+    () => [...new Set(rooms.map((r) => r.floor))].sort((a, b) => a - b),
+    [rooms],
+  );
+  const rackTypes = useMemo(() => {
+    const codes = new Set(rooms.map((r) => r.typeCode));
+    return [...codes].map((code) => ({
+      code,
+      name: tenantTypes.find((t) => t.code === code)?.name ?? code,
+    }));
+  }, [rooms, tenantTypes]);
   const [hkFilter, setHkFilter] = useState<HkFilter>("all");
   const [groupFilter, setGroupFilter] = useState<string | "all">("all");
   const [attention, setAttention] = useState<AttentionFocus>("all");
@@ -711,10 +723,7 @@ export function StayViewPage() {
       const roomStays = stays.filter((s) => s.roomId === r.id);
       if (qNorm && !roomMatchesQuery(r, qNorm, roomStays)) return false;
       if (floorFilter !== "all" && r.floor !== Number(floorFilter)) return false;
-      if (typeFilter === "deluxe_king" && r.typeCode !== "deluxe_king") return false;
-      if (typeFilter === "deluxe_twin" && r.typeCode !== "deluxe_twin") return false;
-      if (typeFilter === "deluxe_queen" && r.typeCode !== "deluxe_queen") return false;
-      if (typeFilter === "suite" && r.typeCode !== "suite") return false;
+      if (typeFilter !== "all" && r.typeCode !== typeFilter) return false;
       if (hkFilter === "clean" && !(r.hkStatus === "clean" || r.hkStatus === "inspected"))
         return false;
       if (hkFilter === "dirty" && r.hkStatus !== "dirty") return false;
@@ -1552,9 +1561,11 @@ export function StayViewPage() {
                 aria-label="Floor filter"
               >
                 <option value="all">Floors</option>
-                <option value="1">Floor 1</option>
-                <option value="2">Floor 2</option>
-                <option value="3">Floor 3</option>
+                {rackFloors.map((f) => (
+                  <option key={f} value={String(f)}>
+                    Floor {f}
+                  </option>
+                ))}
               </select>
               <select
                 value={typeFilter}
@@ -1563,10 +1574,11 @@ export function StayViewPage() {
                 aria-label="Room type filter"
               >
                 <option value="all">Types</option>
-                <option value="deluxe_queen">Deluxe Queen</option>
-                <option value="deluxe_king">Deluxe King</option>
-                <option value="deluxe_twin">Deluxe Twin</option>
-                <option value="suite">Pelbu Suite</option>
+                {rackTypes.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.name}
+                  </option>
+                ))}
               </select>
               <select
                 value={hkFilter}
@@ -1682,37 +1694,14 @@ export function StayViewPage() {
               No rooms commissioned
             </p>
             <p className="m-0 max-w-sm text-[12px] text-[var(--hos-ink-3)]">
-              This hotel has zero inventory in the API. Build the rack once — rooms persist
-              across redeploys.
+              This hotel has no rooms on the server yet. Run the setup wizard to create your
+              room types, rooms and public rates.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button
                 size="sm"
                 className="hos-btn-ink"
                 disabled={!canWriteStayview}
-                onClick={() => {
-                  if (!canWriteStayview) {
-                    toast.error("No StayView write permission");
-                    return;
-                  }
-                  const inv = useFrontOfficeStore.getState().commissionInventory({
-                    floors: 3,
-                    roomTypes: [
-                      { code: "deluxe_queen", name: "Deluxe Queen", count: 2, nightlyNet: 5900 },
-                      { code: "deluxe_king", name: "Deluxe King", count: 2, nightlyNet: 5900 },
-                      { code: "deluxe_twin", name: "Deluxe Twin", count: 8, nightlyNet: 5900 },
-                      { code: "suite", name: "Suite", count: 1, nightlyNet: 14350 },
-                    ],
-                  });
-                  if (!inv.ok) toast.error(inv.error);
-                  else toast.success(`Commissioned ${inv.roomCount} rooms · syncing…`);
-                }}
-              >
-                Build default rack
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
                 onClick={() => useSettingsStore.getState().openHotelOnboarding()}
               >
                 Open setup wizard

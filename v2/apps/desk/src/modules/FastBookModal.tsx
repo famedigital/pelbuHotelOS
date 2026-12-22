@@ -7,9 +7,9 @@ import { Badge, Button, useIsPhone } from "@hos-v2/ui";
 import { Sparkles, Zap } from "lucide-react";
 import {
   ROOM_TYPE_OPTIONS,
+  EXTRA_BED_NIGHTLY_NET,
   addDays,
   formatNu,
-  mealPlanNightlyNet,
   nightsBetween,
   taxBreakdown,
   useFrontOfficeStore,
@@ -22,11 +22,13 @@ import {
   quoteFromCard,
   rateCardById,
   resolveRateCardId,
+  stayMealNightNet,
   useCommercialStore,
 } from "../lib/commercial-store";
 import {
   formatAgentPickerLabel,
   properAgentDirectory,
+  quoteRoomNight,
 } from "@hos-v2/domain";
 import {
   normalizeRoomTypeCode,
@@ -193,6 +195,7 @@ export function FastBookModal() {
   const [agentQuery, setAgentQuery] = useState("");
   const rateCards = useCommercialStore((s) => s.rateCards);
   const cells = useCommercialStore((s) => s.cells);
+  const propertyMealRates = useCommercialStore((s) => s.propertyMealRates);
   const season = useCommercialStore((s) => s.season);
   const [submitting, setSubmitting] = useState(false);
 
@@ -346,66 +349,53 @@ export function FastBookModal() {
     });
   }, [pickupCardId, cells, season, mealPlan, typeCode, adults, typeMeta.nightlyNet]);
 
-  const extraPerNight = useMemo(() => {
-    if (!extraBed || !pickupCardId) return extraBed ? 1500 : 0;
-    return quoteFromCard({
-      cells,
-      rateCardId: pickupCardId,
-      typeCode,
-      season,
-      mealPlan,
-      band: "extra",
-      fallbackNet: 1500,
-    });
-  }, [extraBed, pickupCardId, cells, typeCode, season, mealPlan]);
-
-  const childPerNight = useMemo(() => {
-    if (children <= 0 || !pickupCardId) return 0;
-    return quoteFromCard({
-      cells,
-      rateCardId: pickupCardId,
-      typeCode,
-      season,
-      mealPlan,
-      band: "child",
-      fallbackNet: 0,
-    });
-  }, [children, pickupCardId, cells, typeCode, season, mealPlan]);
-
-  const extraBedCharge = extraPerNight * nights * roomsCount;
-  const childMealCharge = childPerNight * children * nights * roomsCount;
+  /*
+   * Preview = exactly what check-in posts: EP room band per room + meals for the
+   * real adults/children (card meal costs, else hotel per-guest rate) + extra bed.
+   */
+  const mealPerRoomNight = useMemo(
+    () =>
+      stayMealNightNet({
+        plan: mealPlan,
+        adults,
+        children,
+        rateCardId: pickupCardId || null,
+      }),
+    [mealPlan, adults, children, pickupCardId, rateCards, agents, propertyMealRates],
+  );
+  const extraBedCharge = extraBed ? EXTRA_BED_NIGHTLY_NET * nights * roomsCount : 0;
 
   const quote = useMemo(() => {
     let baseRoomNet = 0;
-    let mealNet = 0;
     if (uniformRate && showUniformRate) {
-      /* Uniform = EP room net despite category; meals add separately. */
-      const ep = Math.max(0, uniformNightlyNet);
-      const meal = mealPlanNightlyNet(mealPlan);
-      baseRoomNet = ep * nights * roomsCount;
-      mealNet = meal * nights * roomsCount;
+      baseRoomNet = Math.max(0, uniformNightlyNet) * nights * roomsCount;
     } else {
-      /* Card nets are meal-inclusive — do not stack mealSurcharge again. */
       for (const line of roomLines) {
         const meta =
           typeOptions.find((t) => t.code === normalizeRoomTypeCode(line.typeCode)) ??
           rateSheetTypeMeta(line.typeCode);
         const fallback = meta?.nightlyNet ?? typeMeta.nightlyNet;
-        const nightly = pickupCardId
+        const roomNet = pickupCardId
           ? quoteFromCard({
               cells,
               rateCardId: pickupCardId,
               typeCode: line.typeCode,
               season,
-              mealPlan,
+              mealPlan: "EP",
               adults,
               fallbackNet: fallback,
             })
           : fallback;
-        baseRoomNet += nightly * nights;
+        baseRoomNet += quoteRoomNight({
+          roomNet,
+          plan: "EP",
+          adults,
+          propertyRates: propertyMealRates,
+        }).room * nights;
       }
     }
-    const totalNet = baseRoomNet + mealNet + extraBedCharge + childMealCharge;
+    const mealNet = mealPerRoomNight * nights * roomsCount;
+    const totalNet = baseRoomNet + mealNet + extraBedCharge;
     const tax = taxBreakdown(totalNet);
     return {
       nights,
@@ -425,12 +415,12 @@ export function FastBookModal() {
     pickupCardId,
     cells,
     season,
-    mealPlan,
     adults,
     nights,
     roomsCount,
+    mealPerRoomNight,
     extraBedCharge,
-    childMealCharge,
+    propertyMealRates,
     typeMeta.nightlyNet,
   ]);
 
@@ -569,7 +559,7 @@ export function FastBookModal() {
         const party = created.stays;
 
         /*
-         * FO folio = room nightlyNet + mealPlanNightlyNet(meal).
+         * FO folio = room nightlyNet + stayMealNet (card meal costs × real pax).
          * Uniform: stamp same EP net on every peer. Else: card EP band per type.
          */
         const useUniform = uniformRate && showUniformRate;
@@ -1288,13 +1278,7 @@ export function FastBookModal() {
               {(
                 [
                   { label: "Room net", value: quote.baseNet },
-                  {
-                    label: "Meals",
-                    value:
-                      uniformRate && showUniformRate
-                        ? quote.mealNet
-                        : quote.totalNet - quote.baseNet,
-                  },
+                  { label: "Meals + extra bed", value: quote.totalNet - quote.baseNet },
                   { label: "10% SC", value: quote.sc },
                   { label: "10% BST", value: quote.bst },
                 ] as const

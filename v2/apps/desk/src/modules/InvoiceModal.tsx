@@ -25,7 +25,7 @@ import {
   type Stay,
 } from "../lib/front-office-store";
 import { useExtrasStore } from "../lib/extras-store";
-import { useSettingsStore } from "../lib/settings-store";
+import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
 import {
   displayHotelDocNo,
   peekNextFolioNo,
@@ -107,6 +107,12 @@ export function InvoiceModal({
   const dzongkhag = useSettingsStore((s) => s.dzongkhag);
   const tpn = useSettingsStore((s) => s.tpn);
   const tradeLicense = useSettingsStore((s) => s.tradeLicense);
+  const hotelAddress = useSettingsStore((s) => s.address);
+  const hotelPhone = useSettingsStore((s) => s.phone);
+  const hotelEmail = useSettingsStore((s) => s.email);
+  const logoUrl = useSettingsStore((s) => s.logoUrl);
+  const invoiceFooter = useSettingsStore((s) => s.invoiceFooter);
+  const missingProfile = useSettingsStore(() => missingPrintProfileFields().join(", "));
   const scRate = useSettingsStore((s) => s.scRate);
   const bstRate = useSettingsStore((s) => s.bstRate);
   const scEnabled = useSettingsStore((s) => s.scEnabled);
@@ -597,6 +603,11 @@ export function InvoiceModal({
             }`}
             onScroll={onStageScroll}
           >
+            {missingProfile ? (
+              <p className="mx-auto mb-3 max-w-[210mm] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 print:hidden">
+                Bill header is missing {missingProfile}. Add them in Settings → Property.
+              </p>
+            ) : null}
             {size === "a4" ? (
               <article
                 id="hos-print-root"
@@ -607,7 +618,11 @@ export function InvoiceModal({
                 }`}
               >
                 <header className="flex items-start justify-between gap-3 border-b-2 border-[#1a1410] pb-2">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    {logoUrl ? (
+                      <img src={logoUrl} alt="" className="size-12 shrink-0 object-contain" />
+                    ) : null}
+                    <div className="min-w-0">
                     <p className="text-[20px] leading-tight font-bold tracking-wide text-[#1a1410]">
                       {hotelName.toUpperCase()}
                     </p>
@@ -615,6 +630,12 @@ export function InvoiceModal({
                       Hotel · {dzongkhag}
                     </p>
                     <address className="mt-1 text-[11px] leading-snug text-[#3a322c] not-italic">
+                      {hotelAddress ? <span className="block">{hotelAddress}</span> : null}
+                      {hotelPhone || hotelEmail ? (
+                        <span className="block">
+                          {[hotelPhone, hotelEmail].filter(Boolean).join(" · ")}
+                        </span>
+                      ) : null}
                       <span className="block">
                         {[
                           `${dzongkhag}, Bhutan`,
@@ -625,6 +646,7 @@ export function InvoiceModal({
                           .join(" · ")}
                       </span>
                     </address>
+                    </div>
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-[11px] font-bold tracking-[0.22em] text-[#6e2c2c] uppercase">
@@ -915,6 +937,7 @@ export function InvoiceModal({
                     : kind === "folio"
                       ? "Working folio — settle personal before checkout. Tax invoice is separate and sealed when issued."
                       : "Proforma for estimation only — not valid for GST / DRC submission."}
+                  {invoiceFooter ? <span className="mt-0.5 block">{invoiceFooter}</span> : null}
                 </footer>
               </article>
             ) : (

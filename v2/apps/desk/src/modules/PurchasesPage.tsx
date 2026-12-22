@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -39,7 +39,9 @@ import {
 } from "../lib/fiscal-store";
 import { useInventoryStore } from "../lib/inventory-store";
 import { hydrateInventoryFromApi } from "../lib/inventory-remote";
-import { runCommandRaw, sessionPropertyId } from "../lib/api";
+import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "../lib/api";
+import { ensureSupplierRemote, recordSupplierBillRemote } from "../lib/party-ledger-remote";
+import { SupplierLedgerPanel } from "./SupplierLedgerPanel";
 
 type FilterTab = "all" | "credit" | "paid";
 type MainTab = "bills" | "cfm" | "drawer" | "suppliers";
@@ -138,6 +140,8 @@ export function PurchasesPage() {
   const [nonTaxableBtn, setNonTaxableBtn] = useState("");
   const [paymentMode, setPaymentMode] =
     useState<PurchasePaymentMode>("credit");
+  const [savingBill, setSavingBill] = useState(false);
+  const creditBillKey = useRef<string | null>(null);
   const [advanceId, setAdvanceId] = useState<string>("");
   const [journalNo, setJournalNo] = useState(() =>
     suggestPurchaseJournalNo(
@@ -149,6 +153,8 @@ export function PurchasesPage() {
   const [grnLines, setGrnLines] = useState<PurchaseLine[]>([]);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string; phone?: string | null; tpn?: string | null }>>([]);
   const [supplierDraft, setSupplierDraft] = useState({ name: "", phone: "", tpn: "" });
+  const [ledgerSupplierId, setLedgerSupplierId] = useState<string | null>(null);
+  const ledgerSupplier = suppliers.find((s) => s.id === ledgerSupplierId) ?? null;
 
   useEffect(() => {
     void hydrateInventoryFromApi();
@@ -872,9 +878,46 @@ export function PurchasesPage() {
 
               <Button
                 className="hos-btn-ink hos-btn-spring w-full !rounded-2xl"
-                disabled={cashWithoutAdvance}
+                disabled={cashWithoutAdvance || savingBill}
                 onClick={() => {
-                  start(() => {
+                  start(async () => {
+                    if (paymentMode === "credit") {
+                      if (!billNo.trim() || !supplierName.trim()) {
+                        toast.error("Bill no. and supplier are required for a credit bill");
+                        return;
+                      }
+                      if (!(taxable + gst + nonTax > 0)) {
+                        toast.error("Grand total must be greater than zero");
+                        return;
+                      }
+                      setSavingBill(true);
+                      try {
+                        const sup = await ensureSupplierRemote(supplierName);
+                        if (!sup.ok) {
+                          toast.error("Supplier not saved", { description: sup.error });
+                          return;
+                        }
+                        if (!creditBillKey.current) creditBillKey.current = newIdempotencyKey();
+                        const saved = await recordSupplierBillRemote({
+                          supplierId: sup.supplier.id,
+                          billNo: billNo.trim(),
+                          billDate,
+                          dueDate: null,
+                          category,
+                          taxable,
+                          gst,
+                          nonTaxable: nonTax,
+                          idempotencyKey: creditBillKey.current,
+                        });
+                        if (!saved.ok) {
+                          toast.error("Credit bill not saved", { description: saved.error });
+                          return;
+                        }
+                        creditBillKey.current = null;
+                      } finally {
+                        setSavingBill(false);
+                      }
+                    }
                     const res = postBillWithCashLaw({
                       billNo,
                       billDate,
@@ -1236,13 +1279,28 @@ export function PurchasesPage() {
           ) : (
             <ul className="m-0 list-none space-y-1.5 p-0">
               {suppliers.map((s) => (
-                <li key={s.id} className="hos-cell flex justify-between rounded-lg px-3 py-2 text-xs">
-                  <strong>{s.name}</strong>
-                  <span className="text-[var(--hos-ink-3)]">{s.phone || s.tpn || "—"}</span>
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() => setLedgerSupplierId((cur) => (cur === s.id ? null : s.id))}
+                    className={`hos-cell flex w-full justify-between rounded-lg px-3 py-2 text-left text-xs ${
+                      ledgerSupplierId === s.id ? "ring-2 ring-[var(--hos-primary)]" : ""
+                    }`}
+                  >
+                    <strong>{s.name}</strong>
+                    <span className="text-[var(--hos-ink-3)]">{s.phone || s.tpn || "—"} · Bills & payments</span>
+                  </button>
                 </li>
               ))}
             </ul>
           )}
+          {ledgerSupplier ? (
+            <SupplierLedgerPanel supplierId={ledgerSupplier.id} supplierName={ledgerSupplier.name} />
+          ) : suppliers.length > 0 ? (
+            <p className="m-0 text-[12px] text-[var(--hos-ink-3)]">
+              Pick a supplier to record credit bills and pay them bill-wise.
+            </p>
+          ) : null}
         </GlassPanel>
       ) : null}
 

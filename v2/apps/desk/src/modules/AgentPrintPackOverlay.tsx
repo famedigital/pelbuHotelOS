@@ -7,7 +7,7 @@ import type { Agent, RateCell, Season } from "../lib/commercial-store";
 import { rateCardById } from "../lib/commercial-store";
 import type { FiscalDoc } from "../lib/extras-store";
 import type { Stay } from "../lib/front-office-store";
-import { useSettingsStore } from "../lib/settings-store";
+import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
 import { useCommercialStore } from "../lib/commercial-store";
 import {
   AGENT_PRINT_PACK_SECTION_META,
@@ -45,6 +45,7 @@ export function AgentPrintPackOverlay({
   const bnbAccountNo = useSettingsStore((s) => s.bnbAccountNo);
   const mbobMerchantId = useSettingsStore((s) => s.mbobMerchantId);
   const mbobQrNote = useSettingsStore((s) => s.mbobQrNote);
+  const missingProfile = useSettingsStore(() => missingPrintProfileFields().join(", "));
 
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
@@ -275,6 +276,11 @@ export function AgentPrintPackOverlay({
         </header>
 
         <div className="hos-scrollbar-slim min-h-0 flex-1 overflow-auto bg-[#ebe6df] py-4">
+          {missingProfile ? (
+            <p className="mx-auto mb-3 max-w-[210mm] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 print:hidden">
+              Letterhead is missing {missingProfile}. Add them in Settings → Property.
+            </p>
+          ) : null}
           {pack.hasPrintableContent ? (
             <AgentPrintPackView pack={pack} letterhead={letterhead} />
           ) : (

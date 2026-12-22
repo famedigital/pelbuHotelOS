@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { useCommercialStore } from "./commercial-store";
 import { useExtrasStore } from "./extras-store";
+import { recordAgentReceiptOldestFirst } from "./party-ledger-remote";
 import {
   addDays,
   stayOnDate,
@@ -766,11 +767,19 @@ export const usePartnerPortalStore = create<PartnerPortalState>((set, get) => ({
       return { ok: true };
     }
     const payTo = agentId ?? get().sessionAgentId;
-    const pay = await useCommercialStore.getState().recordPayment(payTo, slip.amount);
+    const pay = await recordAgentReceiptOldestFirst({
+      agentId: payTo,
+      amount: slip.amount,
+      channel: slip.method === "mbob" ? "mBoB" : "BNB",
+      referenceNo: slip.ref || null,
+      notes: slip.note || null,
+      idempotencyKey: slip.id,
+    });
     if (!pay.ok) {
       console.error("[partner] AR payment failed", pay.error);
       return { ok: false, error: pay.error };
     }
+    void useCommercialStore.getState().hydrateAgentLedger();
     useExtrasStore.getState().matchDeposit(slip.amount, slip.ref, "shift-1");
     set((s) => ({
       depositSlips: s.depositSlips.map((d) =>

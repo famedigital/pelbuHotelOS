@@ -771,34 +771,34 @@ export async function voidLineWithReversalPersist(
 export async function upsertRoomTypePersist(
   db: Db,
   input: {
-    id: string;
     propertyId: string;
     code: string;
     name: string;
     baseOccupancy: number;
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     await ensureProperty(db, input.propertyId);
-    await db
+    const rows = await db
       .insert(roomTypes)
       .values({
-        id: input.id,
         propertyId: input.propertyId,
         code: input.code,
         name: input.name,
         baseOccupancy: input.baseOccupancy,
       })
       .onConflictDoUpdate({
-        target: roomTypes.id,
+        target: [roomTypes.propertyId, roomTypes.code],
         set: {
-          code: input.code,
           name: input.name,
           baseOccupancy: input.baseOccupancy,
           version: sql`${roomTypes.version} + 1`,
         },
-      });
-    return { ok: true };
+      })
+      .returning({ id: roomTypes.id });
+    const id = rows[0]?.id;
+    if (!id) return { ok: false, error: "FO_ROOM_TYPE_PERSIST_FAILED" };
+    return { ok: true, id };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[fo-persist] upsertRoomTypePersist failed", { err: msg });
@@ -810,31 +810,41 @@ export async function upsertRoomTypePersist(
 export async function createRoomPersist(
   db: Db,
   input: {
-    id: string;
     propertyId: string;
     roomTypeId: string;
     number: string;
     floor: string | null;
     hkStatus?: string;
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     await ensureProperty(db, input.propertyId);
+    const owned = await db
+      .select({ id: roomTypes.id })
+      .from(roomTypes)
+      .where(and(eq(roomTypes.id, input.roomTypeId), eq(roomTypes.propertyId, input.propertyId)))
+      .limit(1);
+    if (!owned[0]) return { ok: false, error: "ROOM_TYPE_NOT_IN_PROPERTY" };
     await db
       .insert(rooms)
       .values({
-        id: input.id,
         propertyId: input.propertyId,
         roomTypeId: input.roomTypeId,
         number: input.number,
         floor: input.floor,
         hkStatus: input.hkStatus ?? "clean",
       })
-      .onConflictDoNothing();
-    return { ok: true };
+      .onConflictDoNothing({ target: [rooms.propertyId, rooms.number] });
+    const row = await db
+      .select({ id: rooms.id })
+      .from(rooms)
+      .where(and(eq(rooms.propertyId, input.propertyId), eq(rooms.number, input.number)))
+      .limit(1);
+    const id = row[0]?.id;
+    if (!id) return { ok: false, error: "FO_ROOM_PERSIST_FAILED" };
+    return { ok: true, id };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/unique|duplicate/i.test(msg)) return { ok: true };
     console.error("[fo-persist] createRoomPersist failed", { err: msg });
     return { ok: false, error: "FO_ROOM_PERSIST_FAILED" };
   }

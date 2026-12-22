@@ -150,13 +150,7 @@ export function preferInnoraHotelId(
     (h) => !isDemoOrSeedProperty({ id: h.propertyId, name: h.propertyName, slug: h.slug }),
   );
   const pool = live.length > 0 ? live : hotels;
-  return (
-    pool.find((h) => h.slug === "pelbu-olakha")?.propertyId ||
-    pool.find((h) => /pelbu/i.test(h.slug) || /pelbu/i.test(h.propertyName))
-      ?.propertyId ||
-    pool[0]?.propertyId ||
-    ""
-  );
+  return pool[0]?.propertyId ?? "";
 }
 
 /**
@@ -187,7 +181,7 @@ export function resolvePartnerAgent(
     };
   }
 
-  const template = agents.find((a) => a.rateCardId === "rc-agt-common") ?? agents[0];
+  const template = agents[0];
   return {
     id: subjectId,
     name: meta.displayName || "Partner",
@@ -195,8 +189,9 @@ export function resolvePartnerAgent(
     contact: "",
     creditLimit: template?.creditLimit ?? 200_000,
     usedCredit: 0,
+    onAccount: 0,
     termsDays: template?.termsDays ?? 30,
-    rateCardId: template?.rateCardId ?? "rc-agt-common",
+    rateCardId: template?.rateCardId ?? "",
     aging: { current: 0, d30: 0, d60: 0, d90: 0 },
     active: true,
   };

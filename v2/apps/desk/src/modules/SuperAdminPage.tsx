@@ -4,6 +4,7 @@ import {
   GlassPanel,
   KpiCard,
   ModuleFrame,
+  MorphTabs,
   StatusLegend,
 } from "@hos-v2/ui";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
@@ -11,6 +12,14 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { API_BASE } from "../lib/api";
 import { formatNu } from "../lib/front-office-store";
+import {
+  platformMe,
+  readPlatformToken,
+  storePlatformToken,
+  type PlatformStaffDto,
+} from "../lib/registry-remote";
+import { PlatformLoginPanel } from "./superadmin/PlatformLoginPanel";
+import { SuperAdminRegistryPanel } from "./superadmin/SuperAdminRegistryPanel";
 
 type TenantRow = {
   propertyId: string;
@@ -25,25 +34,91 @@ type TenantRow = {
 
 type TenantsPayload = { tenants: TenantRow[] };
 
-function platformAdminToken(): string | null {
-  try {
-    return (
-      sessionStorage.getItem("hos.platformAdminJwt") ||
-      localStorage.getItem("hos.platformAdminJwt") ||
-      sessionStorage.getItem("hos.deskJwt") ||
-      localStorage.getItem("hos.deskJwt")
-    );
-  } catch {
-    return null;
+const platformAdminToken = readPlatformToken;
+
+type GateState =
+  | { phase: "checking" }
+  | { phase: "signed_out" }
+  | { phase: "signed_in"; token: string; staff: PlatformStaffDto };
+
+/** Innora platform console — own platform login, independent of any hotel session. */
+export function SuperAdminPage() {
+  const [gate, setGate] = useState<GateState>({ phase: "checking" });
+  const [tab, setTab] = useState<"registry" | "tenants">("registry");
+
+  useEffect(() => {
+    const token = readPlatformToken();
+    if (!token) {
+      setGate({ phase: "signed_out" });
+      return;
+    }
+    void platformMe(token).then((res) => {
+      if (res.ok) setGate({ phase: "signed_in", token, staff: res.data.staff });
+      else {
+        storePlatformToken(null);
+        setGate({ phase: "signed_out" });
+      }
+    });
+  }, []);
+
+  if (gate.phase === "checking") {
+    return <div className="m-6 h-64 animate-pulse rounded-2xl bg-[var(--hos-canvas-2)]" />;
   }
+  if (gate.phase === "signed_out") {
+    return (
+      <PlatformLoginPanel
+        onSignedIn={(staff) => {
+          const token = readPlatformToken();
+          if (token) setGate({ phase: "signed_in", token, staff });
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <h1 className="m-0 text-2xl font-bold text-[var(--hos-ink)]">Innora platform</h1>
+          <Badge tone="default" className="border border-[var(--hos-primary)]">
+            SuperAdmin
+          </Badge>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-[var(--hos-ink-3)]">
+          {gate.staff.displayName} · {gate.staff.email}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              storePlatformToken(null);
+              setGate({ phase: "signed_out" });
+            }}
+          >
+            Sign out
+          </Button>
+        </div>
+      </div>
+      <MorphTabs
+        glowId="saTopTab"
+        value={tab}
+        onChange={setTab}
+        size="md"
+        className="w-fit"
+        items={[
+          { id: "registry", label: "Partner verification" },
+          { id: "tenants", label: "Hotels & billing" },
+        ]}
+      />
+      {tab === "registry" ? <SuperAdminRegistryPanel token={gate.token} /> : <TenantsConsole />}
+    </div>
+  );
 }
 
 /**
- * SaaS SuperAdmin — live tenants from `/v1/superadmin/tenants`.
- * Canonical national control plane remains Next `/admin` (hotels, MoU, Innora Bot, OTA).
+ * SaaS tenants from `/v1/superadmin/tenants`.
  * Mock TENANTS arrays are banned here.
  */
-export function SuperAdminPage() {
+function TenantsConsole() {
   const navigate = useNavigate();
   const [, start] = useTransition();
   const [tenants, setTenants] = useState<TenantRow[]>([]);

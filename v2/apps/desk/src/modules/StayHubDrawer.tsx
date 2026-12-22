@@ -15,7 +15,7 @@ import {
   groupMembers,
   groupPersonalBalance,
   isDeferredPartyId,
-  mealPlanNightlyNet,
+  stayMealNet,
   rankRoomsForStay,
   stayBillingMode,
   taxBreakdown,
@@ -2876,7 +2876,7 @@ export function StayHubDrawer() {
                       {/* Nightly Matrix Rows */}
                       <div className="max-h-[280px] overflow-y-auto space-y-2 pr-1">
                         {dailyDraft.map((plan, idx) => {
-                          const mealAdd = mealPlanNightlyNet(plan.mealPlan);
+                          const mealAdd = stay ? stayMealNet(stay, plan.mealPlan) : 0;
                           const bedAdd = plan.extraBed ? EXTRA_BED_NIGHTLY_NET : 0;
                           const nightNet = plan.nightlyNet + mealAdd + bedAdd;
                           const tax = taxBreakdown(nightNet);

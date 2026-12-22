@@ -11,7 +11,8 @@ import {
 } from "../platform/command.js";
 import { hydratePosMenuFromPublicDb } from "../platform/pos-menu-hydrate.js";
 import { store } from "../platform/memory-store.js";
-import { commandHandlers, registerCommand } from "./registry.js";
+import { registerCommand } from "./registry.js";
+import { guestOrderableIds } from "./wave-hosp-counter.js";
 
 const REST_OUTLET = "10000000-0000-4000-8000-0000000000a1";
 
@@ -422,15 +423,19 @@ export async function diningGuestOpen(token: string): Promise<
         `SELECT name FROM v2.properties WHERE id = ${sqlLit(table.propertyId)}::uuid LIMIT 1`,
       )) as Array<{ name: string }>;
       if (props[0]?.name) propertyName = props[0].name;
-    } catch {
-      /* property name optional */
+    } catch (e) {
+      console.error("[dining] guest property name", e);
     }
   }
   const propMem = store.properties.get(table.propertyId);
   if (propMem?.name) propertyName = propMem.name;
 
+  const orderable = dbGate.ok ? await guestOrderableIds(table.propertyId) : new Set<string>();
   const menu = store.menuItems
-    .filter((m) => m.propertyId === table.propertyId && m.active && !m.eightySixed)
+    .filter(
+      (m) =>
+        m.propertyId === table.propertyId && m.active && !m.eightySixed && orderable.has(m.id),
+    )
     .map((m) => ({
       id: m.id,
       name: m.name,
@@ -448,107 +453,5 @@ export async function diningGuestOpen(token: string): Promise<
       propertyName,
       menu,
     },
-  };
-}
-
-/** Public guest order — opens/reuses POS check + adds item + fires KOT. */
-export async function diningGuestOrder(input: {
-  token: string;
-  menuItemId: string;
-  qty: number;
-  note?: string;
-  idempotencyKey: string;
-}): Promise<
-  | { ok: true; data: { orderId: string; tableLabel: string } }
-  | { ok: false; error: string; code?: string }
-> {
-  const table = await findByToken(input.token);
-  if (!table) return { ok: false, error: "Invalid or expired table QR", code: "QR" };
-
-  const actor = {
-    staffId: "00000000-0000-4000-8000-00000000guest",
-    propertyId: table.propertyId,
-    tenantId: table.propertyId,
-    role: "gm" as const,
-  };
-  const audit = () => undefined;
-  const ctx = {
-    actor,
-    audit,
-    emit: (_e: unknown) => undefined,
-  };
-
-  store.ensurePosCatalog(table.propertyId);
-  let order = store.posOrders.find(
-    (o) =>
-      o.propertyId === table.propertyId &&
-      o.tableLabel === table.label &&
-      (o.status === "open" || o.status === "fired"),
-  );
-
-  if (!order) {
-    const openFn = commandHandlers.get("pos.openOrder");
-    if (!openFn) return { ok: false, error: "POS open unavailable", code: "POS" };
-    const opened = await openFn(
-      {
-        propertyId: table.propertyId,
-        outletId: table.outletId ?? REST_OUTLET,
-        tableLabel: table.label,
-        coverCount: Math.max(1, table.seats),
-        idempotencyKey: input.idempotencyKey,
-      },
-      ctx as never,
-    );
-    if (!opened.ok) {
-      return {
-        ok: false,
-        error: opened.error ?? "Could not open check",
-        code: opened.code,
-      };
-    }
-    const openedOrder = opened.data as { id: string } | undefined;
-    if (!openedOrder?.id) {
-      return { ok: false, error: "Could not open check", code: "ORDER" };
-    }
-    order = store.posOrders.find((o) => o.id === openedOrder.id);
-  }
-  if (!order) return { ok: false, error: "Could not open check", code: "ORDER" };
-
-  const addFn = commandHandlers.get("pos.addItem");
-  if (!addFn) return { ok: false, error: "POS add unavailable", code: "POS" };
-  const added = await addFn(
-    {
-      propertyId: table.propertyId,
-      orderId: order.id,
-      menuItemId: input.menuItemId,
-      qty: input.qty,
-      note: input.note,
-      idempotencyKey: crypto.randomUUID(),
-    },
-    ctx as never,
-  );
-  if (!added.ok) {
-    return {
-      ok: false,
-      error: added.error ?? "Add failed",
-      code: added.code,
-    };
-  }
-
-  const fireFn = commandHandlers.get("pos.fire");
-  if (fireFn) {
-    await fireFn(
-      {
-        propertyId: table.propertyId,
-        orderId: order.id,
-        idempotencyKey: crypto.randomUUID(),
-      },
-      ctx as never,
-    );
-  }
-
-  return {
-    ok: true,
-    data: { orderId: order.id, tableLabel: table.label },
   };
 }

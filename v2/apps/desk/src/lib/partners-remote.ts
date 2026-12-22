@@ -10,6 +10,8 @@ export type PartnersSnapshotAgent = {
   creditHold: boolean;
   contact: string;
   status: string;
+  registryId: string | null;
+  registryStatus: string | null;
 };
 
 export type PartnersSnapshotGuide = {
@@ -20,6 +22,8 @@ export type PartnersSnapshotGuide = {
   languages: string;
   verified: boolean;
   active: boolean;
+  registryId: string | null;
+  registryStatus: string | null;
 };
 
 export type PartnersHydrateResult =
@@ -48,9 +52,7 @@ export async function hydratePartnersRemote(): Promise<PartnersHydrateResult> {
     }
     const agents = res.agents ?? [];
     const guides = res.guides ?? [];
-    if (agents.length > 0) {
-      useCommercialStore.getState().hydrateAgents(agents);
-    }
+    useCommercialStore.getState().hydrateAgents(agents);
     if (guides.length > 0) {
       useExtrasStore.getState().hydrateGuides(guides);
     }

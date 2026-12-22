@@ -173,6 +173,33 @@ function drainBarStockForCart(
   return { ok: true, drainedKeys };
 }
 
+/**
+ * Restaurant Counter Fire — drain linked bar SKUs for exactly the qty the server just fired.
+ * Server fire returns only newly fired qty, so a re-fire never drains twice.
+ */
+export function drainBarStockForFired(
+  fired: ReadonlyArray<{ menuItemId: string | null; qty: number }>,
+  ref: string,
+): { ok: true; drained: number } | { ok: false; error: string; drained: number } {
+  const inv = useInventoryStore.getState();
+  const menu = useFnbStore.getState().menu;
+  let drained = 0;
+  for (const f of fired) {
+    if (!f.menuItemId || !(f.qty > 0)) continue;
+    const item = menu.find((m) => m.id === f.menuItemId || menuIdToUuid(m.id) === f.menuItemId);
+    if (!item?.inventorySkuId || !item.sellSize) continue;
+    const res = inv.sellBar({
+      skuId: item.inventorySkuId,
+      sellSize: item.sellSize,
+      qty: f.qty,
+      ref,
+    });
+    if (!res.ok) return { ok: false, error: `${item.name}: ${res.error}`, drained };
+    drained += 1;
+  }
+  return { ok: true, drained };
+}
+
 export type PosCategory =
   | "bar"
   | "restaurant"

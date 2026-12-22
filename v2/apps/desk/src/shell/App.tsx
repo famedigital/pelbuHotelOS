@@ -108,6 +108,8 @@ import {
 } from "../lib/dept-sop";
 import { apiGet, HOS_PROPERTY_CHANGED_EVENT, runCommandRaw, sessionPropertyId } from "../lib/api";
 import { hydratePartnersRemote } from "../lib/partners-remote";
+import { useCommercialStore } from "../lib/commercial-store";
+import { hydrateMaidsRemote, resetDeskTenantState } from "../lib/property-reset";
 import { nightAuditReadiness } from "../lib/action-dispatcher";
 import {
   flushOfflineBuffer,
@@ -169,6 +171,11 @@ const NightAuditPage = lazy(() =>
   import("../modules/NightAuditPage").then((m) => ({ default: m.NightAuditPage })),
 );
 const PosPage = lazy(() => import("../modules/PosPage").then((m) => ({ default: m.PosPage })));
+const CustomerDisplayPage = lazy(() =>
+  import("../modules/hospitality/CustomerDisplayPage").then((m) => ({
+    default: m.CustomerDisplayPage,
+  })),
+);
 const SalesPage = lazy(() => import("../modules/SalesPage").then((m) => ({ default: m.SalesPage })));
 const RestaurantProfilePage = lazy(() =>
   import("../modules/RestaurantProfilePage").then((m) => ({ default: m.RestaurantProfilePage })),
@@ -314,6 +321,9 @@ const StaffPortalPage = lazy(() =>
 const OwnerPage = lazy(() =>
   import("../modules/OwnerPage").then((m) => ({ default: m.OwnerPage })),
 );
+const OwnerCommandPage = lazy(() =>
+  import("../modules/OwnerCommandPage").then((m) => ({ default: m.OwnerCommandPage })),
+);
 const EventsPage = lazy(() =>
   import("../modules/EventsPage").then((m) => ({ default: m.EventsPage })),
 );
@@ -326,6 +336,9 @@ const MarketingPage = lazy(() =>
 );
 const InnoraAiPage = lazy(() =>
   import("../modules/InnoraAiPage").then((m) => ({ default: m.InnoraAiPage })),
+);
+const FoTrainingPage = lazy(() =>
+  import("../modules/FoTrainingPage").then((m) => ({ default: m.FoTrainingPage })),
 );
 const WebsiteNotesPage = lazy(() =>
   import("../modules/WebsiteNotesPage").then((m) => ({ default: m.WebsiteNotesPage })),
@@ -715,6 +728,7 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     let attempt = 0;
+    let lastPropertyId = sessionPropertyId();
     const run = () => {
       const propertyId = sessionPropertyId();
       void hydrateFromApi().then((res) => {
@@ -731,17 +745,31 @@ export function App() {
           console.warn("[shell] FO hydrate returned 0 bookings", { propertyId });
         }
       });
-      void hydratePartnersRemote().then((res) => {
+      const commercial = useCommercialStore.getState();
+      void Promise.all([
+        hydratePartnersRemote(),
+        commercial.hydrateRateCards(),
+        commercial.hydrateAgentLedger(),
+        hydrateMaidsRemote(localStorage.getItem("hos.v2.propertySlug") ?? ""),
+      ]).then(([partners, cards, ledger, maids]) => {
         if (cancelled) return;
-        if (!res.ok) {
-          console.warn("[shell] partners hydrate deferred", res.error, {
-            propertyId,
-          });
+        for (const [label, r] of [
+          ["partners", partners],
+          ["rate cards", cards],
+          ["agent ledger", ledger],
+          ["maid roster", maids],
+        ] as const) {
+          if (!r.ok) console.warn(`[shell] ${label} hydrate deferred`, r.error, { propertyId });
         }
       });
     };
     run();
     const onPropertyChanged = () => {
+      const next = sessionPropertyId();
+      if (next !== lastPropertyId) {
+        lastPropertyId = next;
+        resetDeskTenantState(next);
+      }
       attempt = 0;
       run();
     };
@@ -880,6 +908,12 @@ export function App() {
         label: "Compliance · BST-3 / Police",
         group: "Finance",
         onSelect: () => navigate("/compliance"),
+      },
+      {
+        id: "training",
+        label: "FO & Reservations Training",
+        hint: "SOPs · Q&A · Quiz",
+        onSelect: () => navigate("/training"),
       },
       {
         id: "pos",
@@ -1073,8 +1107,6 @@ export function App() {
   );
 
   const toggleTheme = () => setTheme((t) => nextDeskTheme(t));
-  const selectTheme = (next: DeskTheme) => setTheme(next);
-
   const closeProfile = useCallback(() => setProfileOpen(false), []);
   const onProfileSwitchStaff = useCallback(() => {
     setProfileOpen(false);
@@ -1142,15 +1174,18 @@ export function App() {
     location.pathname === "/driver" ||
     location.pathname === "/ecosystem/guide" ||
     location.pathname === "/ecosystem/driver";
-  /** F&B till — full screen like GoKora Restaurant Counter (no desk rail). */
-  const isPosRoute = location.pathname === "/pos";
+  /** F&B till & customer pole display — full screen like GoKora Restaurant Counter (no desk rail). */
+  const isPosRoute = location.pathname === "/pos" || location.pathname === "/pos/display";
   /** PIN, logins, rate share, field portals, POS till — no desk rail / FO dock. */
+  /** Innora platform console — platform login only, no hotel rail. */
+  const isPlatformRoute = location.pathname === "/superadmin";
   const isChromeLess =
     isPinRoute ||
     isLoginRoute ||
     isShareRoute ||
     isFieldPortalRoute ||
-    isPosRoute;
+    isPosRoute ||
+    isPlatformRoute;
   /* StayView / Print Studio fill the main pane; phone dock clearance kept on print */
   const isZeroScrollRoute =
     isPinRoute ||
@@ -1643,40 +1678,23 @@ export function App() {
                   />
                 </div>
 
-                <div
-                  role="group"
-                  aria-label="Display theme"
-                  className="levena-seg-track inline-flex h-9 items-center gap-0.5 p-1"
-                  title={deskThemeTitle(theme)}
-                >
-                  {(
-                    [
-                      { id: "brass-day" as const, label: "Day", Icon: Sun },
-                      { id: "high-contrast" as const, label: "HC", Icon: Contrast },
-                      { id: "midnight-brass" as const, label: "Night", Icon: Moon },
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = theme === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => selectTheme(id)}
-                        className={`inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold transition ${
-                          active
-                            ? "levena-seg-thumb text-[var(--hos-ink)]"
-                            : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
-                        }`}
-                        aria-pressed={active}
-                        aria-label={deskThemeTitle(id)}
-                        title={deskThemeTitle(id)}
-                      >
-                        <Icon className="size-3.5" strokeWidth={1.85} />
-                        <span className="hidden xl:inline">{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                {(() => {
+                  const ThemeIcon =
+                    theme === "brass-day" ? Sun : theme === "high-contrast" ? Contrast : Moon;
+                  const next = nextDeskTheme(theme);
+                  return (
+                    <button
+                      type="button"
+                      onClick={toggleTheme}
+                      className="levena-pill-btn no-print inline-flex h-9 items-center gap-1.5 px-2.5 text-[12px] font-semibold text-[var(--hos-ink-2)]"
+                      aria-label={`Display theme: ${deskThemeLabel(theme)}. Switch to ${deskThemeLabel(next)}`}
+                      title={`${deskThemeTitle(theme)} · click for ${deskThemeLabel(next)}`}
+                    >
+                      <ThemeIcon className="size-4" strokeWidth={1.8} />
+                      <span className="hidden xl:inline">{deskThemeLabel(theme)}</span>
+                    </button>
+                  );
+                })()}
 
                 <button
                   type="button"
@@ -1865,6 +1883,7 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/rates/share/:token" element={<RateSheetSharePage />} />
       <Route path="/trip-share/:token" element={<TripSharePage />} />
       <Route path="/t/:token" element={<GuestTableOrderPage />} />
+      <Route path="/superadmin" element={<SuperAdminPage />} />
       <Route element={<RequireStaffSession />}>
       <Route path="/desk" element={<DeskPage />} />
       <Route path="/settings" element={<SettingsPage />} />
@@ -1886,6 +1905,7 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/groups" element={<GroupsPage />} />
       <Route path="/night-audit" element={<NightAuditPage />} />
       <Route path="/pos" element={<PosPage />} />
+      <Route path="/pos/display" element={<CustomerDisplayPage />} />
       <Route path="/sales" element={<SalesPage />} />
       <Route path="/restaurant" element={<RestaurantProfilePage />} />
       <Route path="/menu" element={<MenuPage />} />
@@ -1904,7 +1924,6 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/bank-recon" element={<BankReconPage />} />
       <Route path="/utilities" element={<UtilitiesPage />} />
       <Route path="/amc" element={<AmcPage />} />
-      <Route path="/superadmin" element={<SuperAdminPage />} />
       <Route path="/finance" element={<FinancePage />} />
       <Route path="/gst" element={<GstHubPage />} />
       <Route path="/gst/filing" element={<GstFilingPage />} />
@@ -1915,11 +1934,13 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/registry" element={<RegistryPage />} />
       <Route path="/staff-portal" element={<StaffPortalPage />} />
       <Route path="/owner" element={<OwnerPage />} />
+      <Route path="/owner/command" element={<OwnerCommandPage />} />
       <Route path="/events" element={<EventsPage />} />
       <Route path="/services" element={<ServicesPage />} />
       <Route path="/cms" element={<CmsPage />} />
       <Route path="/marketing" element={<MarketingPage />} />
       <Route path="/innora-ai" element={<InnoraAiPage />} />
+      <Route path="/training" element={<FoTrainingPage />} />
       <Route path="/website" element={<WebsiteNotesPage />} />
       <Route path="/print" element={<PrintStudioPage />} />
       <Route path="/print/:pass" element={<PrintStudioPage />} />

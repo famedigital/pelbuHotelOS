@@ -1,6 +1,17 @@
 import { create } from "zustand";
-import { cleanAgentDisplayName } from "@hos-v2/domain";
+import {
+  cleanAgentDisplayName,
+  mealNetPerNight,
+  type MealComponentCosts,
+  type PropertyMealPlanRates,
+} from "@hos-v2/domain";
+import { apiGet, newIdempotencyKey, runCommand } from "./api";
 import { setPropertyTaxPolicy } from "./property-tax-policy";
+import {
+  setTenantRoomTypeNets,
+  subscribeTenantRoomTypes,
+  tenantRoomTypes,
+} from "./rate-sheet-inventory";
 
 export type MealPlan = "EP" | "CP" | "MAP" | "AP";
 export type Season = "peak" | "lean";
@@ -10,6 +21,8 @@ export type RateCardKind = "public" | "personal" | "agent" | "mou" | "custom";
 
 const SC_RATE = 0.1;
 const GST_RATE = 0.1;
+const MEAL_PLANS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
+const SEASONS: Season[] = ["peak", "lean"];
 
 export type RoomTypeCode =
   | "deluxe_queen"
@@ -21,12 +34,16 @@ export type RoomTypeCode =
 /** @deprecated Use RateCard.id — kept for gradual call-site migration */
 export type RatePlanCode = string;
 
+export type MealCosts = MealComponentCosts;
+
 export type RateCard = {
   id: string;
   code: string;
   name: string;
   kind: RateCardKind;
   active: boolean;
+  /** Breakfast / lunch / dinner per guest; null = use property meal-plan rate. */
+  mealCosts: MealCosts;
 };
 
 /** Occupancy / add-on band on a rate card cell */
@@ -34,20 +51,25 @@ export type OccupancyBand = "double" | "single" | "extra" | "child";
 
 export type RateCell = {
   rateCardId: string;
+  roomTypeId: string;
   typeCode: RoomTypeCode;
   season: Season;
   mealPlan: MealPlan;
   /** @deprecated Prefer doubleNet — kept for Fast Book / Partner pickup */
   netAmount: number;
-  /** 2 adults (standard sell) */
+  /** 2 adults (room + plan meals for 2) */
   doubleNet: number;
   /** 1 adult */
   singleNet: number;
-  /** Extra bed / mattress per night */
+  /** Extra bed (+1 adult meals on the plan) */
   extraNet: number;
-  /** Child 6–11 sharing (meal + bed share); 0–5 stay free by policy */
+  /** Child sharing (child meals on the plan) */
   childNet: number;
+  /** True for CP/MAP/AP: EP room net + meal costs (read-only in the grid). */
+  derived: boolean;
 };
+
+export type RoomTypeOption = { id: string; code: RoomTypeCode; name: string };
 
 export function cellBandNet(cell: RateCell, band: OccupancyBand): number {
   if (band === "single") return cell.singleNet;
@@ -56,54 +78,95 @@ export function cellBandNet(cell: RateCell, band: OccupancyBand): number {
   return cell.doubleNet ?? cell.netAmount;
 }
 
-function round50(n: number): number {
-  return Math.round(n / 50) * 50;
-}
-
-function occupancyFromDouble(doubleNet: number, mealAdd: number): Pick<
-  RateCell,
-  "netAmount" | "doubleNet" | "singleNet" | "extraNet" | "childNet"
-> {
-  const double = Math.max(0, Math.round(doubleNet));
-  return {
-    netAmount: double,
-    doubleNet: double,
-    singleNet: round50(double * 0.85),
-    extraNet: round50(double * 0.3),
-    childNet: round50(mealAdd * 0.5 + double * 0.12),
-  };
-}
-
 export type Agent = {
   id: string;
   name: string;
   code: string;
   contact: string;
   creditLimit: number;
+  /** Open agent-folio balance (server ledger). */
   usedCredit: number;
+  /** Unapplied receipts held on account. */
+  onAccount: number;
   termsDays: number;
+  /** Linked card; falls back to PUBLIC when the agent has no link. */
   rateCardId: string;
   aging: { current: number; d30: number; d60: number; d90: number };
   active: boolean;
   creditHold?: boolean;
+  /** National registry status; only `verified` earns the Verified badge. */
+  registryStatus?: string | null;
 };
+
+type ServerCard = {
+  id: string;
+  code: string;
+  name: string;
+  kind: RateCardKind;
+  active: boolean;
+  mealCosts: MealCosts;
+};
+
+type ServerCell = {
+  rateCardId: string;
+  roomTypeId: string;
+  typeCode: string;
+  season: Season;
+  mealPlan: MealPlan;
+  doubleNet: number;
+  singleNet: number;
+  extraNet: number;
+  childNet: number;
+};
+
+export type RateCardSnapshot = {
+  cards: ServerCard[];
+  cells: ServerCell[];
+  links: { agentId: string; rateCardId: string; validFrom: string }[];
+  propertyMealRates: { cp: number; map: number; ap: number; extraBed: number };
+};
+
+type AgentLedgerRow = {
+  agentId: string;
+  aging: { current: number; d30: number; d60: number; d90: number };
+  outstanding: number;
+  onAccount: number;
+};
+
+type PartnerRow = {
+  id: string;
+  name: string;
+  code: string;
+  creditLimit: number;
+  creditHold: boolean;
+  contact: string;
+  status: string;
+  registryStatus?: string | null;
+};
+
+type Result = { ok: true } | { ok: false; error: string };
 
 type CommercialState = {
   /** Legacy single mode — kept in sync with SC/GST toggles for older call sites */
   entryMode: EntryMode;
-  /** Property charges 10% service charge */
   scOn: boolean;
-  /** Desk types base net; when true the edit field includes SC */
   scInclusive: boolean;
-  /** When false, GST is not charged (new license / exempt) */
   gstOn: boolean;
-  /** Show / enter price including GST (only meaningful when gstOn) */
   gstInclusive: boolean;
   season: Season;
   mealPlan: MealPlan;
   selectedRateCardId: string;
+  /** Server load state for the current property. */
+  cardsLoaded: boolean;
+  cardsError: string | null;
   rateCards: RateCard[];
+  /** EP room cells from the server + derived CP/MAP/AP cells. */
   cells: RateCell[];
+  roomTypes: RoomTypeOption[];
+  propertyMealRates: PropertyMealPlanRates & { extraBed: number };
+  agentLinks: Record<string, string>;
+  partnerRows: PartnerRow[];
+  ledger: Record<string, AgentLedgerRow>;
   agents: Agent[];
   setEntryMode: (m: EntryMode) => void;
   setScOn: (v: boolean) => void;
@@ -113,37 +176,30 @@ type CommercialState = {
   setSeason: (s: Season) => void;
   setMealPlan: (m: MealPlan) => void;
   selectRateCard: (id: string) => void;
-  setNetRate: (rateCardId: string, typeCode: RoomTypeCode, net: number) => void;
+  /** Drop every tenant-scoped row (cards, agents, ledger) before another property loads. */
+  resetForProperty: () => void;
+  hydrateRateCards: () => Promise<Result>;
+  hydrateAgentLedger: () => Promise<Result>;
   setOccupancyRate: (
     rateCardId: string,
     typeCode: RoomTypeCode,
     band: OccupancyBand,
     net: number,
-  ) => void;
+  ) => Promise<Result>;
+  setMealCosts: (rateCardId: string, patch: Partial<MealCosts>) => Promise<Result>;
   createRateCard: (input: {
     code: string;
     name: string;
     kind: RateCardKind;
     cloneFromId?: string;
-  }) => { ok: true; id: string } | { ok: false; error: string };
-  renameRateCard: (id: string, name: string) => { ok: true } | { ok: false; error: string };
-  archiveRateCard: (id: string) => { ok: true } | { ok: false; error: string };
-  assignAgentRateCard: (
-    agentId: string,
-    rateCardId: string,
-  ) => { ok: true } | { ok: false; error: string };
-  /** Replace seed agents with vault rows from GET /v1/partners/snapshot. */
-  hydrateAgents: (
-    rows: {
-      id: string;
-      name: string;
-      code: string;
-      creditLimit: number;
-      creditHold: boolean;
-      contact: string;
-      status: string;
-    }[],
-  ) => void;
+    agentId?: string | null;
+  }) => Promise<{ ok: true; id: string } | { ok: false; error: string }>;
+  renameRateCard: (id: string, name: string) => Promise<Result>;
+  archiveRateCard: (id: string) => Promise<Result>;
+  /** Link an agent to a card (null = back to PUBLIC). */
+  assignAgentRateCard: (agentId: string, rateCardId: string | null) => Promise<Result>;
+  /** Replace agents with vault rows from GET /v1/partners/snapshot. */
+  hydrateAgents: (rows: PartnerRow[]) => void;
   quoteDisplay: (net: number) => {
     net: number;
     sc: number;
@@ -151,107 +207,13 @@ type CommercialState = {
     total: number;
     input: number;
   };
-  /** Amount shown in the rate field given current SC/GST toggles */
   shownFromNet: (net: number) => number;
-  /** Convert typed field value back to stored base net */
   netFromShown: (shown: number) => number;
-  bookAllotment: (
-    agentId: string,
-    amount: number,
-  ) => { ok: true } | { ok: false; error: string };
-  recordPayment: (
-    agentId: string,
-    amount: number,
-  ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  setCreditHold: (
-    agentId: string,
-    hold: boolean,
-  ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  allocateWireBatch: (
-    agentIds: string[],
-    amount: number,
-  ) => { ok: true; applied: number } | { ok: false; error: string };
+  setCreditHold: (agentId: string, hold: boolean) => Promise<Result>;
 };
 
-/** Rate-sheet categories — docs/rate-public.html (Queen/King/Twin + Suite). */
-export const TYPES: { code: RoomTypeCode; name: string }[] = [
-  { code: "deluxe_queen", name: "Deluxe Queen" },
-  { code: "deluxe_king", name: "Deluxe King" },
-  { code: "deluxe_twin", name: "Deluxe Twin" },
-  { code: "suite", name: "Pelbu Suite" },
-];
-
-const MEAL_ADD: Record<MealPlan, number> = { EP: 0, CP: 450, MAP: 1100, AP: 1600 };
-const SEASON_MULT: Record<Season, number> = { peak: 1.25, lean: 0.85 };
-
-const CARD_SEEDS: { id: string; code: string; name: string; kind: RateCardKind; disc: number }[] = [
-  { id: "rc-public", code: "PUBLIC", name: "Public / walk-in", kind: "public", disc: 1 },
-  { id: "rc-personal", code: "PERSONAL", name: "Personal / negotiated FIT", kind: "personal", disc: 0.95 },
-  { id: "rc-agt-common", code: "AGT-COMMON", name: "B2B common MoU", kind: "agent", disc: 0.85 },
-  { id: "rc-agt1", code: "AGT1", name: "Yangphel special", kind: "mou", disc: 0.8 },
-  { id: "rc-agt6", code: "AGT6", name: "Etho Metho special", kind: "mou", disc: 0.82 },
-  { id: "rc-corp", code: "CORP", name: "Corporate", kind: "custom", disc: 0.92 },
-  { id: "rc-long", code: "LONG", name: "Long Stay", kind: "custom", disc: 0.8 },
-  { id: "rc-gov", code: "GOV", name: "Government", kind: "custom", disc: 0.88 },
-];
-
-/** Legacy alias — active cards as { code, name } for older UI. */
-export const PLANS: { code: string; name: string }[] = CARD_SEEDS.map((c) => ({
-  code: c.code,
-  name: c.name,
-}));
-
-function seedRateCards(): RateCard[] {
-  return CARD_SEEDS.map(({ id, code, name, kind }) => ({
-    id,
-    code,
-    name,
-    kind,
-    active: true,
-  }));
-}
-
-function seedCellsForCards(cards: RateCard[]): RateCell[] {
-  /* EP room net excl. SC — public peak double EPAI / 1.1 (docs/rate-public.html). */
-  const base: Record<string, number> = {
-    deluxe_queen: 5900,
-    deluxe_king: 5900,
-    deluxe_twin: 5900,
-    suite: 14350,
-  };
-  const discById = Object.fromEntries(CARD_SEEDS.map((c) => [c.id, c.disc]));
-  const out: RateCell[] = [];
-  for (const season of ["peak", "lean"] as const) {
-    for (const card of cards) {
-      const disc = discById[card.id] ?? 0.9;
-      for (const t of TYPES) {
-        for (const meal of ["EP", "CP", "MAP", "AP"] as const) {
-          const double = round50(
-            base[t.code] * disc * SEASON_MULT[season] + MEAL_ADD[meal],
-          );
-          out.push({
-            rateCardId: card.id,
-            typeCode: t.code,
-            season,
-            mealPlan: meal,
-            ...occupancyFromDouble(double, MEAL_ADD[meal]),
-          });
-        }
-      }
-    }
-  }
-  return out;
-}
-
-function cloneCells(
-  source: RateCell[],
-  fromId: string,
-  toId: string,
-): RateCell[] {
-  return source
-    .filter((c) => c.rateCardId === fromId)
-    .map((c) => ({ ...c, rateCardId: toId }));
-}
+const ZERO_AGING = { current: 0, d30: 0, d60: 0, d90: 0 };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function slugifyCode(raw: string): string {
   return raw
@@ -324,16 +286,181 @@ export function netFromShownPrice(
   if (inclSc && inclGst) return Math.round(raw / (1 + SC_RATE) / (1 + GST_RATE));
   if (inclSc) return Math.round(raw / (1 + SC_RATE));
   if (inclGst) {
-    // GST on (net+SC) but SC not in shown → shown = net + 0.1*(net+0) if SC off,
-    // or net + 0.1*(net+0.1net) if SC on but excluded from field
     if (scOn) return Math.round(raw / (1 + GST_RATE * (1 + SC_RATE)));
     return Math.round(raw / (1 + GST_RATE));
   }
   return Math.round(raw);
 }
 
+/** Meal add-on per band for one night (double = 2 adults, single = 1, extra = +1 adult, child = 1 child). */
+export function mealAddForBand(input: {
+  plan: MealPlan;
+  band: OccupancyBand;
+  cardCosts: MealCosts | null | undefined;
+  propertyRates: PropertyMealPlanRates;
+}): number {
+  const pax =
+    input.band === "double"
+      ? { adults: 2, children: 0 }
+      : input.band === "child"
+        ? { adults: 0, children: 1 }
+        : { adults: 1, children: 0 };
+  return mealNetPerNight({
+    plan: input.plan,
+    adults: pax.adults,
+    children: pax.children,
+    cardCosts: input.cardCosts,
+    propertyRates: input.propertyRates,
+  }).total;
+}
+
+/**
+ * Meal charge for one stay-night: the stay's rate card meal costs (agent link →
+ * agency match → PUBLIC) × real adults/children; property per-guest rate when the
+ * card is incomplete. Same math as the rate grid and Fast Book preview.
+ */
+export function stayMealNightNet(input: {
+  plan: MealPlan;
+  adults?: number | null;
+  children?: number | null;
+  agencyName?: string | null;
+  agentId?: string | null;
+  rateCardId?: string | null;
+}): number {
+  if (input.plan === "EP") return 0;
+  const s = useCommercialStore.getState();
+  const cardId = resolveRateCardId({
+    agents: s.agents,
+    rateCards: s.rateCards,
+    agentId: input.agentId,
+    agencyName: input.agencyName,
+    explicitCardId: input.rateCardId,
+  });
+  const card = s.rateCards.find((c) => c.id === cardId);
+  const hasAdults = input.adults != null && Number.isFinite(Number(input.adults));
+  const hasChildren = input.children != null && Number.isFinite(Number(input.children));
+  const adults = hasAdults ? Math.max(0, Math.floor(Number(input.adults))) : hasChildren ? 0 : 1;
+  const children = hasChildren ? Math.max(0, Math.floor(Number(input.children))) : 0;
+  return mealNetPerNight({
+    plan: input.plan,
+    adults,
+    children,
+    cardCosts: card?.mealCosts,
+    propertyRates: s.propertyMealRates,
+  }).total;
+}
+
+/** EP server cells → full grid (EP editable + CP/MAP/AP derived from meal costs). */
+function buildCells(
+  cards: RateCard[],
+  serverCells: ServerCell[],
+  propertyRates: PropertyMealPlanRates,
+): RateCell[] {
+  const out: RateCell[] = [];
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  for (const c of serverCells) {
+    if (c.mealPlan !== "EP") continue;
+    const card = cardById.get(c.rateCardId);
+    for (const plan of MEAL_PLANS) {
+      const add = (band: OccupancyBand) =>
+        plan === "EP"
+          ? 0
+          : mealAddForBand({ plan, band, cardCosts: card?.mealCosts, propertyRates });
+      const doubleNet = Math.round(c.doubleNet + add("double"));
+      out.push({
+        rateCardId: c.rateCardId,
+        roomTypeId: c.roomTypeId,
+        typeCode: c.typeCode,
+        season: c.season,
+        mealPlan: plan,
+        netAmount: doubleNet,
+        doubleNet,
+        singleNet: Math.round(c.singleNet + add("single")),
+        extraNet: Math.round(c.extraNet + add("extra")),
+        childNet: Math.round(c.childNet + add("child")),
+        derived: plan !== "EP",
+      });
+    }
+  }
+  return out;
+}
+
+function mapAgents(
+  rows: PartnerRow[],
+  links: Record<string, string>,
+  ledger: Record<string, AgentLedgerRow>,
+  cards: RateCard[],
+): Agent[] {
+  const publicId = cards.find((c) => c.kind === "public" && c.active)?.id ?? "";
+  return rows.map((row) => {
+    const led = ledger[row.id];
+    return {
+      id: row.id,
+      name: cleanAgentDisplayName(row.name) || row.name,
+      code: row.code,
+      contact: row.contact,
+      creditLimit: row.creditLimit,
+      usedCredit: led?.outstanding ?? 0,
+      onAccount: led?.onAccount ?? 0,
+      termsDays: 30,
+      rateCardId: links[row.id] ?? publicId,
+      aging: led?.aging ?? ZERO_AGING,
+      active:
+        row.status !== "rejected" &&
+        row.status !== "suspended" &&
+        row.registryStatus !== "rejected" &&
+        row.registryStatus !== "suspended",
+      creditHold: row.creditHold,
+      registryStatus: row.registryStatus ?? null,
+    };
+  });
+}
+
 export const useCommercialStore = create<CommercialState>((set, get) => {
-  const rateCards = seedRateCards();
+  const applySnapshot = (snap: RateCardSnapshot) => {
+    const rateCards: RateCard[] = snap.cards.map((c) => ({ ...c }));
+    const propertyMealRates = snap.propertyMealRates;
+    const cells = buildCells(rateCards, snap.cells, propertyMealRates);
+    const agentLinks = Object.fromEntries(snap.links.map((l) => [l.agentId, l.rateCardId]));
+    const publicCard = rateCards.find((c) => c.kind === "public" && c.active);
+    if (publicCard) {
+      const nets = new Map<string, number>();
+      for (const c of snap.cells) {
+        if (c.rateCardId === publicCard.id && c.season === "peak" && c.mealPlan === "EP") {
+          nets.set(c.typeCode, c.doubleNet);
+        }
+      }
+      setTenantRoomTypeNets(nets);
+    }
+    set((s) => {
+      const selectedStill = rateCards.some((c) => c.id === s.selectedRateCardId && c.active);
+      return {
+        cardsLoaded: true,
+        cardsError: null,
+        rateCards,
+        cells,
+        propertyMealRates,
+        agentLinks,
+        selectedRateCardId: selectedStill ? s.selectedRateCardId : (publicCard?.id ?? rateCards[0]?.id ?? ""),
+        agents: mapAgents(s.partnerRows, agentLinks, s.ledger, rateCards),
+      };
+    });
+  };
+
+  const runCardCommand = async (
+    command: string,
+    input: Record<string, unknown>,
+  ): Promise<{ ok: true; snap: RateCardSnapshot } | { ok: false; error: string }> => {
+    const res = await runCommand<RateCardSnapshot>(
+      command,
+      { ...input, idempotencyKey: newIdempotencyKey() },
+      { bufferOffline: false },
+    );
+    if (!res.ok) return { ok: false, error: res.error };
+    applySnapshot(res.data);
+    return { ok: true, snap: res.data };
+  };
+
   return {
     entryMode: "net",
     scOn: true,
@@ -342,98 +469,40 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
     gstOn: false,
     gstInclusive: false,
     season: "peak",
-    mealPlan: "MAP",
-    selectedRateCardId: "rc-public",
-    rateCards,
-    cells: seedCellsForCards(rateCards),
-    agents: [
-      {
-        id: "ag-yap",
-        name: "Yangphel Adventure Travel",
-        code: "YAP",
-        contact: "+975-2-323293 · ops@yangphel.bt",
-        creditLimit: 500000,
-        usedCredit: 168000,
-        termsDays: 30,
-        rateCardId: "rc-agt1",
-        aging: { current: 88000, d30: 45000, d60: 25000, d90: 10000 },
-        active: true,
-      },
-      {
-        id: "ag-da",
-        name: "Druk Asia Tours & Treks",
-        code: "DA",
-        contact: "+975-2-334411 · ops@drukasia.com",
-        creditLimit: 350000,
-        usedCredit: 125000,
-        termsDays: 30,
-        rateCardId: "rc-agt-common",
-        aging: { current: 70000, d30: 35000, d60: 20000, d90: 0 },
-        active: true,
-      },
-      {
-        id: "ag-bp",
-        name: "Blue Poppy Tours",
-        code: "BP",
-        contact: "+975-2-321100 · bookings@bluepoppy.bt",
-        creditLimit: 200000,
-        usedCredit: 42000,
-        termsDays: 15,
-        rateCardId: "rc-agt-common",
-        aging: { current: 42000, d30: 0, d60: 0, d90: 0 },
-        active: true,
-      },
-      {
-        id: "ag-etho",
-        name: "Etho Metho Tours",
-        code: "EM",
-        contact: "+975-2-323456 · ethometho@druknet.bt",
-        creditLimit: 250000,
-        usedCredit: 0,
-        termsDays: 30,
-        rateCardId: "rc-agt6",
-        aging: { current: 0, d30: 0, d60: 0, d90: 0 },
-        active: true,
-      },
-    ],
+    mealPlan: "EP",
+    selectedRateCardId: "",
+    cardsLoaded: false,
+    cardsError: null,
+    rateCards: [],
+    cells: [],
+    roomTypes: tenantRoomTypes().flatMap((t) => (t.apiId ? [{ id: t.apiId, code: t.code, name: t.name }] : [])),
+    propertyMealRates: { cp: 0, map: 0, ap: 0, extraBed: 0 },
+    agentLinks: {},
+    partnerRows: [],
+    ledger: {},
+    agents: [],
 
     setEntryMode: (m) => {
       if (m === "net") {
-        set({
-          entryMode: "net",
-          scInclusive: false,
-          gstInclusive: false,
-        });
+        set({ entryMode: "net", scInclusive: false, gstInclusive: false });
         return;
       }
       if (m === "sc_incl") {
         setPropertyTaxPolicy({ scOn: true });
-        set({
-          entryMode: "sc_incl",
-          scOn: true,
-          scInclusive: true,
-          gstInclusive: false,
-        });
+        set({ entryMode: "sc_incl", scOn: true, scInclusive: true, gstInclusive: false });
         return;
       }
       setPropertyTaxPolicy({ scOn: true, gstOn: true });
-      set({
-        entryMode: "all_in",
-        scOn: true,
-        scInclusive: true,
-        gstOn: true,
-        gstInclusive: true,
-      });
+      set({ entryMode: "all_in", scOn: true, scInclusive: true, gstOn: true, gstInclusive: true });
     },
     setScOn: (v) =>
       set((s) => {
-        const scOn = v;
         const scInclusive = v ? s.scInclusive : false;
-        setPropertyTaxPolicy({ scOn });
+        setPropertyTaxPolicy({ scOn: v });
         return {
-          scOn,
+          scOn: v,
           scInclusive,
-          entryMode: syncEntryMode(scOn, scInclusive, s.gstInclusive, s.gstOn),
+          entryMode: syncEntryMode(v, scInclusive, s.gstInclusive, s.gstOn),
         };
       }),
     setScInclusive: (v) =>
@@ -446,13 +515,12 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       }),
     setGstOn: (v) =>
       set((s) => {
-        const gstOn = v;
         const gstInclusive = v ? s.gstInclusive : false;
-        setPropertyTaxPolicy({ gstOn });
+        setPropertyTaxPolicy({ gstOn: v });
         return {
-          gstOn,
+          gstOn: v,
           gstInclusive,
-          entryMode: syncEntryMode(s.scOn, s.scInclusive, gstInclusive, gstOn),
+          entryMode: syncEntryMode(s.scOn, s.scInclusive, gstInclusive, v),
         };
       }),
     setGstInclusive: (v) =>
@@ -467,180 +535,141 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
     setMealPlan: (m) => set({ mealPlan: m }),
     selectRateCard: (id) => set({ selectedRateCardId: id }),
 
-    setNetRate: (rateCardId, typeCode, net) => {
-      get().setOccupancyRate(rateCardId, typeCode, "double", net);
+    resetForProperty: () =>
+      set({
+        cardsLoaded: false,
+        cardsError: null,
+        rateCards: [],
+        cells: [],
+        selectedRateCardId: "",
+        propertyMealRates: { cp: 0, map: 0, ap: 0, extraBed: 0 },
+        agentLinks: {},
+        partnerRows: [],
+        ledger: {},
+        agents: [],
+      }),
+
+    hydrateRateCards: async () => {
+      try {
+        const res = await apiGet<RateCardSnapshot & { ok: boolean; error?: string }>("/v1/rate-cards");
+        if (!res.ok) {
+          set({ cardsError: res.error ?? "Rate cards failed to load" });
+          return { ok: false, error: res.error ?? "Rate cards failed to load" };
+        }
+        applySnapshot(res);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Rate cards failed to load";
+        console.error("[commercial] rate cards hydrate failed", err);
+        set({ cardsError: msg });
+        return { ok: false, error: msg };
+      }
     },
 
-    setOccupancyRate: (rateCardId, typeCode, band, net) => {
-      const { season, mealPlan } = get();
+    hydrateAgentLedger: async () => {
+      try {
+        const res = await apiGet<{ ok: boolean; error?: string; agents?: AgentLedgerRow[] }>(
+          "/v1/party-ledger/agents",
+        );
+        if (!res.ok) return { ok: false, error: res.error ?? "Agent ledger failed to load" };
+        const ledger = Object.fromEntries((res.agents ?? []).map((a) => [a.agentId, a]));
+        set((s) => ({ ledger, agents: mapAgents(s.partnerRows, s.agentLinks, ledger, s.rateCards) }));
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Agent ledger failed to load";
+        console.error("[commercial] agent ledger hydrate failed", err);
+        return { ok: false, error: msg };
+      }
+    },
+
+    setOccupancyRate: async (rateCardId, typeCode, band, net) => {
+      const { season, mealPlan, cells, roomTypes } = get();
+      if (mealPlan !== "EP") {
+        return {
+          ok: false,
+          error: "Edit room rates on EP — CP / MAP / AP add the card's meal costs automatically",
+        };
+      }
       const value = Math.max(0, Math.round(net));
-      set((s) => ({
-        cells: s.cells.map((c) => {
-          if (
-            c.rateCardId !== rateCardId ||
-            c.typeCode !== typeCode ||
-            c.season !== season ||
-            c.mealPlan !== mealPlan
-          ) {
-            return c;
-          }
-          const base: RateCell = {
-            ...c,
-            doubleNet: c.doubleNet ?? c.netAmount,
-            singleNet: c.singleNet ?? round50((c.doubleNet ?? c.netAmount) * 0.85),
-            extraNet: c.extraNet ?? round50((c.doubleNet ?? c.netAmount) * 0.3),
-            childNet: c.childNet ?? round50(MEAL_ADD[c.mealPlan] * 0.5),
-          };
-          if (band === "double") {
-            return { ...base, doubleNet: value, netAmount: value };
-          }
-          if (band === "single") return { ...base, singleNet: value };
-          if (band === "extra") return { ...base, extraNet: value };
-          return { ...base, childNet: value };
-        }),
-      }));
+      const existing = cells.find(
+        (c) =>
+          c.rateCardId === rateCardId &&
+          c.typeCode === typeCode &&
+          c.season === season &&
+          c.mealPlan === "EP",
+      );
+      const roomTypeId = existing?.roomTypeId ?? roomTypes.find((t) => t.code === typeCode)?.id;
+      if (!roomTypeId) return { ok: false, error: `Room type ${typeCode} is not on the server yet` };
+      const cell = {
+        roomTypeId,
+        season,
+        mealPlan: "EP" as const,
+        doubleNet: existing?.doubleNet ?? 0,
+        singleNet: existing?.singleNet ?? 0,
+        extraNet: existing?.extraNet ?? 0,
+        childNet: existing?.childNet ?? 0,
+      };
+      if (band === "double") cell.doubleNet = value;
+      else if (band === "single") cell.singleNet = value;
+      else if (band === "extra") cell.extraNet = value;
+      else cell.childNet = value;
+      const res = await runCardCommand("rates.cardSetCells", { rateCardId, cells: [cell] });
+      return res.ok ? { ok: true } : res;
     },
 
-    createRateCard: ({ code, name, kind, cloneFromId }) => {
+    setMealCosts: async (rateCardId, patch) => {
+      const res = await runCardCommand("rates.cardUpdate", { rateCardId, mealCosts: patch });
+      return res.ok ? { ok: true } : res;
+    },
+
+    createRateCard: async ({ code, name, kind, cloneFromId, agentId }) => {
       const slug = slugifyCode(code || name);
       if (!slug) return { ok: false, error: "Code is required" };
       if (!name.trim()) return { ok: false, error: "Name is required" };
-      const existing = get().rateCards.find(
-        (c) => c.code === slug || c.code.toLowerCase() === slug.toLowerCase(),
-      );
-      if (existing) return { ok: false, error: `Code ${slug} already exists` };
-      const id = `rc-${crypto.randomUUID().slice(0, 8)}`;
-      const fromId =
-        cloneFromId && get().rateCards.some((c) => c.id === cloneFromId)
-          ? cloneFromId
-          : get().rateCards.find((c) => c.code === "PUBLIC")?.id ?? get().rateCards[0]?.id;
-      if (!fromId) return { ok: false, error: "No source card to clone" };
-      set((s) => ({
-        rateCards: [
-          ...s.rateCards,
-          { id, code: slug, name: name.trim(), kind, active: true },
-        ],
-        cells: [...s.cells, ...cloneCells(s.cells, fromId, id)],
-        selectedRateCardId: id,
-      }));
-      return { ok: true, id };
-    },
-
-    renameRateCard: (id, name) => {
-      if (!name.trim()) return { ok: false, error: "Name is required" };
-      const card = get().rateCards.find((c) => c.id === id);
-      if (!card) return { ok: false, error: "Rate card not found" };
-      set((s) => ({
-        rateCards: s.rateCards.map((c) =>
-          c.id === id ? { ...c, name: name.trim() } : c,
-        ),
-      }));
-      return { ok: true };
-    },
-
-    archiveRateCard: (id) => {
-      const active = get().rateCards.filter((c) => c.active);
-      if (active.length <= 1) {
-        return { ok: false, error: "Keep at least one active rate card" };
+      if (get().rateCards.some((c) => c.code.toUpperCase() === slug)) {
+        return { ok: false, error: `Code ${slug} already exists` };
       }
-      const card = get().rateCards.find((c) => c.id === id);
-      if (!card) return { ok: false, error: "Rate card not found" };
-      if (card.kind === "public") {
-        return { ok: false, error: "Public rate card cannot be archived" };
-      }
-      const fallback =
-        get().rateCards.find((c) => c.active && c.id !== id && c.code === "PUBLIC")?.id ??
-        get().rateCards.find((c) => c.active && c.id !== id)?.id;
-      if (!fallback) return { ok: false, error: "No fallback card" };
-      set((s) => ({
-        rateCards: s.rateCards.map((c) =>
-          c.id === id ? { ...c, active: false } : c,
-        ),
-        agents: s.agents.map((a) =>
-          a.rateCardId === id ? { ...a, rateCardId: fallback } : a,
-        ),
-        selectedRateCardId:
-          s.selectedRateCardId === id ? fallback : s.selectedRateCardId,
-      }));
-      return { ok: true };
-    },
-
-    assignAgentRateCard: (agentId, rateCardId) => {
-      const card = get().rateCards.find((c) => c.id === rateCardId && c.active);
-      if (!card) return { ok: false, error: "Rate card not found" };
-      const agent = get().agents.find((a) => a.id === agentId);
-      if (!agent) return { ok: false, error: "Agent not found" };
-      set((s) => ({
-        agents: s.agents.map((a) =>
-          a.id === agentId ? { ...a, rateCardId } : a,
-        ),
-      }));
-      return { ok: true };
-    },
-
-    hydrateAgents: (rows) => {
-      if (rows.length === 0) return;
-      const prevById = new Map(get().agents.map((a) => [a.id, a]));
-      const defaultCard =
-        get().rateCards.find((c) => c.code === "AGT-COMMON" && c.active)?.id ??
-        get().rateCards.find((c) => c.kind === "agent" && c.active)?.id ??
-        "rc-agt-common";
-      const yangphelCard =
-        get().rateCards.find((c) => c.code === "AGT1" && c.active)?.id ?? defaultCard;
-      const ethoCard =
-        get().rateCards.find((c) => c.code === "AGT6" && c.active)?.id ?? defaultCard;
-
-      const mapped: Agent[] = rows.map((row) => {
-        const prev = prevById.get(row.id);
-        const nameLower = row.name.toLowerCase();
-        const codeUpper = row.code.toUpperCase();
-        let rateCardId = defaultCard;
-        if (
-          prev?.rateCardId &&
-          get().rateCards.some((c) => c.id === prev.rateCardId && c.active)
-        ) {
-          /* Preserve in-session Assign overrides. */
-          rateCardId = prev.rateCardId;
-        } else if (
-          codeUpper === "YAP" ||
-          codeUpper === "AGT1" ||
-          nameLower.includes("yangphel")
-        ) {
-          rateCardId = yangphelCard;
-        } else if (
-          codeUpper === "EM" ||
-          codeUpper === "AGT6" ||
-          nameLower.includes("etho metho")
-        ) {
-          rateCardId = ethoCard;
-        }
-        return {
-          id: row.id,
-          name: cleanAgentDisplayName(row.name) || row.name,
-          code: row.code,
-          contact: row.contact || prev?.contact || "",
-          creditLimit: row.creditLimit,
-          usedCredit: prev?.usedCredit ?? 0,
-          termsDays: prev?.termsDays ?? 30,
-          rateCardId,
-          aging: prev?.aging ?? { current: 0, d30: 0, d60: 0, d90: 0 },
-          active: row.status !== "rejected" && row.status !== "suspended",
-          creditHold: row.creditHold || prev?.creditHold,
-        };
+      const res = await runCardCommand("rates.cardCreate", {
+        code: slug,
+        name: name.trim(),
+        kind,
+        cloneFromId: cloneFromId && UUID_RE.test(cloneFromId) ? cloneFromId : null,
+        agentId: agentId ?? null,
       });
-      set({ agents: mapped });
+      if (!res.ok) return res;
+      const created = res.snap.cards.find((c) => c.code === slug);
+      if (!created) return { ok: false, error: "Card saved but not returned by the server" };
+      set({ selectedRateCardId: created.id });
+      return { ok: true, id: created.id };
     },
+
+    renameRateCard: async (id, name) => {
+      if (!name.trim()) return { ok: false, error: "Name is required" };
+      const res = await runCardCommand("rates.cardUpdate", { rateCardId: id, name: name.trim() });
+      return res.ok ? { ok: true } : res;
+    },
+
+    archiveRateCard: async (id) => {
+      const res = await runCardCommand("rates.cardUpdate", { rateCardId: id, active: false });
+      return res.ok ? { ok: true } : res;
+    },
+
+    assignAgentRateCard: async (agentId, rateCardId) => {
+      if (!UUID_RE.test(agentId)) return { ok: false, error: "Agent not synced to the server" };
+      const res = await runCardCommand("rates.cardAssignAgent", { agentId, rateCardId });
+      return res.ok ? { ok: true } : res;
+    },
+
+    hydrateAgents: (rows) =>
+      set((s) => ({
+        partnerRows: rows,
+        agents: mapAgents(rows, s.agentLinks, s.ledger, s.rateCards),
+      })),
 
     quoteDisplay: (net) => {
       const { scOn, gstOn } = get();
       const t = rateTaxSplit(net, { scOn, gstOn });
-      return {
-        net: t.net,
-        sc: t.sc,
-        bst: t.gst,
-        total: t.total,
-        input: net,
-      };
+      return { net: t.net, sc: t.sc, bst: t.gst, total: t.total, input: net };
     },
     shownFromNet: (net) => {
       const { scOn, scInclusive, gstInclusive, gstOn } = get();
@@ -651,81 +680,12 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       return netFromShownPrice(shown, { scOn, scInclusive, gstInclusive, gstOn });
     },
 
-    bookAllotment: (agentId, amount) => {
-      const agent = get().agents.find((a) => a.id === agentId);
-      if (!agent) return { ok: false, error: "Agent not found" };
-      if (agent.usedCredit + amount > agent.creditLimit) {
-        return {
-          ok: false,
-          error: `Credit limit Nu. ${agent.creditLimit.toLocaleString()} exceeded`,
-        };
-      }
-      set((s) => ({
-        agents: s.agents.map((a) =>
-          a.id !== agentId
-            ? a
-            : {
-                ...a,
-                usedCredit: a.usedCredit + amount,
-                aging: { ...a.aging, current: a.aging.current + amount },
-              },
-        ),
-      }));
-      return { ok: true };
-    },
-
-    recordPayment: async (agentId, amount) => {
-      const agent = get().agents.find((a) => a.id === agentId);
-      if (!agent) return { ok: false, error: "Agent not found" };
-      if (amount <= 0) return { ok: false, error: "Amount must be positive" };
-      const UUID_RE =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-      if (!UUID_RE.test(agentId)) {
-        return {
-          ok: false,
-          error: "Agent not synced to API — AR payment blocked",
-        };
-      }
-      const { newIdempotencyKey, runCommand } = await import("./api");
-      const remote = await runCommand("agents.recordPayment", {
-        agentId,
-        amount,
-        method: "bank",
-        idempotencyKey: newIdempotencyKey(),
-      });
-      if (!remote.ok) return { ok: false, error: remote.error };
-      set((s) => ({
-        agents: s.agents.map((a) => {
-          if (a.id !== agentId) return a;
-          let left = amount;
-          const aging = { ...a.aging };
-          for (const key of ["d90", "d60", "d30", "current"] as const) {
-            const take = Math.min(aging[key], left);
-            aging[key] -= take;
-            left -= take;
-          }
-          return {
-            ...a,
-            usedCredit: Math.max(0, a.usedCredit - amount),
-            aging,
-          };
-        }),
-      }));
-      return { ok: true };
-    },
-
     setCreditHold: async (agentId, hold) => {
       const agent = get().agents.find((a) => a.id === agentId);
       if (!agent) return { ok: false, error: "Agent not found" };
-      const UUID_RE =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
       if (!UUID_RE.test(agentId)) {
-        return {
-          ok: false,
-          error: "Agent not synced to API — credit hold blocked",
-        };
+        return { ok: false, error: "Agent not synced to API — credit hold blocked" };
       }
-      const { newIdempotencyKey, runCommand } = await import("./api");
       const remote = await runCommand("agents.creditHold", {
         agentId,
         hold,
@@ -733,51 +693,22 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       });
       if (!remote.ok) return { ok: false, error: remote.error };
       set((s) => ({
-        agents: s.agents.map((a) =>
-          a.id === agentId ? { ...a, creditHold: hold } : a,
-        ),
+        agents: s.agents.map((a) => (a.id === agentId ? { ...a, creditHold: hold } : a)),
       }));
       return { ok: true };
     },
-
-    allocateWireBatch: (agentIds, amount) => {
-      if (amount <= 0) return { ok: false, error: "Wire amount must be positive" };
-      if (agentIds.length === 0) return { ok: false, error: "Select at least one operator" };
-      const unique = [...new Set(agentIds)];
-      let applied = 0;
-      set((s) => {
-        let left = amount;
-        const agents = s.agents.map((a) => ({ ...a, aging: { ...a.aging } }));
-        for (const id of unique) {
-          if (left <= 0) break;
-          const idx = agents.findIndex((a) => a.id === id);
-          if (idx === -1) continue;
-          const a = agents[idx]!;
-          const slice = Math.min(left, a.usedCredit);
-          if (slice <= 0) continue;
-          let payLeft = slice;
-          for (const key of ["d90", "d60", "d30", "current"] as const) {
-            const take = Math.min(agents[idx]!.aging[key], payLeft);
-            agents[idx]!.aging[key] -= take;
-            payLeft -= take;
-          }
-          agents[idx] = {
-            ...a,
-            usedCredit: Math.max(0, a.usedCredit - slice),
-            aging: agents[idx]!.aging,
-          };
-          left -= slice;
-          applied += slice;
-        }
-        return { agents };
-      });
-      if (applied <= 0) {
-        return { ok: false, error: "No AR balance on selected operators" };
-      }
-      return { ok: true, applied };
-    },
   };
 });
+
+subscribeTenantRoomTypes(() => {
+  useCommercialStore.setState({
+    roomTypes: tenantRoomTypes().flatMap((t) =>
+      t.apiId ? [{ id: t.apiId, code: t.code, name: t.name }] : [],
+    ),
+  });
+});
+
+export const ALL_SEASONS = SEASONS;
 
 export function rateCardById(
   cards: RateCard[],
@@ -793,10 +724,7 @@ export function cellsForCard(
   mealPlan: MealPlan,
 ): RateCell[] {
   return cells.filter(
-    (c) =>
-      c.rateCardId === rateCardId &&
-      c.season === season &&
-      c.mealPlan === mealPlan,
+    (c) => c.rateCardId === rateCardId && c.season === season && c.mealPlan === mealPlan,
   );
 }
 
@@ -822,13 +750,12 @@ export function bandFromAdults(adults: number): OccupancyBand {
 }
 
 /**
- * Base net from a rate card cell (meal already baked into seeded cells).
- * Prefer this over stacking meal surcharges on top of card nets.
+ * Net from a rate card cell for the band. CP/MAP/AP cells already include the
+ * plan's meals for that band (see `buildCells`).
  */
 export function quoteFromCard(input: {
   cells: RateCell[];
   rateCardId: string;
-  /** FO + commercial room type codes (same string set in desk seed) */
   typeCode: string;
   season: Season;
   mealPlan: MealPlan;
@@ -837,22 +764,15 @@ export function quoteFromCard(input: {
   fallbackNet?: number;
 }): number {
   const band =
-    input.band ??
-    (input.adults != null ? bandFromAdults(input.adults) : "double");
-  const cell = findRateCell(
-    input.cells,
-    input.rateCardId,
-    input.typeCode,
-    input.season,
-    input.mealPlan,
-  );
+    input.band ?? (input.adults != null ? bandFromAdults(input.adults) : "double");
+  const cell = findRateCell(input.cells, input.rateCardId, input.typeCode, input.season, input.mealPlan);
   if (!cell) return Math.max(0, Math.round(input.fallbackNet ?? 0));
   return cellBandNet(cell, band);
 }
 
 /**
  * Resolve which rate card to use for desk / partner / stay quote pickup.
- * Priority: explicit → agent id → agency name match → walk-in PERSONAL → PUBLIC.
+ * Priority: explicit → agent link → agency name match → walk-in PERSONAL → PUBLIC.
  */
 export function resolveRateCardId(input: {
   agents: Agent[];
@@ -864,7 +784,7 @@ export function resolveRateCardId(input: {
 }): string {
   const active = input.rateCards.filter((c) => c.active);
   const publicId =
-    active.find((c) => c.code === "PUBLIC")?.id ?? active[0]?.id ?? "";
+    active.find((c) => c.kind === "public")?.id ?? active[0]?.id ?? "";
   if (input.explicitCardId) {
     const hit = active.find((c) => c.id === input.explicitCardId);
     if (hit) return hit.id;
@@ -891,18 +811,10 @@ export function resolveRateCardId(input: {
     }
   }
   if (input.profile === "corporate") {
-    return (
-      active.find((c) => c.code === "CORP")?.id ??
-      active.find((c) => c.code === "PUBLIC")?.id ??
-      publicId
-    );
+    return active.find((c) => c.code === "CORP")?.id ?? publicId;
   }
   if (input.profile === "walk_in" || !input.profile) {
-    return (
-      active.find((c) => c.code === "PERSONAL")?.id ??
-      active.find((c) => c.code === "PUBLIC")?.id ??
-      publicId
-    );
+    return active.find((c) => c.kind === "personal")?.id ?? publicId;
   }
   return publicId;
 }

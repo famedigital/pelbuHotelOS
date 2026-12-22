@@ -58,7 +58,6 @@ import {
   type RoomTypeCode,
 } from "../lib/front-office-store";
 import {
-  TYPES,
   cellBandNet,
   cellsForCard,
   quoteFromCard,
@@ -165,6 +164,7 @@ function PartnerPortalBody({
   const cells = useCommercialStore((s) => s.cells);
   const season = useCommercialStore((s) => s.season);
   const mealPlan = useCommercialStore((s) => s.mealPlan);
+  const TYPES = useCommercialStore((s) => s.roomTypes);
   const quoteDisplay = useCommercialStore((s) => s.quoteDisplay);
   const sessionAgentId = usePartnerPortalStore((s) => s.sessionAgentId);
   const setSessionAgent = usePartnerPortalStore((s) => s.setSessionAgent);
@@ -366,7 +366,7 @@ function PartnerPortalBody({
       });
       return { type: t, byDate };
     });
-  }, [rooms, stays, dates]);
+  }, [TYPES, rooms, stays, dates]);
 
   const inventoryHeat = useMemo(() => buildInventoryHeat(inventory), [inventory]);
 

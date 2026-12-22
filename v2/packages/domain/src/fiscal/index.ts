@@ -6,6 +6,10 @@
 
 import { formatInv, formatPsbn } from "../numbering/index.js";
 
+export * from "./group-bill.js";
+export * from "./bill-allocate.js";
+export * from "./party-aging.js";
+
 export type FiscalDocKind = "PSBN" | "INV" | "RCP" | "ADJUSTMENT_NOTE";
 export type FiscalLifecycleStatus = "issued" | "void" | "superseded";
 export type SettlementStatus = "unpaid" | "partial" | "paid";

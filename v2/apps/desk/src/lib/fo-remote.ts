@@ -2,7 +2,14 @@
  * FO board ↔ Fastify commands. Zustand is a cache; money/inventory mutations
  * sync through idempotent commands (memory store today, Postgres when DATABASE_URL).
  */
-import { apiGet, newIdempotencyKey, runCommand, sessionPropertyId } from "./api";
+import type { SettlementChannel } from "@hos-v2/domain";
+import {
+  apiGet,
+  newIdempotencyKey,
+  runCommand,
+  runCommandRaw,
+  sessionPropertyId,
+} from "./api";
 import { billingModeFromNotes } from "./billing-mode";
 import type {
   BookingSource,
@@ -17,25 +24,9 @@ import { propertyTaxBreakdown } from "./property-tax-policy";
 import {
   normalizeRoomTypeCode,
   rateSheetTypeMeta,
+  setTenantRoomTypes,
 } from "./rate-sheet-inventory";
-
-/**
- * Fallback UUIDs only for empty demo-hotel seed — live/DEMO resolve from
- * `/v1/settings/snapshot` by rate-sheet code (never invent VAL/EXE on Pelbu).
- */
-export const ROOM_TYPE_IDS: Record<string, string> = {
-  deluxe_queen: "20000000-0000-4000-8000-0000000000d0",
-  deluxe_king: "20000000-0000-4000-8000-0000000000d1",
-  deluxe_twin: "20000000-0000-4000-8000-0000000000d2",
-  suite: "20000000-0000-4000-8000-0000000000s1",
-};
-
-const TYPE_NAMES: Record<string, string> = {
-  deluxe_queen: "Deluxe Queen",
-  deluxe_king: "Deluxe King",
-  deluxe_twin: "Deluxe Twin",
-  suite: "Pelbu Suite",
-};
+import { useSettingsStore, type SettingsSnapshot } from "./settings-store";
 
 const SOURCE_MAP: Record<BookingSource, "desk" | "agent_portal" | "web" | "ota" | "channel"> = {
   direct: "desk",
@@ -44,28 +35,63 @@ const SOURCE_MAP: Record<BookingSource, "desk" | "agent_portal" | "web" | "ota" 
   ota: "ota",
 };
 
-/** Map desk `rm-101` → stable API UUID (legacy seed path only). */
-export function deskRoomToApiId(deskRoomId: string): string {
-  const digits = deskRoomId.replace(/\D/g, "").padStart(12, "0").slice(-12);
-  return `30000000-0000-4000-8000-${digits}`;
+/**
+ * Postgres ids for the hydrated property, keyed by room number / type code.
+ * Rebuilt from every snapshot — ids are always server-generated, never derived.
+ */
+const apiRoomIdByNumber = new Map<string, string>();
+const apiRoomTypeIdByCode = new Map<string, string>();
+const typeCodeByApiRoomTypeId = new Map<string, string>();
+
+function rememberInventory(
+  rooms: { id: string; number: string }[],
+  roomTypes: { id: string; code: string }[],
+): void {
+  apiRoomIdByNumber.clear();
+  apiRoomTypeIdByCode.clear();
+  typeCodeByApiRoomTypeId.clear();
+  for (const r of rooms) apiRoomIdByNumber.set(r.number, r.id);
+  for (const t of roomTypes) {
+    const code = normalizeRoomTypeCode(t.code);
+    apiRoomTypeIdByCode.set(code, t.id);
+    typeCodeByApiRoomTypeId.set(t.id, code);
+  }
+}
+
+function deskRoomNumber(deskRoomId: string): string {
+  return deskRoomId.replace(/^rm-/i, "").trim();
+}
+
+/** Server room id for a desk rack id (`rm-<number>`), from the last hydrate. */
+export function deskRoomToApiId(deskRoomId: string): string | null {
+  return apiRoomIdByNumber.get(deskRoomNumber(deskRoomId)) ?? null;
+}
+
+/** Server room-type id for a type code on the hydrated property. */
+export function apiRoomTypeIdForCode(code: string): string | null {
+  return apiRoomTypeIdByCode.get(normalizeRoomTypeCode(code)) ?? null;
+}
+
+async function refreshInventoryIds(): Promise<void> {
+  const propertyId = sessionPropertyId();
+  const snap = await apiGet<{
+    ok: boolean;
+    rooms: { id: string; number: string }[];
+    roomTypes: { id: string; code: string }[];
+  }>(`/v1/settings/snapshot?propertyId=${propertyId}`);
+  rememberInventory(snap.rooms ?? [], snap.roomTypes ?? []);
 }
 
 /** Resolve live Postgres room UUID by desk `rm-404` → room number lookup. */
 async function resolveApiRoomId(deskRoomId: string): Promise<string | null> {
-  const number = deskRoomId.replace(/^rm-/i, "").trim();
-  if (!number) return null;
+  const known = deskRoomToApiId(deskRoomId);
+  if (known) return known;
   try {
-    const propertyId = sessionPropertyId();
-    const snap = await apiGet<{
-      ok: boolean;
-      rooms: { id: string; number: string }[];
-    }>(`/v1/settings/snapshot?propertyId=${propertyId}`);
-    const hit = (snap.rooms ?? []).find((r) => r.number === number);
-    if (hit?.id) return hit.id;
+    await refreshInventoryIds();
   } catch (err) {
     console.error("[fo-remote] resolveApiRoomId snapshot failed", err);
+    return null;
   }
-  /* Fall back to deterministic seed UUID only when PG room is missing. */
   return deskRoomToApiId(deskRoomId);
 }
 
@@ -74,72 +100,65 @@ export function apiIdToDeskRoomId(
   rooms: Room[],
   apiRooms?: { id: string; number: string }[],
 ): string | null {
-  const byStable = rooms.find((r) => deskRoomToApiId(r.id) === apiRoomId);
-  if (byStable) return byStable.id;
-  if (apiRooms?.length) {
-    const api = apiRooms.find((r) => r.id === apiRoomId);
-    if (api) {
-      const byNumber = rooms.find((r) => r.number === api.number);
-      if (byNumber) return byNumber.id;
-    }
-  }
-  return null;
+  const api = apiRooms?.find((r) => r.id === apiRoomId);
+  const number =
+    api?.number ??
+    [...apiRoomIdByNumber.entries()].find(([, id]) => id === apiRoomId)?.[0];
+  if (!number) return null;
+  return rooms.find((r) => r.number === number)?.id ?? null;
 }
 
 async function ensureRoomType(typeCode: RoomTypeCode): Promise<string | null> {
   const code = normalizeRoomTypeCode(typeCode);
-  const meta = rateSheetTypeMeta(code);
+  if (!code) return null;
+  const known = apiRoomTypeIdForCode(code);
+  if (known) return known;
   try {
-    const propertyId = sessionPropertyId();
-    const snap = await apiGet<{
-      ok: boolean;
-      roomTypes: { id: string; code: string; name: string }[];
-    }>(`/v1/settings/snapshot?propertyId=${propertyId}`);
-    const hit = (snap.roomTypes ?? []).find(
-      (t) => normalizeRoomTypeCode(t.code) === code || t.code === typeCode,
-    );
-    if (hit?.id) return hit.id;
+    await refreshInventoryIds();
   } catch (err) {
     console.error("[fo-remote] snapshot roomTypes lookup failed", err);
   }
-  const roomTypeId = ROOM_TYPE_IDS[code];
+  const hit = apiRoomTypeIdForCode(code);
+  if (hit) return hit;
   const res = await runCommand<{ id: string }>("settings.upsertRoomType", {
     code,
-    name: TYPE_NAMES[code] ?? meta.name,
+    name: rateSheetTypeMeta(code).name,
     baseOccupancy: 2,
-    idempotencyKey: roomTypeId ?? newIdempotencyKey(),
+    idempotencyKey: newIdempotencyKey(),
   });
   if (!res.ok) {
     console.error("[fo-remote] upsertRoomType failed", res.error);
     return null;
   }
-  return res.data.id ?? roomTypeId ?? null;
+  apiRoomTypeIdByCode.set(code, res.data.id);
+  typeCodeByApiRoomTypeId.set(res.data.id, code);
+  return res.data.id;
 }
 
 export async function ensureInventoryRemote(
   rooms: Room[],
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const missing = rooms.filter((r) => !deskRoomToApiId(r.id));
+  if (missing.length === 0) return { ok: true };
   const typeIds = new Map<RoomTypeCode, string>();
-  const types = [...new Set(rooms.map((r) => r.typeCode))];
-  for (const code of types) {
+  for (const code of new Set(missing.map((r) => r.typeCode))) {
     const id = await ensureRoomType(code);
     if (!id) return { ok: false, error: `ROOM_TYPE_SYNC_FAILED:${code}` };
     typeIds.set(code, id);
   }
-  for (const room of rooms) {
-    const roomTypeId = typeIds.get(room.typeCode) ?? ROOM_TYPE_IDS[room.typeCode];
-    const apiId = deskRoomToApiId(room.id);
+  for (const room of missing) {
+    if (deskRoomToApiId(room.id)) continue;
     const res = await runCommand<{ id: string }>("settings.createRoom", {
-      roomTypeId,
+      roomTypeId: typeIds.get(room.typeCode),
       number: room.number,
       floor: String(room.floor),
-      id: apiId,
-      idempotencyKey: apiId,
+      idempotencyKey: newIdempotencyKey(),
     });
-    if (!res.ok && !String(res.error).includes("already exists")) {
+    if (!res.ok) {
       console.error("[fo-remote] createRoom failed", room.number, res.error);
-      /* Soft-fail individual rooms — do not mark whole FO offline. */
+      return { ok: false, error: `Room ${room.number}: ${res.error}` };
     }
+    apiRoomIdByNumber.set(room.number, res.data.id);
   }
   return { ok: true };
 }
@@ -316,6 +335,95 @@ export async function syncPostPaymentRemote(input: {
   });
   if (!res.ok) return { ok: false, error: res.error };
   return { ok: true, data: res.data };
+}
+
+export type AgencyLineAck = {
+  id: string;
+  folioId: string;
+  kind: string;
+  description: string;
+  netAmount: number;
+  scAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+  postedAt: string;
+};
+
+export type FolioTaxPolicyState = {
+  scExempt: boolean;
+  gstExempt: boolean;
+  tdsApplies: boolean;
+};
+
+export async function fetchFolioTaxPoliciesRemote(folioIds: string[]): Promise<
+  | {
+      ok: true;
+      data: {
+        lockedBy: string | null;
+        folios: { folioId: string; policy: FolioTaxPolicyState; drift: number }[];
+      };
+    }
+  | { ok: false; error: string }
+> {
+  const ids = folioIds.filter((id) => isApiUuid(id));
+  if (ids.length === 0) return { ok: false, error: "API_FOLIO_REQUIRED" };
+  return runCommandRaw("finance.getFolioTaxPolicies", { folioIds: ids });
+}
+
+export async function syncSetFolioTaxPolicyRemote(input: {
+  folioIds: string[];
+  policy: FolioTaxPolicyState;
+  reason: string;
+  idempotencyKey: string;
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        policy: FolioTaxPolicyState;
+        folios: { folioId: string; line: AgencyLineAck | null; balance: number }[];
+      };
+    }
+  | { ok: false; error: string }
+> {
+  const ids = input.folioIds.filter((id) => isApiUuid(id));
+  if (ids.length === 0) return { ok: false, error: "API_FOLIO_REQUIRED" };
+  return runCommandRaw("finance.setFolioTaxPolicy", {
+    folioIds: ids,
+    scExempt: input.policy.scExempt,
+    gstExempt: input.policy.gstExempt,
+    tdsApplies: input.policy.tdsApplies,
+    reason: input.reason,
+    idempotencyKey: input.idempotencyKey,
+  });
+}
+
+export async function syncBulkAgentSettlementRemote(input: {
+  agentName: string;
+  channel: SettlementChannel;
+  referenceNo: string | null;
+  receivedDate: string;
+  cashReceived: number;
+  tdsAmount: number;
+  notes: string | null;
+  allocations: { folioId: string; amount: number }[];
+  idempotencyKey: string;
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        settlementId: string;
+        total: number;
+        cashReceived: number;
+        tdsAmount: number;
+        folios: { folioId: string; lines: AgencyLineAck[]; balance: number }[];
+      };
+    }
+  | { ok: false; error: string }
+> {
+  if (input.allocations.some((a) => !isApiUuid(a.folioId))) {
+    return { ok: false, error: "API_FOLIO_REQUIRED" };
+  }
+  return runCommandRaw("finance.bulkAgentSettlement", { ...input });
 }
 
 export async function syncVoidLineRemote(input: {
@@ -517,6 +625,8 @@ export async function syncBlockRoomRemote(input: {
     }
   | { ok: false; error: string }
 > {
+  const roomId = await resolveApiRoomId(input.deskRoomId);
+  if (!roomId) return { ok: false, error: `Room not found for ${input.deskRoomId}` };
   const res = await runCommand<{
     id: string;
     roomId: string;
@@ -525,7 +635,7 @@ export async function syncBlockRoomRemote(input: {
     toDate: string;
     reason: string;
   }>("stayview.blockRoom", {
-    roomId: deskRoomToApiId(input.deskRoomId),
+    roomId,
     fromDate: input.fromDate,
     toDate: input.toDate,
     blockKind: input.blockKind ?? "ooo",
@@ -754,8 +864,10 @@ export async function syncHkStatusRemote(input: {
   /** Desk `occupied` is UI-only — API enums are clean|dirty|inspected|ooo. */
   const status: "clean" | "dirty" | "inspected" | "ooo" =
     input.status === "occupied" ? "inspected" : input.status;
+  const roomId = await resolveApiRoomId(input.deskRoomId);
+  if (!roomId) return { ok: false, error: `Room not found for ${input.deskRoomId}` };
   const res = await runCommand("housekeeping.setStatus", {
-    roomId: deskRoomToApiId(input.deskRoomId),
+    roomId,
     status,
     idempotencyKey: newIdempotencyKey(),
   });
@@ -941,8 +1053,7 @@ function mapApiFolioLines(lines: ApiFolioLine[] | undefined): Stay["folioLines"]
 }
 
 function typeCodeFromApiRoomTypeId(id: string): RoomTypeCode {
-  const entry = Object.entries(ROOM_TYPE_IDS).find(([, v]) => v === id);
-  return normalizeRoomTypeCode(entry?.[0] ?? "deluxe_twin");
+  return typeCodeByApiRoomTypeId.get(id) ?? "";
 }
 
 function mapApiStatus(status: string): BookingStatus {
@@ -991,7 +1102,7 @@ export function mapApiBookingToStay(
     ? opts?.roomTypes?.find((t) => t.id === line.roomTypeId)?.code
     : undefined;
   const typeCode = normalizeRoomTypeCode(
-    typeFromApi ?? (line ? typeCodeFromApiRoomTypeId(line.roomTypeId) : "deluxe_twin"),
+    typeFromApi ?? (line ? typeCodeFromApiRoomTypeId(line.roomTypeId) : ""),
   );
   const deskRoomId = line?.roomId
     ? apiIdToDeskRoomId(line.roomId, rooms, opts?.apiRooms)
@@ -1112,7 +1223,7 @@ function deskRoomsFromApi(input: {
         id: `rm-${r.number}`,
         number: r.number,
         floor: Number.isFinite(floorNum) ? floorNum : 1,
-        typeCode: normalizeRoomTypeCode(t?.code) || "deluxe_twin",
+        typeCode: normalizeRoomTypeCode(t?.code),
         typeName: t?.name || rateSheetTypeMeta(t?.code).name || "Room",
         hkStatus:
           hk === "clean" ||
@@ -1147,18 +1258,22 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
       roomTypes?: { id: string; code: string; name: string }[];
       groups?: { id: string; name: string; agentId?: string | null }[];
     }>(`/v1/reservations?propertyId=${propertyId}`);
-    const snap = await apiGet<{
-      ok: boolean;
-      property?: { id: string; name: string; slug?: string };
-      rooms: {
-        id: string;
-        number: string;
-        floor: string | null;
-        hkStatus: string;
-        roomTypeId: string;
-      }[];
-      roomTypes: { id: string; code: string; name: string }[];
-    }>(`/v1/settings/snapshot?propertyId=${propertyId}`);
+    const snap = await apiGet<
+      SettingsSnapshot & {
+        ok: boolean;
+        rooms: {
+          id: string;
+          number: string;
+          floor: string | null;
+          hkStatus: string;
+          roomTypeId: string;
+        }[];
+        roomTypes: { id: string; code: string; name: string; baseOccupancy?: number }[];
+      }
+    >(`/v1/settings/snapshot?propertyId=${propertyId}`);
+    useSettingsStore.getState().applyServerSnapshot(propertyId, snap);
+    rememberInventory(snap.rooms ?? [], snap.roomTypes ?? []);
+    setTenantRoomTypes(snap.roomTypes ?? []);
     if (snap.property?.name?.trim()) {
       try {
         const { applyPropertyHotelIdentity } = await import("./hotel-identity");

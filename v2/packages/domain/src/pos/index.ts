@@ -15,6 +15,8 @@ export type SettleFiscalOutcome =
   | { issueInv: true; reason: "walk_in_settle" }
   | { issueInv: false; reason: "room_charge_folio_only" | "agent_ar_deferred" };
 
+export * from "./hosp-counter.js";
+
 /** Reject client-sent price fields on add-item payloads. */
 export function assertNoClientPrice(raw: unknown): {
   ok: true;

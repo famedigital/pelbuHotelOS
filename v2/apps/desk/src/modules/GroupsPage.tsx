@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { PERSONAL_CHECKOUT_GATE_BTN } from "@hos-v2/domain";
+import {
+  BHUTAN_TRAVEL_AGENTS_CATALOG,
+  PERSONAL_CHECKOUT_GATE_BTN,
+} from "@hos-v2/domain";
 import {
   Badge,
   Button,
@@ -17,14 +20,17 @@ import {
 } from "@hos-v2/ui";
 import {
   BILLING_MODE_LABEL,
+  addDays,
   formatNu,
   folioBalance,
   listTourGroups,
   nightsBetween,
   stayBillingMode,
   useFrontOfficeStore,
+  type FastBookRoomLine,
   type GroupMeta,
   type MealPlan,
+  type Room,
   type Stay,
 } from "../lib/front-office-store";
 import {
@@ -33,8 +39,50 @@ import {
   peekNextInvoiceNo,
 } from "../lib/doc-numbers";
 import { GroupInvoiceModal } from "./GroupInvoiceModal";
+import { AgentSettlementSheet } from "./AgentSettlementSheet";
+import { departurePackFromStays, openDeparturePackPrint } from "../lib/departure-pack-print";
+import { useSettingsStore } from "../lib/settings-store";
 
 const MEALS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
+
+function shiftYmd(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function datesOverlap(aIn: string, aOut: string, bIn: string, bOut: string): boolean {
+  return aIn < bOut && bIn < aOut;
+}
+
+function pickAvailableRoom(
+  rooms: Room[],
+  stays: Stay[],
+  typeCode: string,
+  checkIn: string,
+  checkOut: string,
+  claimedIds: Set<string>,
+  ignoreStayId?: string,
+): Room | null {
+  const hkRank = (hk: Room["hkStatus"]) =>
+    hk === "inspected" ? 0 : hk === "clean" ? 1 : hk === "dirty" ? 2 : 3;
+  const free = rooms.filter((r) => {
+    if (claimedIds.has(r.id)) return false;
+    if (r.hkStatus === "ooo") return false;
+    return !stays.some(
+      (s) =>
+        s.id !== ignoreStayId &&
+        s.roomId === r.id &&
+        !["cancelled", "no_show", "checked_out"].includes(s.status) &&
+        datesOverlap(checkIn, checkOut, s.checkIn, s.checkOut),
+    );
+  });
+  /* Same type only — a cross-type pick is an unbilled upgrade; leave it for the desk. */
+  const exact = free
+    .filter((r) => r.typeCode === typeCode)
+    .sort((a, b) => hkRank(a.hkStatus) - hkRank(b.hkStatus) || a.number.localeCompare(b.number));
+  return exact[0] ?? null;
+}
 
 function groupDocLabels(members: Stay[]): {
   folioLabel: string;
@@ -81,13 +129,18 @@ function groupDocLabels(members: Stay[]): {
 export function GroupsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const businessDate = useFrontOfficeStore((s) => s.businessDate);
+  const rooms = useFrontOfficeStore((s) => s.rooms);
   const stays = useFrontOfficeStore((s) => s.stays);
   const groupMeta = useFrontOfficeStore((s) => s.groupMeta);
+  const hotelName = useSettingsStore((s) => s.hotelName);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const checkInGroup = useFrontOfficeStore((s) => s.checkInGroup);
   const applyGroupMealPlan = useFrontOfficeStore((s) => s.applyGroupMealPlan);
   const upsertGroupMeta = useFrontOfficeStore((s) => s.upsertGroupMeta);
   const ensureFolioNo = useFrontOfficeStore((s) => s.ensureFolioNo);
+  const createBooking = useFrontOfficeStore((s) => s.createBooking);
+  const assignRoom = useFrontOfficeStore((s) => s.assignRoom);
 
   const groups = useMemo(
     () => listTourGroups(stays, groupMeta),
@@ -104,13 +157,37 @@ export function GroupsPage() {
   );
   const [isNewGroupOpen, setIsNewGroupOpen] = useState(false);
   const [groupBillOpen, setGroupBillOpen] = useState(false);
+  const [settlementOpen, setSettlementOpen] = useState(false);
   const [, startTransition] = useTransition();
 
   const [newGroupName, setNewGroupName] = useState("");
-  const [newAgency, setNewAgency] = useState("Yangphel Adventure Travel");
+  const [newAgency, setNewAgency] = useState("");
   const [newMealPlan, setNewMealPlan] = useState<MealPlan>("MAP");
   const [newGuide, setNewGuide] = useState("");
   const [newGuideTcr, setNewGuideTcr] = useState("");
+  const [newCheckIn, setNewCheckIn] = useState(() => businessDate || new Date().toISOString().slice(0, 10));
+  const [newCheckOut, setNewCheckOut] = useState(() =>
+    shiftYmd(businessDate || new Date().toISOString().slice(0, 10), 2),
+  );
+  const [newNightlyRate, setNewNightlyRate] = useState("");
+  const [typeCounts, setTypeCounts] = useState<Record<string, number>>({});
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [assigningBulk, setAssigningBulk] = useState(false);
+
+  const availableRoomTypes = useMemo(() => {
+    const map = new Map<string, { code: string; name: string; count: number }>();
+    for (const r of rooms) {
+      const prev = map.get(r.typeCode);
+      if (prev) prev.count += 1;
+      else map.set(r.typeCode, { code: r.typeCode, name: r.typeName || r.typeCode, count: 1 });
+    }
+    return [...map.values()];
+  }, [rooms]);
+
+  const totalQuickRooms = useMemo(
+    () => Object.values(typeCounts).reduce((sum, n) => sum + Math.max(0, n || 0), 0),
+    [typeCounts],
+  );
 
   useEffect(() => {
     const q = searchParams.get("id");
@@ -188,38 +265,159 @@ export function GroupsPage() {
     });
   };
 
-  const handleCreateGroup = (e: React.FormEvent) => {
+  const unassignedMembers = useMemo(
+    () =>
+      (selectedGroup?.members ?? []).filter(
+        (m) => !m.roomId && !["cancelled", "no_show", "checked_out"].includes(m.status),
+      ),
+    [selectedGroup],
+  );
+
+  const handleBulkAutoAssign = async () => {
+    if (!selectedGroup || unassignedMembers.length === 0) return;
+    setAssigningBulk(true);
+    try {
+      const claimed = new Set<string>();
+      let assigned = 0;
+      const failed: string[] = [];
+      for (const m of unassignedMembers) {
+        const pick = pickAvailableRoom(
+          rooms,
+          stays,
+          m.typeCode,
+          m.checkIn,
+          m.checkOut,
+          claimed,
+          m.id,
+        );
+        if (!pick) {
+          failed.push(`${m.guestName} (${m.typeCode})`);
+          continue;
+        }
+        claimed.add(pick.id);
+        const res = await assignRoom(m.id, pick.id);
+        if (res.ok) assigned += 1;
+        else failed.push(`${m.guestName}: ${res.error}`);
+      }
+      if (assigned > 0) {
+        toast.success(`Assigned ${assigned} room${assigned === 1 ? "" : "s"}`, {
+          description:
+            failed.length > 0
+              ? `${failed.length} left unassigned (${failed.slice(0, 2).join("; ")})`
+              : "All unassigned group rooms are now placed.",
+        });
+      } else {
+        toast.error("No rooms could be auto-assigned", {
+          description: failed.slice(0, 2).join(" · ") || "All rooms occupied or OOO.",
+        });
+      }
+    } finally {
+      setAssigningBulk(false);
+    }
+  };
+
+  const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newGroupName.trim()) {
       toast.error("Please enter a group name");
       return;
     }
-    const id = `grp-${crypto.randomUUID().slice(0, 8)}`;
-    const meta: GroupMeta = {
-      id,
-      code: `TG-${Date.now().toString().slice(-4)}`,
-      name: newGroupName.trim(),
-      agencyName: newAgency,
-      agencyContact: "+975-2-321234 · bookings@partner.bt",
-      guideName: newGuide || "TBD (Tour Guide)",
-      guideLicense: newGuideTcr || "TCR-PENDING",
-      guidePhone: "+975-17000000",
-      driverName: "Assigned at Gate",
-      vehicleNo: "BP-Pending",
-      driverDormBed: "Staff Dorm Bed #04",
-      mealPlan: newMealPlan,
-      depositPaid: 0,
-      billingRule: "agency_room_meals",
-      color: "#669df6",
-    };
-    upsertGroupMeta(meta);
-    setSelectedGroupId(id);
-    setIsNewGroupOpen(false);
-    setNewGroupName("");
-    toast.success(`Group created: ${meta.name}`, {
-      description: "Add rooms via Fast Book with this group, or assign from StayView.",
-    });
-    navigate(`/groups?id=${id}`);
+    if (totalQuickRooms > 0 && newCheckOut <= newCheckIn) {
+      toast.error("Check-out must be after check-in");
+      return;
+    }
+    setCreatingGroup(true);
+    try {
+      const matchedAgent = BHUTAN_TRAVEL_AGENTS_CATALOG.find(
+        (a) => a.name.toLowerCase() === newAgency.trim().toLowerCase(),
+      );
+      const id = `grp-${crypto.randomUUID().slice(0, 8)}`;
+      const agencyContactParts = [matchedAgent?.phone, matchedAgent?.email]
+        .filter(Boolean)
+        .join(" · ");
+      const meta: GroupMeta = {
+        id,
+        code: `TG-${Date.now().toString().slice(-4)}`,
+        name: newGroupName.trim(),
+        agencyName: newAgency.trim() || "Direct / FIT Group",
+        agencyContact: agencyContactParts || "—",
+        guideName: newGuide.trim() || "TBD (Tour Guide)",
+        guideLicense: newGuideTcr.trim() || "TCR-PENDING",
+        guidePhone: "—",
+        driverName: "Assigned at Gate",
+        vehicleNo: "BP-Pending",
+        driverDormBed: "Staff Dorm",
+        mealPlan: newMealPlan,
+        depositPaid: 0,
+        billingRule: "agency_room_meals",
+        color: "#669df6",
+      };
+      upsertGroupMeta(meta);
+
+      let createdRooms = 0;
+      let autoAssignedRooms = 0;
+      if (totalQuickRooms > 0) {
+        const claimed = new Set<string>();
+        const roomLines: FastBookRoomLine[] = [];
+        for (const rt of availableRoomTypes) {
+          const cnt = Math.max(0, Math.floor(typeCounts[rt.code] || 0));
+          for (let i = 0; i < cnt; i += 1) {
+            const pick = pickAvailableRoom(
+              rooms,
+              stays,
+              rt.code,
+              newCheckIn,
+              newCheckOut,
+              claimed,
+            );
+            if (pick) {
+              claimed.add(pick.id);
+              autoAssignedRooms += 1;
+            }
+            roomLines.push({ typeCode: rt.code, roomId: pick?.id ?? null });
+          }
+        }
+        const parsedRate = Number(newNightlyRate);
+        const booked = await createBooking({
+          guestName: meta.name,
+          typeCode: roomLines[0]?.typeCode ?? availableRoomTypes[0]?.code ?? "deluxe_king",
+          checkIn: newCheckIn,
+          checkOut: newCheckOut,
+          mealPlan: newMealPlan,
+          source: "agent",
+          groupId: id,
+          groupName: meta.name,
+          agencyName: meta.agencyName,
+          roomLines,
+          uniformNightlyNet: Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : null,
+        });
+        if (!booked.ok) {
+          toast.error(`Group saved, but room block failed: ${booked.error}`);
+        } else {
+          createdRooms = booked.stays.length;
+        }
+      }
+
+      setSelectedGroupId(id);
+      setIsNewGroupOpen(false);
+      setNewGroupName("");
+      setNewNightlyRate("");
+      setTypeCounts({});
+      toast.success(
+        createdRooms > 0
+          ? `Group created with ${createdRooms} room${createdRooms === 1 ? "" : "s"}`
+          : `Group created: ${meta.name}`,
+        {
+          description:
+            createdRooms > 0
+              ? `${autoAssignedRooms} auto-assigned · ${createdRooms - autoAssignedRooms} unassigned · ${newCheckIn} → ${newCheckOut}`
+              : "Add rooms via Fast Book with this group, or assign from StayView.",
+        },
+      );
+      navigate(`/groups?id=${id}`);
+    } finally {
+      setCreatingGroup(false);
+    }
   };
 
   return (
@@ -237,6 +435,24 @@ export function GroupsPage() {
               { id: "due", label: "Agency due", swatch: "var(--hos-brass)" },
             ]}
           />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              const date = addDays(businessDate, 1);
+              const pack = departurePackFromStays(date, stays, groupMeta);
+              if (!openDeparturePackPrint(pack, hotelName)) {
+                toast.error("Allow pop-ups to print the departures pack");
+                return;
+              }
+              toast.success(`Departures ${date}`, {
+                description: `${pack.sheets.length} sheet${pack.sheets.length === 1 ? "" : "s"} · ${pack.totals.rooms} rooms · ${pack.totals.pax} pax`,
+              });
+            }}
+            className="text-xs"
+          >
+            Tomorrow&apos;s departures
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -439,6 +655,19 @@ export function GroupsPage() {
                   >
                     Print bill
                   </Button>
+                  {unassignedMembers.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={assigningBulk}
+                      className="!h-9 !rounded-full !px-3 text-[12px]"
+                      onClick={() => void handleBulkAutoAssign()}
+                    >
+                      {assigningBulk
+                        ? "Assigning..."
+                        : `Auto-assign (${unassignedMembers.length})`}
+                    </Button>
+                  ) : null}
                   {selectedGroup.status !== "in_house" &&
                   selectedGroup.status !== "departed" ? (
                     <Button
@@ -682,6 +911,15 @@ export function GroupsPage() {
                       >
                         Open / print agency bill
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="w-full !rounded-full text-[12px]"
+                        disabled={!selectedGroup.agencyName}
+                        onClick={() => setSettlementOpen(true)}
+                      >
+                        Record agent payment (bulk)
+                      </Button>
                     </GlassElevated>
                     <GlassElevated className="space-y-2 p-3.5">
                       <h3 className="m-0 text-[13px] font-medium text-[var(--hos-ink)]">
@@ -723,11 +961,11 @@ export function GroupsPage() {
         </div>
 
         {isNewGroupOpen ? (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--hos-ink)_45%,transparent)] p-4 backdrop-blur-sm">
-            <GlassElevated className="flex w-full max-w-lg flex-col gap-3 border border-[var(--hos-line)] p-4 shadow-[var(--hos-elevated-shadow)]">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--hos-ink)_45%,transparent)] p-4">
+            <GlassElevated className="flex max-h-[90vh] w-full max-w-xl flex-col gap-3 overflow-y-auto border border-[var(--hos-line)] p-4 shadow-[var(--hos-elevated-shadow)]">
               <div className="flex items-center justify-between border-b border-[var(--hos-line)] pb-2">
                 <h3 className="m-0 text-[15px] font-medium text-[var(--hos-ink)]">
-                  New tour group
+                  New tour group · quick room block
                 </h3>
                 <button
                   type="button"
@@ -738,9 +976,12 @@ export function GroupsPage() {
                   ×
                 </button>
               </div>
-              <form onSubmit={handleCreateGroup} className="flex flex-col gap-2.5 text-[12px]">
+              <form
+                onSubmit={(e) => void handleCreateGroup(e)}
+                className="flex flex-col gap-2.5 text-[12px]"
+              >
                 <label className="space-y-1">
-                  <span className="font-medium text-[var(--hos-ink-2)]">Name</span>
+                  <span className="font-medium text-[var(--hos-ink-2)]">Group name</span>
                   <input
                     required
                     value={newGroupName}
@@ -749,22 +990,28 @@ export function GroupsPage() {
                     placeholder="e.g. Spring birding · 12 pax"
                   />
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <label className="space-y-1">
-                    <span className="font-medium text-[var(--hos-ink-2)]">Agency</span>
-                    <select
+                    <span className="font-medium text-[var(--hos-ink-2)]">
+                      Travel agent ({BHUTAN_TRAVEL_AGENTS_CATALOG.length} catalog)
+                    </span>
+                    <input
+                      list="hos-bt-agents-list"
                       value={newAgency}
                       onChange={(e) => setNewAgency(e.target.value)}
                       className="hos-input !min-h-10"
-                    >
-                      <option value="Yangphel Adventure Travel">Yangphel</option>
-                      <option value="Druk Asia Tours & Treks">Druk Asia</option>
-                      <option value="Bhutan Tourism Corp Ltd (BTCL)">BTCL</option>
-                      <option value="Royal Thimphu College (Direct MoA)">RTC</option>
-                    </select>
+                      placeholder="Pick or type agency"
+                    />
+                    <datalist id="hos-bt-agents-list">
+                      {BHUTAN_TRAVEL_AGENTS_CATALOG.map((a) => (
+                        <option key={`${a.code}-${a.name}`} value={a.name}>
+                          {a.country}
+                        </option>
+                      ))}
+                    </datalist>
                   </label>
                   <label className="space-y-1">
-                    <span className="font-medium text-[var(--hos-ink-2)]">Meal</span>
+                    <span className="font-medium text-[var(--hos-ink-2)]">Meal plan</span>
                     <select
                       value={newMealPlan}
                       onChange={(e) => setNewMealPlan(e.target.value as MealPlan)}
@@ -777,6 +1024,113 @@ export function GroupsPage() {
                       ))}
                     </select>
                   </label>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="space-y-1">
+                    <span className="font-medium text-[var(--hos-ink-2)]">Check-in</span>
+                    <input
+                      type="date"
+                      value={newCheckIn}
+                      onChange={(e) => setNewCheckIn(e.target.value)}
+                      className="hos-input !min-h-10"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-[var(--hos-ink-2)]">Check-out</span>
+                    <input
+                      type="date"
+                      value={newCheckOut}
+                      onChange={(e) => setNewCheckOut(e.target.value)}
+                      className="hos-input !min-h-10"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-[var(--hos-ink-2)]">
+                      Rate / night (Nu.)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={newNightlyRate}
+                      onChange={(e) =>
+                        setNewNightlyRate(e.target.value.replace(/[^\d.]/g, ""))
+                      }
+                      className="hos-input !min-h-10"
+                      placeholder="Rack rate"
+                    />
+                  </label>
+                </div>
+                <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2.5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
+                      Quick room block (optional)
+                    </span>
+                    <span className="font-mono text-[11px] font-medium text-[var(--hos-primary)]">
+                      {totalQuickRooms} room{totalQuickRooms === 1 ? "" : "s"}
+                      {totalQuickRooms > 0 && newCheckOut > newCheckIn
+                        ? ` × ${nightsBetween(newCheckIn, newCheckOut)}N`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {availableRoomTypes.length === 0 ? (
+                      <p className="m-0 rounded-lg border border-dashed border-[var(--hos-line)] px-2.5 py-3 text-center text-[11px] text-[var(--hos-ink-3)]">
+                        No rooms loaded for this property yet — create the group, then add rooms from Fast Book.
+                      </p>
+                    ) : null}
+                    {availableRoomTypes.map((rt) => {
+                      const val = typeCounts[rt.code] || 0;
+                      return (
+                        <div
+                          key={rt.code}
+                          className="flex items-center justify-between rounded-lg border border-[var(--hos-line)] px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-medium text-[var(--hos-ink)]">
+                              {rt.name}
+                            </span>
+                            {rt.count > 0 ? (
+                              <span className="ml-2 text-[10px] text-[var(--hos-ink-3)]">
+                                {rt.count} total
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTypeCounts((prev) => ({
+                                  ...prev,
+                                  [rt.code]: Math.max(0, (prev[rt.code] || 0) - 1),
+                                }))
+                              }
+                              className="flex size-7 items-center justify-center rounded-md border border-[var(--hos-line)] text-[14px] text-[var(--hos-ink)]"
+                            >
+                              −
+                            </button>
+                            <span className="w-6 text-center font-mono text-[12px] font-semibold tabular-nums">
+                              {val}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTypeCounts((prev) => ({
+                                  ...prev,
+                                  [rt.code]: (prev[rt.code] || 0) + 1,
+                                }))
+                              }
+                              className="flex size-7 items-center justify-center rounded-md border border-[var(--hos-line)] text-[14px] text-[var(--hos-ink)]"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="m-0 mt-1.5 text-[10px] text-[var(--hos-ink-3)]">
+                    Auto-assigns available clean rooms for these dates; any overflow stays unassigned for one-click bulk assign later.
+                  </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
@@ -805,8 +1159,12 @@ export function GroupsPage() {
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" size="sm">
-                    Create group
+                  <Button type="submit" size="sm" disabled={creatingGroup}>
+                    {creatingGroup
+                      ? "Creating..."
+                      : totalQuickRooms > 0
+                        ? `Create group (${totalQuickRooms} room${totalQuickRooms === 1 ? "" : "s"})`
+                        : "Create group"}
                   </Button>
                 </div>
               </form>
@@ -823,6 +1181,11 @@ export function GroupsPage() {
             onClose={() => setGroupBillOpen(false)}
           />
         ) : null}
+        <AgentSettlementSheet
+          open={settlementOpen}
+          agencyName={selectedGroup?.agencyName ?? null}
+          onClose={() => setSettlementOpen(false)}
+        />
       </div>
     </ModuleFrame>
   );

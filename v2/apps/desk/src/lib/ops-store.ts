@@ -66,6 +66,9 @@ type OpsState = {
   assignments: Record<string, string>;
   workOrders: WorkOrder[];
   bags: LaundryBag[];
+  /** Maids = this property's staff with the housekeeping desk role. */
+  setMaidsFromStaff: (staff: { id: string; fullName: string; deskRole: string | null }[]) => void;
+  resetForProperty: () => void;
   assignMaid: (roomId: string, maidId: string) => void;
   cycleHk: (roomId: string) => { ok: true; next: HkStatus } | { ok: false; error: string };
   setHk: (roomId: string, status: HkStatus) => { ok: true } | { ok: false; error: string };
@@ -95,25 +98,33 @@ let bagSeq = 40;
 let woSeq = 12;
 
 export const useOpsStore = create<OpsState>((set, get) => ({
-  maids: [
-    { id: "maid-1", name: "Dema Lhamo", floor: 1, activeRooms: [] },
-    { id: "maid-2", name: "Pema Yangzom", floor: 2, activeRooms: [] },
-    { id: "maid-3", name: "Kinley Choden", floor: 3, activeRooms: [] },
-  ],
+  maids: [],
   assignments: {},
-  workOrders: [
-    {
-      id: "wo-1",
-      roomId: "rm-207",
-      roomNumber: "207",
-      category: "ac",
-      title: "AC not cooling — compressor check",
-      costNu: 4500,
-      status: "in_progress",
-      createdAt: new Date().toISOString(),
-    },
-  ],
+  workOrders: [],
   bags: [],
+
+  setMaidsFromStaff: (staff) => {
+    set((s) => {
+      const maids: Maid[] = staff
+        .filter((m) => {
+          const role = (m.deskRole ?? "").toLowerCase();
+          return role === "hk" || role.includes("house");
+        })
+        .map((m) => ({
+          id: m.id,
+          name: m.fullName,
+          floor: 0,
+          activeRooms: s.maids.find((x) => x.id === m.id)?.activeRooms ?? [],
+        }));
+      const ids = new Set(maids.map((m) => m.id));
+      const assignments = Object.fromEntries(
+        Object.entries(s.assignments).filter(([, maidId]) => ids.has(maidId)),
+      );
+      return { maids, assignments };
+    });
+  },
+
+  resetForProperty: () => set({ maids: [], assignments: {}, workOrders: [], bags: [] }),
 
   assignMaid: (roomId, maidId) => {
     set((s) => ({

@@ -14,9 +14,15 @@ import {
   MorphTabs,
 } from "@hos-v2/ui";
 import {
+  missingPrintProfileFields,
   useSettingsStore,
   type Dzongkhag,
 } from "../lib/settings-store";
+import {
+  addRoomRemote,
+  addRoomTypeRemote,
+  savePropertySettings,
+} from "../lib/property-profile-remote";
 import {
   canonicalHotelInitial,
   hotelInitialFromName,
@@ -27,8 +33,6 @@ import {
 } from "../lib/doc-numbers";
 import { rewriteDeskDocInitials } from "../lib/hotel-identity";
 import { loadDeptSop, saveDeptSop, type DeptSop } from "../lib/dept-sop";
-import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "../lib/api";
-
 type Tab = "property" | "rooms" | "fiscal" | "payments" | "sop";
 
 const DZONGKHAGS: Dzongkhag[] = [
@@ -45,13 +49,28 @@ export function SettingsPage() {
   const reduce = useReducedMotion();
   const [tab, setTab] = useState<Tab>("property");
   const s = useSettingsStore();
-  const [floorLabel, setFloorLabel] = useState("4th Floor");
-  const [catCode, setCatCode] = useState("SUP-K");
-  const [catName, setCatName] = useState("Superior King");
-  const [roomNo, setRoomNo] = useState("401");
+  const [floorLabel, setFloorLabel] = useState("");
+  const [catCode, setCatCode] = useState("");
+  const [catName, setCatName] = useState("");
+  const [roomNo, setRoomNo] = useState("");
   const [floorId, setFloorId] = useState(s.floors[0]?.id ?? "");
   const [catId, setCatId] = useState(s.categories[0]?.id ?? "");
   const [sop, setSop] = useState<DeptSop>(() => loadDeptSop());
+  const [saving, setSaving] = useState(false);
+  const [busyRooms, setBusyRooms] = useState(false);
+  const missingPrint = missingPrintProfileFields();
+
+  const saveAll = async (okMessage: string) => {
+    if (saving) return;
+    setSaving(true);
+    const res = await savePropertySettings();
+    setSaving(false);
+    if (!res.ok) {
+      toast.error("Not saved", { description: res.error });
+      return;
+    }
+    toast.success(okMessage);
+  };
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "property", label: "Property" },
@@ -163,33 +182,43 @@ export function SettingsPage() {
             value={s.checkOutTime}
             onChange={(e) => s.updateProfile({ checkOutTime: e.target.value })}
           />
+          <FieldInput
+            className="sm:col-span-2"
+            label="Address (prints on bills)"
+            value={s.address}
+            onChange={(e) => s.updateProfile({ address: e.target.value })}
+          />
+          <FieldInput
+            label="Phone"
+            value={s.phone}
+            onChange={(e) => s.updateProfile({ phone: e.target.value })}
+          />
+          <FieldInput
+            label="Email"
+            type="email"
+            value={s.email}
+            onChange={(e) => s.updateProfile({ email: e.target.value })}
+          />
+          <FieldInput
+            className="sm:col-span-2"
+            label="Logo image link (https://…)"
+            value={s.logoUrl}
+            onChange={(e) => s.updateProfile({ logoUrl: e.target.value })}
+          />
+          <FieldInput
+            className="sm:col-span-2"
+            label="Invoice footer note"
+            value={s.invoiceFooter}
+            onChange={(e) => s.updateProfile({ invoiceFooter: e.target.value })}
+          />
+          {missingPrint.length > 0 ? (
+            <p className="m-0 text-xs text-[var(--hos-brass-ink,#b45309)] sm:col-span-2">
+              Bills and Print Studio need: {missingPrint.join(", ")}.
+            </p>
+          ) : null}
           <motion.div className="sm:col-span-2" whileTap={reduce ? undefined : { scale: 0.97 }}>
-            <Button
-              onClick={() => {
-                const propertyId = sessionPropertyId();
-                if (!propertyId) {
-                  toast.error("No active property selected.");
-                  return;
-                }
-                void runCommandRaw("settings.updateProperty", {
-                  propertyId,
-                  name: s.hotelName,
-                  scRate: s.scEnabled ? s.scRate : 0,
-                  gstRate: s.bstEnabled ? (s.bstRate === 0.1 ? 0.05 : s.bstRate) : 0,
-                  gstEnabled: s.bstEnabled,
-                  checkInTime: s.checkInTime,
-                  checkOutTime: s.checkOutTime,
-                  idempotencyKey: newIdempotencyKey(),
-                }).then((res) => {
-                  if (!res.ok) {
-                    toast.error("Could not save property profile", { description: res.error });
-                    return;
-                  }
-                  toast.success("Property profile saved");
-                });
-              }}
-            >
-              Save property profile
+            <Button disabled={saving} onClick={() => void saveAll("Property profile saved")}>
+              {saving ? "Saving…" : "Save property profile"}
             </Button>
           </motion.div>
         </GlassPanel>
@@ -207,8 +236,19 @@ export function SettingsPage() {
               ))}
             </InsetList>
             <div className="flex gap-2">
-              <input value={floorLabel} onChange={(e) => setFloorLabel(e.target.value)} className="flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" />
-              <Button size="sm" onClick={() => { s.addFloor(floorLabel); toast.success(`Floor ${floorLabel} added`); }}>Add</Button>
+              <input value={floorLabel} onChange={(e) => setFloorLabel(e.target.value)} placeholder="Floor label (e.g. 4)" className="flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" />
+              <Button
+                size="sm"
+                disabled={!floorLabel.trim()}
+                onClick={() => {
+                  const label = floorLabel.trim();
+                  s.addFloor(label);
+                  setFloorId(`fl:${label}`);
+                  toast.success(`Floor ${label} ready — add its rooms on the right`);
+                }}
+              >
+                Add
+              </Button>
             </div>
             <strong className="mt-2 text-sm">Categories</strong>
             <div className="hos-table-shell hos-scrollbar-slim">
@@ -234,7 +274,25 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input value={catCode} onChange={(e) => setCatCode(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Code" />
               <input value={catName} onChange={(e) => setCatName(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Name" />
-              <Button size="sm" onClick={() => { s.addCategory(catCode, catName, 2); toast.success("Category added"); }}>Add cat</Button>
+              <Button
+                size="sm"
+                disabled={busyRooms || !catCode.trim() || !catName.trim()}
+                onClick={() => {
+                  setBusyRooms(true);
+                  void addRoomTypeRemote({ code: catCode, name: catName, baseOccupancy: 2 }).then((res) => {
+                    setBusyRooms(false);
+                    if (!res.ok) {
+                      toast.error("Category not saved", { description: res.error });
+                      return;
+                    }
+                    toast.success(`Category ${catName.trim()} saved`);
+                    setCatCode("");
+                    setCatName("");
+                  });
+                }}
+              >
+                Add cat
+              </Button>
             </div>
           </GlassPanel>
 
@@ -268,11 +326,29 @@ export function SettingsPage() {
               <select value={catId} onChange={(e) => setCatId(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs">
                 {s.categories.map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}
               </select>
-              <Button size="sm" onClick={() => {
-                if (!floorId || !catId) return;
-                s.addRoom(roomNo, floorId, catId);
-                toast.success(`Room ${roomNo} added`);
-              }}>Add room</Button>
+              <Button
+                size="sm"
+                disabled={busyRooms || !roomNo.trim() || !(catId || s.categories[0]?.id)}
+                onClick={() => {
+                  const floorLabel = s.floors.find((f) => f.id === (floorId || s.floors[0]?.id))?.label ?? "";
+                  setBusyRooms(true);
+                  void addRoomRemote({
+                    number: roomNo,
+                    floorLabel,
+                    roomTypeId: catId || s.categories[0]?.id || "",
+                  }).then((res) => {
+                    setBusyRooms(false);
+                    if (!res.ok) {
+                      toast.error("Room not saved", { description: res.error });
+                      return;
+                    }
+                    toast.success(`Room ${roomNo.trim()} saved`);
+                    setRoomNo("");
+                  });
+                }}
+              >
+                Add room
+              </Button>
             </div>
           </GlassPanel>
         </div>
@@ -353,57 +429,49 @@ export function SettingsPage() {
             <p className="m-0">{peekNextPsbnNo()}</p>
           </div>
           <Button
+            disabled={saving}
             onClick={() =>
-              toast.success("DRC fiscal laws saved", {
-                description: `SC ${s.scRate * 100}% · BST ${s.bstRate * 100}% · ${resolveHotelInitial()}`,
-              })
+              void saveAll(
+                `DRC fiscal saved · SC ${s.scEnabled ? s.scRate * 100 : 0}% · BST ${s.bstEnabled ? s.bstRate * 100 : 0}%`,
+              )
             }
           >
-            Save fiscal config
+            {saving ? "Saving…" : "Save fiscal config"}
           </Button>
         </GlassPanel>
       ) : null}
 
       {tab === "payments" ? (
         <GlassPanel className="grid max-w-2xl gap-3 p-4">
+          <p className="m-0 text-xs text-[var(--hos-ink-3)]">
+            Printed on invoices, group bills and agent statements as &quot;Pay to&quot;.
+          </p>
           <label className="grid gap-1 text-xs font-medium">
-            mBoB / RMA merchant ID
-            <input value={s.mbobMerchantId} onChange={(e) => s.updatePayments({ mbobMerchantId: e.target.value })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 font-mono text-sm" />
+            Bank name
+            <input value={s.bankName} placeholder="e.g. Bank of Bhutan" onChange={(e) => s.updatePayments({ bankName: e.target.value })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm" />
           </label>
           <label className="grid gap-1 text-xs font-medium">
-            QR upload status / note
-            <input value={s.mbobQrNote} onChange={(e) => s.updatePayments({ mbobQrNote: e.target.value })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm" />
-          </label>
-          <div className="hos-cell flex aspect-[1.4] max-w-xs items-center justify-center rounded-2xl border border-dashed border-[var(--hos-line)] text-xs text-[var(--hos-ink-3)]">
-            RMA QR preview slot · {s.mbobMerchantId}
-          </div>
-          <Button size="sm" variant="secondary" onClick={() => toast.success("QR image staged", { description: "Merchant QR linked for desk settle modal" })}>
-            Upload mBoB QR
-          </Button>
-          <label className="grid gap-1 text-xs font-medium">
-            BNB account name
-            <input value={s.bnbAccountName} onChange={(e) => s.updatePayments({ bnbAccountName: e.target.value })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm" />
-          </label>
-          <label className="grid gap-1 text-xs font-medium">
-            BNB account number
+            Bank account number
             <input value={s.bnbAccountNo} onChange={(e) => s.updatePayments({ bnbAccountNo: e.target.value })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 font-mono text-sm" />
           </label>
           <label className="grid gap-1 text-xs font-medium">
-            Till opening float limit (Nu.)
-            <input type="number" value={s.tillFloatLimit} onChange={(e) => s.updatePayments({ tillFloatLimit: Number(e.target.value) || 0 })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm" />
+            mBoB / RMA account or merchant ID
+            <input
+              value={s.mbobMerchantId}
+              onChange={(e) => s.updatePayments({ mbobMerchantId: e.target.value, mbobAccount: e.target.value })}
+              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 font-mono text-sm"
+            />
           </label>
-          <label className="grid gap-1 text-xs font-medium">
-            Till max cash before bank drop (Nu.)
-            <input type="number" value={s.tillMaxCash} onChange={(e) => s.updatePayments({ tillMaxCash: Number(e.target.value) || 0 })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm" />
-          </label>
-          <Button onClick={() => toast.success("Payment methods saved")}>Save payments</Button>
+          <Button disabled={saving} onClick={() => void saveAll("Payment details saved")}>
+            {saving ? "Saving…" : "Save payments"}
+          </Button>
         </GlassPanel>
       ) : null}
 
       {tab === "sop" ? (
         <GlassPanel className="grid max-w-3xl gap-4 p-4">
           <p className="m-0 text-[12px] text-[var(--hos-ink-2)]">
-            Flexible department clocks seeded from Pelbu guidelines — edit times per property;
+            Flexible department clocks seeded from standard guidelines — edit times per property;
             handover checklists drive End of shift print/file.
           </p>
           <FieldInput

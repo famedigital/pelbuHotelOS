@@ -5,6 +5,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { unlockKarma } from "./helpers/unlock-staff";
+import { counterRoomCharge } from "./helpers/pos-counter";
 
 const API = process.env.VITE_API_URL || "http://127.0.0.1:4200";
 
@@ -130,44 +131,7 @@ async function postLaundryOnOpenStay(page: Page, amount: string, desc: string) {
 }
 
 async function posRoomCharge(page: Page, guestHint: string) {
-  await page.goto("/pos");
-  await expect(page.getByText(/Touch POS|Outlet/i).first()).toBeVisible({
-    timeout: 20_000,
-  });
-  const openShift = page.getByRole("button", { name: /Open shift/i });
-  if (await openShift.isVisible().catch(() => false)) {
-    await openShift.click();
-    await page.waitForTimeout(800);
-  }
-  const menuTile = page.locator("button").filter({ hasText: /Nu\./ }).first();
-  await expect(menuTile).toBeVisible({ timeout: 15_000 });
-  await menuTile.click();
-  await page.waitForTimeout(400);
-
-  const roomSelect = page.locator("label").filter({ hasText: /Room charge guest/i }).locator("select");
-  await expect(roomSelect).toBeVisible({ timeout: 10_000 });
-  const options = await roomSelect.locator("option").allTextContents();
-  const match = options.find((o) => o.toLowerCase().includes(guestHint.toLowerCase().slice(0, 12)));
-  expect(match, `in-house option for ${guestHint}: ${options.join(" | ")}`).toBeTruthy();
-  const value = await roomSelect
-    .locator("option")
-    .filter({ hasText: match! })
-    .first()
-    .getAttribute("value");
-  await roomSelect.selectOption(value!);
-
-  const settle = page.getByRole("button", { name: /Settle|Pay|Charge/i }).first();
-  if (await settle.isVisible().catch(() => false)) {
-    await settle.click();
-  } else {
-    await page.getByRole("button", { name: /Check out|Fire|Send/i }).first().click().catch(() => undefined);
-  }
-  const roomCharge = page.getByRole("button", { name: /Room charge/i }).first();
-  await expect(roomCharge).toBeVisible({ timeout: 15_000 });
-  await roomCharge.click();
-  await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: /settled|Folio|Rm/i }),
-  ).toBeVisible({ timeout: 30_000 });
+  await counterRoomCharge(page, guestHint);
 }
 
 test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {

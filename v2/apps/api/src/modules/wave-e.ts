@@ -5,6 +5,7 @@ import {
   assertProperty,
   idempotencyKeySchema,
 } from "../platform/command.js";
+import { submitRegistryProfile } from "./partner-registry.js";
 import { registerCommand } from "./registry.js";
 
 registerCommand("agents.create", async (raw, ctx) => {
@@ -21,7 +22,17 @@ registerCommand("agents.create", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("agents", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  return { ok: false, error: "agents.create persistence is not yet implemented.", code: "NOT_IMPLEMENTED" };
+  return submitRegistryProfile(
+    {
+      propertyId: input.propertyId,
+      kind: "agent",
+      displayName: input.name,
+      force: true,
+      idempotencyKey: input.idempotencyKey,
+    },
+    ctx.actor,
+    { agentCode: input.code, creditLimit: input.creditLimit },
+  );
 });
 
 registerCommand("agents.creditHold", async (raw, ctx) => {
@@ -38,23 +49,6 @@ registerCommand("agents.creditHold", async (raw, ctx) => {
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
   return { ok: false, error: "agents.creditHold persistence is not yet implemented.", code: "NOT_IMPLEMENTED" };
-});
-
-registerCommand("agents.recordPayment", async (raw, ctx) => {
-  const input = z
-    .object({
-      propertyId: z.string().uuid(),
-      agentId: z.string().uuid(),
-      amount: z.number().positive(),
-      method: z.enum(["bank", "cash", "mbob", "card"]).default("bank"),
-      idempotencyKey: idempotencyKeySchema,
-    })
-    .parse(raw);
-  const denied =
-    assertPermission(ctx.actor, permission("agents", "write")) ??
-    assertProperty(ctx.actor, input.propertyId);
-  if (denied) return denied;
-  return { ok: false, error: "agents.recordPayment is not yet implemented — settle via finance.settleFiscalDoc.", code: "NOT_IMPLEMENTED" };
 });
 
 registerCommand("agents.decideChangeRequest", async (raw, ctx) => {
@@ -79,14 +73,26 @@ registerCommand("registry.upsertGuide", async (raw, ctx) => {
       propertyId: z.string().uuid(),
       name: z.string().min(1),
       cid: z.string().optional(),
+      phone: z.string().optional(),
+      languages: z.array(z.string()).optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
-  const denied =
-    assertPermission(ctx.actor, permission("registry", "write")) ??
-    assertProperty(ctx.actor, input.propertyId);
+  const denied = assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  return { ok: false, error: "registry.upsertGuide is not yet implemented — use agency.guides.", code: "NOT_IMPLEMENTED" };
+  return submitRegistryProfile(
+    {
+      propertyId: input.propertyId,
+      kind: "guide",
+      displayName: input.name,
+      licenseNo: input.cid ?? null,
+      phone: input.phone ?? null,
+      languages: input.languages,
+      force: true,
+      idempotencyKey: input.idempotencyKey,
+    },
+    ctx.actor,
+  );
 });
 
 registerCommand("channel.acceptBooking", async (raw, ctx) => {

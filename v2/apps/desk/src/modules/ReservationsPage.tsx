@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { ChevronDown, Download, SlidersHorizontal, X } from "lucide-react";
 import {
   Badge,
   Button,
   EmptyState,
   GlassPanel,
-  KpiCard,
   ModuleFrame,
   MorphTabs,
-  StatusLegend,
 } from "@hos-v2/ui";
 import {
   formatNu,
@@ -43,11 +42,51 @@ import { PaidUnpaidBar } from "./PaidUnpaidBar";
 const FILTERS: { id: ResStatusTab; label: string }[] = [
   { id: "all", label: "All" },
   { id: "confirmed", label: "Confirmed" },
-  { id: "held", label: "Held / Expiring" },
-  { id: "checked_in", label: "Checked-In" },
-  { id: "checked_out", label: "Checked-Out" },
+  { id: "held", label: "Held" },
+  { id: "checked_in", label: "In-house" },
+  { id: "checked_out", label: "Checked-out" },
   { id: "cancelled", label: "Cancelled" },
 ];
+
+const SOURCE_LABEL: Record<string, string> = {
+  direct: "Direct",
+  walk_in: "Walk-in",
+  agent: "Agent",
+  ota: "OTA",
+};
+
+const MONEY_LABEL: Record<Exclude<ResMoneyChip, "none">, string> = {
+  balance_due: "Balance due",
+  follow_up: "Checkout unpaid",
+  agent_only: "Agent bookings",
+  unassigned: "Unassigned",
+};
+
+const SORT_LABEL: Record<ResSortKey, string> = {
+  arrival: "Arrival",
+  departure: "Departure",
+  guest: "Guest",
+  balance: "Balance",
+  conf: "Conf #",
+};
+
+function shortDay(iso: string): string {
+  if (!iso) return "any";
+  const d = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+type AttentionItem = {
+  id: string;
+  label: string;
+  value: ReactNode;
+  tone: "ruby" | "brass" | "ink";
+  active?: boolean;
+  onClick?: () => void;
+  to?: string;
+  title?: string;
+};
 
 const FLAG: Record<string, string> = {
   French: "🇫🇷",
@@ -120,8 +159,29 @@ export function ReservationsPage() {
   const [toDate, setToDate] = useState("");
   const [moneyChip, setMoneyChip] = useState<ResMoneyChip>("none");
   const [sort, setSort] = useState<ResSortKey>("arrival");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
 
   const bd = businessDate || todayIso();
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExportOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [exportOpen]);
 
   useEffect(() => {
     if (params.get("fastBook") === "1") {
@@ -379,294 +439,378 @@ export function ReservationsPage() {
     });
   };
 
-  const chipClass = (active: boolean, tone: "ruby" | "brass" | "brand" = "brand") =>
-    `rounded-full border px-3 py-1.5 text-[11px] font-bold ${
-      active
-        ? tone === "ruby"
-          ? "border-[rgba(239,68,68,0.5)] bg-[rgba(239,68,68,0.12)] text-[var(--hos-ruby)]"
-          : tone === "brass"
-            ? "border-[rgba(245,158,11,0.5)] bg-[rgba(245,158,11,0.14)] text-[var(--hos-brass-ink)]"
-            : "border-[color-mix(in_srgb,var(--hos-primary)_45%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
-        : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
-    }`;
+  const panelFilterCount =
+    (sourceFilter !== "all" ? 1 : 0) +
+    (agentFilter !== "all" ? 1 : 0) +
+    (fromDate || toDate ? 1 : 0) +
+    (sort !== "arrival" ? 1 : 0);
+
+  const activeFilters: { id: string; label: string; clear: () => void }[] = [];
+  if (moneyChip !== "none") {
+    activeFilters.push({
+      id: "money",
+      label: MONEY_LABEL[moneyChip],
+      clear: () => setMoneyChip("none"),
+    });
+  }
+  if (sourceFilter !== "all") {
+    activeFilters.push({
+      id: "source",
+      label: `Source: ${SOURCE_LABEL[sourceFilter] ?? sourceFilter}`,
+      clear: () => setSourceFilter("all"),
+    });
+  }
+  if (agentFilter !== "all") {
+    activeFilters.push({
+      id: "agent",
+      label: agentFilter,
+      clear: () => setAgentFilter("all"),
+    });
+  }
+  if (fromDate || toDate) {
+    activeFilters.push({
+      id: "dates",
+      label:
+        fromDate && fromDate === toDate
+          ? shortDay(fromDate)
+          : `${shortDay(fromDate)} – ${shortDay(toDate)}`,
+      clear: () => {
+        setFromDate("");
+        setToDate("");
+      },
+    });
+  }
+  if (sort !== "arrival") {
+    activeFilters.push({
+      id: "sort",
+      label: `Sorted by ${SORT_LABEL[sort].toLowerCase()}`,
+      clear: () => setSort("arrival"),
+    });
+  }
+
+  const topAgentsTitle = agentDuesRows
+    .slice(0, 3)
+    .map((r) => `${r.name}: ${formatNu(r.arOutstanding)}`)
+    .join("\n");
+
+  const attention: AttentionItem[] = [
+    {
+      id: "unpaid",
+      label: "Unpaid now",
+      value: formatNu(unpaidNow),
+      tone: unpaidNow > 0.5 ? "ruby" : "ink",
+      active: moneyChip === "balance_due",
+      title: "In-house and arriving guests with a balance",
+      onClick: () => setMoneyChip(moneyChip === "balance_due" ? "none" : "balance_due"),
+    },
+    {
+      id: "follow",
+      label: "Checkout unpaid",
+      value: followUpCount,
+      tone: followUpCount > 0 ? "ruby" : "ink",
+      active: moneyChip === "follow_up",
+      title: "Checked out with money still owed",
+      onClick: () => {
+        if (moneyChip === "follow_up") {
+          setMoneyChip("none");
+          return;
+        }
+        setFilter("checked_out");
+        setMoneyChip("follow_up");
+      },
+    },
+    {
+      id: "unassigned",
+      label: "Unassigned",
+      value: unassignedCount,
+      tone: unassignedCount > 0 ? "brass" : "ink",
+      active: moneyChip === "unassigned",
+      title: "Confirmed or held bookings without a room",
+      onClick: () => setMoneyChip(moneyChip === "unassigned" ? "none" : "unassigned"),
+    },
+    {
+      id: "holds",
+      label: "Holds",
+      value: held,
+      tone: held > 0 ? "brass" : "ink",
+      active: filter === "held",
+      onClick: () => {
+        setFilter(filter === "held" ? "all" : "held");
+        setMoneyChip("none");
+      },
+    },
+    {
+      id: "changes",
+      label: "Change requests",
+      value: pendingChanges,
+      tone: pendingChanges > 0 ? "brass" : "ink",
+      to: "/agents",
+      title: "Agent change requests waiting for the desk",
+    },
+    {
+      id: "agent-dues",
+      label:
+        agentDuesRows.length === 1
+          ? "Agent dues · 1 operator"
+          : `Agent dues · ${agentDuesRows.length} operators`,
+      value: formatNu(agentDuesTotal),
+      tone: agentDuesTotal > 0.5 ? "ruby" : "ink",
+      to: "/agents?filter=unpaid",
+      title: topAgentsTitle || "No agent dues",
+    },
+  ];
+
+  const toneClass = (tone: AttentionItem["tone"]) =>
+    tone === "ruby"
+      ? "text-[var(--hos-ruby)]"
+      : tone === "brass"
+        ? "text-[var(--hos-brass-ink)]"
+        : "text-[var(--hos-ink)]";
+
+  const fieldClass =
+    "mt-1 block w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]";
+
+  const runExport = (kind: "csv" | "print" | "manifest") => {
+    setExportOpen(false);
+    if (kind === "csv") exportCsv();
+    else if (kind === "print") printList();
+    else void exportManifest();
+  };
 
   return (
     <ModuleFrame
       title="Reservations"
-      description="Bookings · dues · follow-up · export / print"
-      eyebrow="Reservation desk"
       actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusLegend
-            dense
-            className="hidden md:flex"
-            items={[
-              { id: "conf", label: "Confirmed", swatch: "var(--hos-primary)" },
-              { id: "held", label: "Held", swatch: "var(--hos-brass)" },
-              { id: "in", label: "In-house", swatch: "var(--hos-emerald)" },
-              { id: "due", label: "Unpaid", swatch: "var(--hos-ruby)" },
-            ]}
-          />
-          <Button size="sm" variant="secondary" onClick={exportCsv}>
-            Export CSV
+        <div className="relative" ref={exportRef}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setExportOpen((v) => !v)}
+            aria-haspopup="menu"
+            aria-expanded={exportOpen}
+          >
+            <Download className="size-3.5" strokeWidth={2} aria-hidden />
+            Export
+            <ChevronDown className="size-3.5" strokeWidth={2} aria-hidden />
           </Button>
-          <Button size="sm" variant="secondary" onClick={printList}>
-            Print list
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => void exportManifest()}>
-            Manifest
-          </Button>
-          <Button size="sm" onClick={() => openFastBook()}>
-            Fast Book ⌘B
-          </Button>
+          {exportOpen ? (
+            <div
+              role="menu"
+              className="absolute right-0 top-[calc(100%+6px)] z-20 min-w-[190px] rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.14)]"
+            >
+              {(
+                [
+                  ["csv", "Download CSV"],
+                  ["print", "Print list"],
+                  ["manifest", "Tourist manifest (CSV)"],
+                ] as const
+              ).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runExport(kind)}
+                  className="block w-full rounded-lg px-3 py-2 text-left text-[13px] font-medium text-[var(--hos-ink)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       }
     >
-      <div className="flex flex-col gap-5">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => setMoneyChip(moneyChip === "balance_due" ? "none" : "balance_due")}
-          >
-            <KpiCard label="Unpaid now" value={formatNu(unpaidNow)} delta="In-house + arriving" />
-          </button>
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => {
-              setFilter("checked_out");
-              setMoneyChip("follow_up");
-            }}
-          >
-            <KpiCard
-              label="Follow-up"
-              value={followUpCount}
-              delta="Checkout unpaid"
-            />
-          </button>
-          <Link to="/agents?filter=unpaid" className="text-left no-underline">
-            <KpiCard
-              label="Agent dues"
-              value={formatNu(agentDuesTotal)}
-              delta={`${agentDuesRows.length} operators`}
-            />
-          </Link>
-          <button
-            type="button"
-            className="text-left"
-            onClick={() => {
-              setFilter("held");
-              setMoneyChip("none");
-            }}
-          >
-            <KpiCard label="Holds" value={held} delta="Tap to filter" />
-          </button>
+      <div className="flex flex-col gap-4">
+        <div
+          role="group"
+          aria-label="Needs attention"
+          className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-line)] sm:grid-cols-3 xl:grid-cols-6"
+        >
+          {attention.map((a) => {
+            const cellClass = `flex min-h-[58px] flex-col justify-center gap-0.5 px-3.5 py-2.5 text-left no-underline transition-colors ${
+              a.active
+                ? "bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))] shadow-[inset_0_-2px_0_var(--hos-primary)]"
+                : "bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_5%,var(--hos-cell))]"
+            }`;
+            const body = (
+              <>
+                <span className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+                  {a.label}
+                  {a.to ? " ›" : ""}
+                </span>
+                <span
+                  className={`text-[17px] font-semibold leading-tight tabular-nums ${toneClass(a.tone)}`}
+                >
+                  {a.value}
+                </span>
+              </>
+            );
+            return a.to ? (
+              <Link key={a.id} to={a.to} className={cellClass} title={a.title}>
+                {body}
+              </Link>
+            ) : (
+              <button
+                key={a.id}
+                type="button"
+                className={cellClass}
+                onClick={a.onClick}
+                aria-pressed={a.active}
+                title={a.title}
+              >
+                {body}
+              </button>
+            );
+          })}
         </div>
 
         <GlassPanel className="flex flex-col gap-3 p-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <strong className="text-[10px] font-bold uppercase tracking-wider text-[var(--hos-ink-3)]">
-              Follow-up & queues
-            </strong>
-            <button
-              type="button"
-              className={chipClass(moneyChip === "follow_up", "ruby")}
-              onClick={() => {
-                setFilter("checked_out");
-                setMoneyChip(moneyChip === "follow_up" ? "none" : "follow_up");
-              }}
-            >
-              Follow-up · {followUpCount}
-            </button>
-            <button
-              type="button"
-              className={chipClass(moneyChip === "unassigned", "brass")}
-              onClick={() =>
-                setMoneyChip(moneyChip === "unassigned" ? "none" : "unassigned")
-              }
-            >
-              Unassigned · {unassignedCount}
-            </button>
-            <button
-              type="button"
-              className={chipClass(filter === "held", "brass")}
-              onClick={() => {
-                setFilter("held");
-                setMoneyChip("none");
-              }}
-            >
-              Holds · {held}
-            </button>
-            <span className="rounded-full border border-[var(--hos-line)] px-3 py-1.5 text-[11px] font-semibold text-[var(--hos-ink-3)]">
-              Change requests · {pendingChanges}
-            </span>
-            <Link
-              to="/stayview"
-              className="rounded-full border border-[var(--hos-line)] px-3 py-1.5 text-[11px] font-bold text-[var(--hos-ink-2)] no-underline"
-            >
-              StayView
-            </Link>
-          </div>
-
-          {agentDuesRows.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--hos-line)] pt-3">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--hos-ink-3)]">
-                Top unpaid agents
-              </span>
-              {agentDuesRows.slice(0, 3).map((r) => (
-                <button
-                  key={r.agentId}
-                  type="button"
-                  className="rounded-xl border border-[rgba(239,68,68,0.35)] bg-[rgba(239,68,68,0.06)] px-3 py-1.5 text-left"
-                  onClick={() =>
-                    navigate(`/agents?filter=unpaid&agent=${encodeURIComponent(r.code)}`)
-                  }
-                >
-                  <div className="text-[11px] font-bold text-[var(--hos-ink)]">{r.name}</div>
-                  <div className="font-mono text-[10px] text-[var(--hos-ruby)]">
-                    {formatNu(r.arOutstanding)}
-                  </div>
-                </button>
-              ))}
-              <Link
-                to="/agents?filter=unpaid"
-                className="text-[11px] font-bold text-[var(--hos-primary)] no-underline"
-              >
-                See all →
-              </Link>
-            </div>
-          ) : null}
-        </GlassPanel>
-
-        <GlassPanel className="flex flex-col gap-3 p-3.5">
-          <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+            <MorphTabs
+              glowId="activeTabGlow"
+              value={filter}
+              onChange={setFilter}
+              items={FILTERS}
+              size="sm"
+            />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search guest, ref, room, group, phone, agency…"
-              className="w-full rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3.5 py-2 text-sm text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] lg:max-w-md"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") e.currentTarget.blur();
+              }}
+              placeholder="Guest, ref, room, group, phone, agency"
+              aria-label="Search reservations"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-[13px] text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]"
             />
-            <select
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-medium text-[var(--hos-ink)]"
+            <Button
+              size="sm"
+              variant={filtersOpen || panelFilterCount > 0 ? "secondary" : "ghost"}
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              aria-controls="res-filters-panel"
             >
-              <option value="all">All sources</option>
-              <option value="direct">Direct</option>
-              <option value="walk_in">Walk-in</option>
-              <option value="agent">Agent</option>
-              <option value="ota">OTA</option>
-            </select>
-            <select
-              value={agentFilter}
-              onChange={(e) => setAgentFilter(e.target.value)}
-              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-medium text-[var(--hos-ink)]"
-              aria-label="Filter by agency"
-            >
-              <option value="all">All agencies</option>
-              {agencies.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as ResSortKey)}
-              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-medium text-[var(--hos-ink)]"
-            >
-              <option value="arrival">Sort: Arrival</option>
-              <option value="departure">Sort: Departure</option>
-              <option value="guest">Sort: Guest</option>
-              <option value="balance">Sort: Balance</option>
-              <option value="conf">Sort: Conf #</option>
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              From
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="mt-1 block rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-              />
-            </label>
-            <label className="text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              To
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="mt-1 block rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-              />
-            </label>
-            <Button size="sm" variant="ghost" onClick={() => setDatePreset("today")}>
-              Today
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setDatePreset("tomorrow")}>
-              Tomorrow
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setDatePreset("week")}>
-              This week
-            </Button>
-            <Button size="sm" variant="secondary" onClick={clearFilters}>
-              Clear filters
+              <SlidersHorizontal className="size-3.5" strokeWidth={2} aria-hidden />
+              Filters{panelFilterCount > 0 ? ` · ${panelFilterCount}` : ""}
             </Button>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={chipClass(moneyChip === "balance_due", "ruby")}
-              onClick={() =>
-                setMoneyChip(moneyChip === "balance_due" ? "none" : "balance_due")
-              }
+          {filtersOpen ? (
+            <div
+              id="res-filters-panel"
+              className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_3%,var(--hos-cell))] p-3 md:grid-cols-5"
             >
-              Balance due
-            </button>
-            <button
-              type="button"
-              className={chipClass(moneyChip === "follow_up", "ruby")}
-              onClick={() =>
-                setMoneyChip(moneyChip === "follow_up" ? "none" : "follow_up")
-              }
-            >
-              Checkout unpaid
-            </button>
-            <button
-              type="button"
-              className={chipClass(moneyChip === "agent_only")}
-              onClick={() =>
-                setMoneyChip(moneyChip === "agent_only" ? "none" : "agent_only")
-              }
-            >
-              Agent bookings
-            </button>
-            <button
-              type="button"
-              className={chipClass(moneyChip === "unassigned", "brass")}
-              onClick={() =>
-                setMoneyChip(moneyChip === "unassigned" ? "none" : "unassigned")
-              }
-            >
-              Unassigned
-            </button>
+              <label className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+                Source
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                  className={fieldClass}
+                >
+                  <option value="all">All sources</option>
+                  <option value="direct">Direct</option>
+                  <option value="walk_in">Walk-in</option>
+                  <option value="agent">Agent</option>
+                  <option value="ota">OTA</option>
+                </select>
+              </label>
+              <label className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+                Agency
+                <select
+                  value={agentFilter}
+                  onChange={(e) => setAgentFilter(e.target.value)}
+                  className={fieldClass}
+                >
+                  <option value="all">All agencies</option>
+                  {agencies.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+                From
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+                To
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
+                Sort by
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as ResSortKey)}
+                  className={fieldClass}
+                >
+                  {(Object.keys(SORT_LABEL) as ResSortKey[]).map((k) => (
+                    <option key={k} value={k}>
+                      {SORT_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="col-span-2 flex flex-wrap items-center gap-2 md:col-span-5">
+                <span className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">Stay dates</span>
+                <Button size="sm" variant="ghost" onClick={() => setDatePreset("today")}>
+                  Today
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDatePreset("tomorrow")}>
+                  Tomorrow
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDatePreset("week")}>
+                  Next 7 days
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setMoneyChip(moneyChip === "agent_only" ? "none" : "agent_only")} aria-pressed={moneyChip === "agent_only"}>
+                  Agent bookings only
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {activeFilters.map((f) => (
+              <span
+                key={f.id}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] py-1 pl-3 pr-1 text-[12px] font-medium text-[var(--hos-ink-2)]"
+              >
+                {f.label}
+                <button
+                  type="button"
+                  onClick={f.clear}
+                  aria-label={`Remove filter: ${f.label}`}
+                  className="inline-flex size-5 items-center justify-center rounded-full text-[var(--hos-ink-3)] hover:bg-[color-mix(in_srgb,var(--hos-ink)_8%,transparent)] hover:text-[var(--hos-ink)]"
+                >
+                  <X className="size-3" strokeWidth={2.2} aria-hidden />
+                </button>
+              </span>
+            ))}
+            {activeFilters.length > 0 || filter !== "all" || query ? (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-[12px] font-semibold text-[var(--hos-primary)] hover:underline"
+              >
+                Clear all
+              </button>
+            ) : null}
+            <p className="m-0 ml-auto text-[12px] font-medium tabular-nums text-[var(--hos-ink-3)]">
+              {filtered.length === 1 ? "1 reservation" : `${filtered.length} reservations`}
+              {viewUnpaid > 0.5 ? ` · ${formatNu(viewUnpaid)} unpaid` : ""}
+            </p>
           </div>
-
-          <MorphTabs
-            glowId="activeTabGlow"
-            value={filter}
-            onChange={setFilter}
-            items={FILTERS}
-          />
-
-          <p className="m-0 text-[12px] font-semibold text-[var(--hos-ink-2)]">
-            {filtered.length} reservations · Unpaid in view {formatNu(viewUnpaid)}
-          </p>
 
           {filtered.length === 0 ? (
             <EmptyState
@@ -699,7 +843,7 @@ export function ReservationsPage() {
                           className="flex w-full flex-col gap-2 text-left"
                         >
                           <div className="flex items-center gap-2">
-                            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,var(--hos-primary),#6366f1)] text-[10px] font-bold text-white">
+                            <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
                               {initials(s.guestName)}
                             </div>
                             <div className="min-w-0 flex-1">
@@ -801,16 +945,15 @@ export function ReservationsPage() {
               </ul>
 
               <div className="hidden overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] lg:block">
-                <table className="w-full min-w-[980px] text-left text-xs">
+                <table className="w-full min-w-[880px] text-left text-[12.5px]">
                   <thead className="sticky top-0 z-[1] bg-[var(--hos-cell)]">
-                    <tr className="border-b border-[var(--hos-line)] text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
+                    <tr className="border-b border-[var(--hos-line)] text-[11.5px] font-medium text-[var(--hos-ink-3)]">
                       <th className="px-3 py-2.5">Guest</th>
                       <th className="px-3 py-2.5">Conf #</th>
                       <th className="px-3 py-2.5">Status</th>
                       <th className="px-3 py-2.5">In → Out</th>
                       <th className="px-3 py-2.5">Room</th>
                       <th className="px-3 py-2.5">Source / Agent</th>
-                      <th className="px-3 py-2.5">Paid / Unpaid</th>
                       <th className="px-3 py-2.5 text-right">Balance</th>
                       <th className="px-3 py-2.5 text-right">Actions</th>
                     </tr>
@@ -828,7 +971,7 @@ export function ReservationsPage() {
                         >
                           <td className="px-3 py-2.5">
                             <div className="flex items-center gap-2.5">
-                              <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,var(--hos-primary),#6366f1)] text-[10px] font-bold text-white">
+                              <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
                                 {initials(s.guestName)}
                               </div>
                               <div className="min-w-0">
@@ -869,21 +1012,19 @@ export function ReservationsPage() {
                               </div>
                             ) : null}
                           </td>
-                          <td className="px-3 py-2.5 min-w-[120px]">
-                            <PaidUnpaidBar paid={paid} unpaid={bal} showLabels={false} />
-                            <div className="mt-0.5 flex justify-between font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
-                              <span>{formatNu(paid)}</span>
-                              <span>{formatNu(bal)}</span>
+                          <td className="px-3 py-2.5 text-right tabular-nums">
+                            <div
+                              className={`font-semibold ${
+                                bal > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"
+                              }`}
+                            >
+                              {formatNu(bal)}
                             </div>
-                          </td>
-                          <td
-                            className={`px-3 py-2.5 text-right font-mono font-semibold tabular-nums ${
-                              bal > 0
-                                ? "text-[var(--hos-ruby)]"
-                                : "text-[var(--hos-emerald)]"
-                            }`}
-                          >
-                            {formatNu(bal)}
+                            {paid > 0.5 ? (
+                              <div className="text-[11px] text-[var(--hos-ink-3)]">
+                                paid {formatNu(paid)}
+                              </div>
+                            ) : null}
                           </td>
                           <td className="px-3 py-2.5 text-right">
                             <div className="flex justify-end gap-1 opacity-90">

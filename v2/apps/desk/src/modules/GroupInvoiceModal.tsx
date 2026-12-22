@@ -3,11 +3,19 @@
  * design as InvoiceModal (A4 hos-fiscal-sheet).
  */
 import { createPortal } from "react-dom";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { TAX_POLICY_LINE_PREFIX, summarizeAgencyBill } from "@hos-v2/domain";
 import { Button } from "@hos-v2/ui";
-import { Printer, X } from "lucide-react";
+import { Lock, Printer, X } from "lucide-react";
 import { toast } from "sonner";
 import { amountInWordsNu } from "../lib/amount-in-words";
+import { newIdempotencyKey } from "../lib/api";
+import {
+  fetchFolioTaxPoliciesRemote,
+  isApiUuid,
+  syncSetFolioTaxPolicyRemote,
+  type FolioTaxPolicyState,
+} from "../lib/fo-remote";
 import {
   folioBalance,
   folioTotals,
@@ -83,19 +91,153 @@ export function GroupInvoiceModal({
   const dzongkhag = useSettingsStore((s) => s.dzongkhag);
   const tpn = useSettingsStore((s) => s.tpn);
   const tradeLicense = useSettingsStore((s) => s.tradeLicense);
+  const hotelAddress = useSettingsStore((s) => s.address);
+  const hotelPhone = useSettingsStore((s) => s.phone);
+  const hotelEmail = useSettingsStore((s) => s.email);
   const scRate = useSettingsStore((s) => s.scRate);
   const bstRate = useSettingsStore((s) => s.bstRate);
   const scEnabled = useSettingsStore((s) => s.scEnabled);
   const bstEnabled = useSettingsStore((s) => s.bstEnabled);
   const bnbAccountName = useSettingsStore((s) => s.bnbAccountName);
+  const bankName = useSettingsStore((s) => s.bankName);
   const bnbAccountNo = useSettingsStore((s) => s.bnbAccountNo);
   const mbobMerchantId = useSettingsStore((s) => s.mbobMerchantId);
   const ensureFolioNo = useFrontOfficeStore((s) => s.ensureFolioNo);
+  const applyAgencyLineAcks = useFrontOfficeStore((s) => s.applyAgencyLineAcks);
 
   const peers = useMemo(
     () => stays.filter((s) => !["cancelled", "no_show"].includes(s.status)),
     [stays],
   );
+
+  const agencyFolioIds = useMemo(
+    () => [
+      ...new Set(
+        peers
+          .filter((p) => stayBillingMode(p) !== "complementary")
+          .map((p) => p.apiAgencyFolioId)
+          .filter((id): id is string => isApiUuid(id)),
+      ),
+    ],
+    [peers],
+  );
+  const folioKey = agencyFolioIds.join(",");
+
+  const [saved, setSaved] = useState<FolioTaxPolicyState | null>(null);
+  const [mixed, setMixed] = useState(false);
+  const [drift, setDrift] = useState(0);
+  const [serverLock, setServerLock] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<FolioTaxPolicyState | null>(null);
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [isSaving, startSaving] = useTransition();
+  const pendingKey = useRef<string | null>(null);
+
+  const loadPolicies = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) {
+      setSaved(null);
+      setPolicyError(null);
+      return;
+    }
+    const res = await fetchFolioTaxPoliciesRemote(ids);
+    if (!res.ok) {
+      setPolicyError(res.error);
+      return;
+    }
+    const first = res.data.folios[0]?.policy ?? {
+      scExempt: false,
+      gstExempt: false,
+      tdsApplies: false,
+    };
+    const isMixed = res.data.folios.some(
+      (f) =>
+        f.policy.scExempt !== first.scExempt ||
+        f.policy.gstExempt !== first.gstExempt ||
+        f.policy.tdsApplies !== first.tdsApplies,
+    );
+    setSaved(first);
+    setDraft(first);
+    setMixed(isMixed);
+    setDrift(res.data.folios.reduce((s, f) => s + Math.abs(f.drift), 0));
+    setServerLock(res.data.lockedBy);
+    setPolicyError(null);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setReasonOpen(false);
+    setReason("");
+    void loadPolicies(folioKey ? folioKey.split(",") : []);
+  }, [open, folioKey, loadPolicies]);
+
+  const issuedInvoiceNos = useMemo(
+    () =>
+      [
+        ...new Set(
+          peers
+            .map((p) => p.taxInvoiceNo?.trim())
+            .filter((n): n is string => Boolean(n)),
+        ),
+      ].map((n) => displayHotelDocNo(n)),
+    [peers],
+  );
+  const lockedBy = serverLock
+    ? displayHotelDocNo(serverLock)
+    : (issuedInvoiceNos[0] ?? null);
+  const isLocked = lockedBy != null;
+  const dirty =
+    saved != null &&
+    draft != null &&
+    (mixed ||
+      draft.scExempt !== saved.scExempt ||
+      draft.gstExempt !== saved.gstExempt ||
+      draft.tdsApplies !== saved.tdsApplies);
+  const canEditPolicy = !isLocked && saved != null && !isSaving;
+
+  const submitPolicy = () => {
+    if (!draft) return;
+    const why = reason.trim();
+    if (why.length < 3) {
+      toast.error("Give a reason (min 3 characters) for the tax change");
+      return;
+    }
+    if (!pendingKey.current) pendingKey.current = newIdempotencyKey();
+    const key = pendingKey.current;
+    startSaving(async () => {
+      const res = await syncSetFolioTaxPolicyRemote({
+        folioIds: agencyFolioIds,
+        policy: draft,
+        reason: why,
+        idempotencyKey: key,
+      });
+      if (!res.ok) {
+        toast.error("Tax policy not saved", { description: res.error });
+        return;
+      }
+      pendingKey.current = null;
+      applyAgencyLineAcks(
+        res.data.folios.map((f) => ({
+          folioId: f.folioId,
+          lines: f.line ? [f.line] : [],
+          balance: f.balance,
+        })),
+        `Agency tax policy · SC ${draft.scExempt ? "exempt" : "on"} · GST ${
+          draft.gstExempt ? "exempt" : "on"
+        } · TDS ${draft.tdsApplies ? "on" : "off"} · ${why}`,
+      );
+      const posted = res.data.folios.filter((f) => f.line).length;
+      toast.success("Tax policy saved", {
+        description:
+          posted > 0
+            ? `${posted} folio${posted === 1 ? "" : "s"} adjusted with append-only tax lines`
+            : "No tax amounts changed",
+      });
+      setReasonOpen(false);
+      setReason("");
+      await loadPolicies(agencyFolioIds);
+    });
+  };
 
   const focPeers = useMemo(
     () => peers.filter((s) => stayBillingMode(s) === "complementary"),
@@ -109,6 +251,7 @@ export function GroupInvoiceModal({
       if (stayBillingMode(s) === "complementary") continue;
       for (const l of s.folioLines) {
         if (l.stream !== "master" || l.voided || l.totalAmount < 0) continue;
+        if (l.description.startsWith(TAX_POLICY_LINE_PREFIX)) continue;
         out.push({ stay: s, line: l });
       }
     }
@@ -145,8 +288,21 @@ export function GroupInvoiceModal({
     return { net, sc, bst, charged, paid, balance };
   }, [peers]);
 
-  const scPct = scEnabled ? Math.round(scRate * 100) : 0;
-  const gstPct = bstEnabled ? Math.round(bstRate * 100) : 0;
+  const scOn = scEnabled && !(saved?.scExempt ?? false);
+  const gstOn = bstEnabled && !(saved?.gstExempt ?? false);
+  const scLabel = scOn ? `SC ${Math.round(scRate * 100)}%` : "SC exempt";
+  const gstLabel = gstOn ? `GST ${Math.round(bstRate * 100)}%` : "GST exempt";
+  const bill = useMemo(
+    () =>
+      summarizeAgencyBill({
+        net: totals.net,
+        sc: totals.sc,
+        gst: totals.bst,
+        paid: totals.paid,
+        tdsApplies: Boolean(saved?.tdsApplies),
+      }),
+    [totals, saved?.tdsApplies],
+  );
   const billTo = agencyName?.trim() || groupName || "Agency";
   const confs = [...new Set(peers.map((p) => p.confirmationNo))].join(", ");
   const checkIn = peers[0]?.checkIn ?? "";
@@ -186,7 +342,7 @@ export function GroupInvoiceModal({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div
-        className="flex max-h-[96vh] w-full max-w-[920px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[0_24px_64px_-20px_rgba(15,23,42,0.55)] sm:rounded-2xl"
+        className="relative flex max-h-[96vh] w-full max-w-[920px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[0_24px_64px_-20px_rgba(15,23,42,0.55)] sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -202,6 +358,77 @@ export function GroupInvoiceModal({
               {groupName ?? "Tour party"} · {peers.length} rooms · Folio{" "}
               {folioLabel} · next tax {invHint}
             </p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              {isLocked ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--hos-emerald)_16%,transparent)] px-2 py-0.5 font-semibold text-[var(--hos-emerald)]">
+                  <Lock className="size-3" />
+                  Tax locked · {lockedBy}
+                </span>
+              ) : null}
+              {agencyFolioIds.length === 0 ? (
+                <span className="text-[var(--hos-ink-3)]">
+                  No synced agency folio yet — tax policy available after check-in posts to master.
+                </span>
+              ) : saved == null ? (
+                <span className="text-[var(--hos-ink-3)]">
+                  {policyError ? `Tax policy unavailable · ${policyError}` : "Loading tax policy…"}
+                </span>
+              ) : (
+                <>
+                  {(
+                    [
+                      ["scExempt", scEnabled ? `SC ${Math.round(scRate * 100)}%` : "SC off", true],
+                      ["gstExempt", bstEnabled ? `GST ${Math.round(bstRate * 100)}%` : "GST off", true],
+                      ["tdsApplies", "2% TDS", false],
+                    ] as const
+                  ).map(([key, label, inverted]) => {
+                    const value = draft?.[key] ?? false;
+                    const on = inverted ? !value : value;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={on}
+                        disabled={!canEditPolicy}
+                        onClick={() =>
+                          setDraft((d) => (d ? { ...d, [key]: !d[key] } : d))
+                        }
+                        className={`rounded-full border px-2 py-0.5 font-medium ${
+                          on
+                            ? "border-[var(--hos-primary)] bg-[var(--hos-primary)] text-white"
+                            : "border-[var(--hos-line)] text-[var(--hos-ink-2)]"
+                        } ${canEditPolicy ? "" : "cursor-not-allowed opacity-60"}`}
+                      >
+                        {label}: {on ? "ON" : key === "tdsApplies" ? "OFF" : "EXEMPT"}
+                      </button>
+                    );
+                  })}
+                  {mixed ? (
+                    <span className="text-[var(--hos-ruby)]">Rooms differ — apply to align</span>
+                  ) : null}
+                  {!dirty && drift > 0 && !isLocked ? (
+                    <button
+                      type="button"
+                      disabled={!canEditPolicy}
+                      onClick={() => setReasonOpen(true)}
+                      className="rounded-full border border-[var(--hos-ruby)] px-2 py-0.5 font-medium text-[var(--hos-ruby)]"
+                    >
+                      New charges since policy · re-apply
+                    </button>
+                  ) : null}
+                  {dirty ? (
+                    <button
+                      type="button"
+                      disabled={!canEditPolicy}
+                      onClick={() => setReasonOpen(true)}
+                      className="rounded-full border border-[var(--hos-brass)] bg-[var(--hos-brass)] px-2.5 py-0.5 font-semibold text-white"
+                    >
+                      Apply tax change…
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
           </div>
           <div className="flex shrink-0 gap-1.5">
             <Button
@@ -235,6 +462,47 @@ export function GroupInvoiceModal({
           </div>
         </header>
 
+        {reasonOpen && draft ? (
+          <div className="no-print absolute inset-x-0 top-0 z-10 border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 py-3 shadow-[var(--hos-elevated-shadow)]">
+            <p className="m-0 text-[13px] font-semibold text-[var(--hos-ink)]">
+              Apply to {agencyFolioIds.length} agency folio
+              {agencyFolioIds.length === 1 ? "" : "s"}: SC {draft.scExempt ? "exempt" : "on"} · GST{" "}
+              {draft.gstExempt ? "exempt" : "on"} · TDS {draft.tdsApplies ? "on" : "off"}
+            </p>
+            <p className="m-0 mt-0.5 text-[11px] text-[var(--hos-ink-3)]">
+              Posts append-only tax lines on each folio. Blocked once a tax invoice is issued.
+            </p>
+            <label className="mt-2 block text-[11px] font-medium text-[var(--hos-ink-2)]">
+              Reason (audit log)
+              <input
+                autoFocus
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitPolicy();
+                  if (e.key === "Escape") setReasonOpen(false);
+                }}
+                maxLength={300}
+                className="hos-input mt-1 !min-h-10 w-full"
+                placeholder="e.g. USD tour package · GST zero-rated per agency contract"
+              />
+            </label>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={isSaving}
+                onClick={() => setReasonOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button size="sm" disabled={isSaving} onClick={submitPolicy}>
+                {isSaving ? "Saving…" : "Apply"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="hos-fiscal-stage hos-scrollbar-slim min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#ebe6df] p-4 sm:p-6">
           <article
             id="hos-print-root"
@@ -249,6 +517,10 @@ export function GroupInvoiceModal({
                   Hotel · {dzongkhag}
                 </p>
                 <address className="mt-1 text-[11px] leading-snug text-[#3a322c] not-italic">
+                  {hotelAddress ? <span className="block">{hotelAddress}</span> : null}
+                  {hotelPhone || hotelEmail ? (
+                    <span className="block">{[hotelPhone, hotelEmail].filter(Boolean).join(" · ")}</span>
+                  ) : null}
                   <span className="block">
                     {[
                       `${dzongkhag}, Bhutan`,
@@ -448,10 +720,11 @@ export function GroupInvoiceModal({
                     >
                       <p className="font-semibold text-[#1a1410]">Tax summary</p>
                       <p className="mt-1">
-                        Service charge {scPct}% and Bhutan Sales Tax (GST){" "}
-                        {gstPct}% applied on taxable room / F&amp;B nets where
-                        enabled in property fiscal settings. Guest laundry /
-                        minibar remain on each room’s personal folio.
+                        {scLabel} · {gstLabel} on taxable room / F&amp;B nets
+                        {saved?.scExempt || saved?.gstExempt
+                          ? " per agency tax policy (exemption posted as folio adjustment)"
+                          : " per property fiscal settings"}
+                        . Guest laundry / minibar remain on each room’s personal folio.
                       </p>
                     </td>
                     <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
@@ -463,7 +736,7 @@ export function GroupInvoiceModal({
                   </tr>
                   <tr>
                     <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
-                      SC {scPct}%
+                      {scLabel}
                     </td>
                     <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
                       {moneyPlain(totals.sc)}
@@ -471,7 +744,7 @@ export function GroupInvoiceModal({
                   </tr>
                   <tr>
                     <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
-                      GST {gstPct}%
+                      {gstLabel}
                     </td>
                     <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
                       {moneyPlain(totals.bst)}
@@ -522,6 +795,34 @@ export function GroupInvoiceModal({
                       </tr>
                     </>
                   ) : null}
+                  {bill.tds > 0 ? (
+                    <>
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="border border-[#1a1410] px-2 py-1 text-[10px] text-[#5c534c]"
+                        >
+                          TDS 2% on Nu {moneyPlain(bill.tdsBase)} (net + SC, excl. GST) — withheld by agent,
+                          certificate to follow
+                        </td>
+                        <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
+                          Less TDS
+                        </td>
+                        <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
+                          −{moneyPlain(bill.tds)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td colSpan={5} className="border border-[#1a1410] px-2 py-1" />
+                        <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1.5 text-right font-bold">
+                          Remit
+                        </td>
+                        <td className="border border-[#1a1410] px-1.5 py-1.5 text-right font-bold tabular-nums">
+                          {moneyPlain(bill.expectedRemittance)}
+                        </td>
+                      </tr>
+                    </>
+                  ) : null}
                 </tfoot>
               </table>
             </div>
@@ -547,7 +848,7 @@ export function GroupInvoiceModal({
                 </p>
                 {bnbAccountNo ? (
                   <p className="mt-1 text-[#3a322c]">
-                    Bank · {bnbAccountName || "BNB"} · A/C {bnbAccountNo}
+                    {bankName || "Bank"} · {bnbAccountName || hotelName} · A/C {bnbAccountNo}
                   </p>
                 ) : null}
                 {mbobMerchantId ? (

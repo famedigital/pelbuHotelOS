@@ -15,11 +15,34 @@ import {
   X,
   Plus,
   Trash2,
+  UtensilsCrossed,
+  Wine,
+  Users,
 } from "lucide-react";
 import { Button } from "@hos-v2/ui";
+import {
+  BHUTAN_FOOD_MENU_CATALOG,
+  BHUTAN_LIQUOR_CATALOG,
+  BHUTAN_TRAVEL_AGENTS_CATALOG,
+} from "@hos-v2/domain";
+import { API_BASE, newIdempotencyKey, runCommandRaw } from "../lib/api";
+import { readHotelToken, readHotelProperty, writeHotelGate } from "../lib/auth-session";
 import { useSettingsStore, type Dzongkhag } from "../lib/settings-store";
 import { useFiscalStore } from "../lib/fiscal-store";
 import { useFrontOfficeStore } from "../lib/front-office-store";
+import { useCommercialStore } from "../lib/commercial-store";
+import { hydratePartnersRemote } from "../lib/partners-remote";
+import {
+  FoodMenuStep,
+  BarDrinksStep,
+  TravelAgentsStep,
+  initFoodSelection,
+  initLiquorSelection,
+  initAgentSelection,
+  type FoodSelection,
+  type LiquorSelection,
+  type AgentSelection,
+} from "./OnboardingCatalogSteps";
 import { toast } from "sonner";
 
 const DZONGKHAGS: Dzongkhag[] = [
@@ -36,9 +59,19 @@ const STEPS = [
   { id: 1, label: "Identity", icon: Crown, title: "Brand & Identity" },
   { id: 2, label: "Inventory", icon: Building2, title: "Floors, types & rates" },
   { id: 3, label: "Fiscal", icon: Receipt, title: "Tax & service charge" },
-  { id: 4, label: "Desk", icon: KeyRound, title: "Staff PIN & Shift 1" },
-  { id: 5, label: "Launch", icon: Sparkles, title: "Commission & launch" },
+  { id: 4, label: "Food Menu", icon: UtensilsCrossed, title: "Restaurant & café menu" },
+  { id: 5, label: "Bar & Drinks", icon: Wine, title: "Bhutan & Duty Free bar" },
+  { id: 6, label: "Agents", icon: Users, title: "Travel agent directory" },
+  { id: 7, label: "Desk", icon: KeyRound, title: "Staff PIN & Shift 1" },
+  { id: 8, label: "Launch", icon: Sparkles, title: "Commission & launch" },
 ];
+
+type WizardBlock = {
+  id: string;
+  code: string;
+  name: string;
+  floors: number;
+};
 
 type WizardRoomType = {
   id: string;
@@ -46,13 +79,15 @@ type WizardRoomType = {
   name: string;
   count: number;
   nightlyNet: number;
+  blockCode?: string;
 };
 
+const DEFAULT_BLOCKS: WizardBlock[] = [
+  { id: "blk-1", code: "A", name: "Block A", floors: 1 },
+];
+
 const DEFAULT_ROOM_TYPES: WizardRoomType[] = [
-  { id: "rt-dq", code: "deluxe_queen", name: "Deluxe Queen", count: 2, nightlyNet: 5900 },
-  { id: "rt-dk", code: "deluxe_king", name: "Deluxe King", count: 2, nightlyNet: 5900 },
-  { id: "rt-dt", code: "deluxe_twin", name: "Deluxe Twin", count: 22, nightlyNet: 5900 },
-  { id: "rt-su", code: "suite", name: "Pelbu Suite", count: 1, nightlyNet: 14350 },
+  { id: "rt-1", code: "STANDARD", name: "Standard", count: 1, nightlyNet: 0 },
 ];
 
 function newRoomTypeId(): string {
@@ -70,22 +105,47 @@ export function HotelOnboardingWizard() {
   const [step, setStep] = useState(1);
   const [direction, setDirection] = useState(1);
 
-  const [hotelName, setHotelName] = useState(hotelNameDefault || "Demo Hotel");
-  const [dotStars, setDotStars] = useState(dotStarsDefault || 4);
+  const [hotelName, setHotelName] = useState(
+    () => readHotelProperty()?.name?.trim() || hotelNameDefault || "",
+  );
+  const [dotStars, setDotStars] = useState(dotStarsDefault || 3);
   const [dzongkhag, setDzongkhag] = useState<Dzongkhag>(dzongkhagDefault || "Thimphu");
-  const [tradeLicense, setTradeLicense] = useState("TL-THIM-2026-9041");
-  const [tpn, setTpn] = useState("BTN-TPN-109482");
+  const [tradeLicense, setTradeLicense] = useState("");
+  const [tpn, setTpn] = useState("");
+  /** One key per wizard session — a retried Launch replays instead of double-creating. */
+  const [commissionKey] = useState(() => crypto.randomUUID());
 
-  const [floorsCount, setFloorsCount] = useState(3);
+  const [floorsCount, setFloorsCount] = useState(1);
+  const [layoutMode, setLayoutMode] = useState<"single" | "cottages">("single");
+  const [blocks, setBlocks] = useState<WizardBlock[]>(DEFAULT_BLOCKS);
   const [roomTypes, setRoomTypes] = useState<WizardRoomType[]>(DEFAULT_ROOM_TYPES);
 
   const [scEnabled, setScEnabled] = useState(true);
   const [bstEnabled, setBstEnabled] = useState(true);
   const [startingTill, setStartingTill] = useState(10000);
 
-  const [gmName, setGmName] = useState("Karma Dorji");
-  const [staffPin, setStaffPin] = useState("1234");
+  const [gmName, setGmName] = useState("");
+  const [staffPin, setStaffPin] = useState("");
+  const [leadStaffCreated, setLeadStaffCreated] = useState(false);
   const [shiftCode] = useState("Shift 1 (07:00 – 15:00)");
+  const [commissioning, setCommissioning] = useState(false);
+
+  const [foodSelection, setFoodSelection] = useState<FoodSelection>(() => initFoodSelection());
+  const [liquorSelection, setLiquorSelection] = useState<LiquorSelection>(() => initLiquorSelection());
+  const [agentSelection, setAgentSelection] = useState<AgentSelection>(() => initAgentSelection());
+
+  const selectedFoodCount = useMemo(
+    () => Object.values(foodSelection).filter((v) => v.selected).length,
+    [foodSelection],
+  );
+  const selectedLiquorCount = useMemo(
+    () => Object.values(liquorSelection).filter((v) => v.selected).length,
+    [liquorSelection],
+  );
+  const selectedAgentCount = useMemo(
+    () => Object.values(agentSelection).filter(Boolean).length,
+    [agentSelection],
+  );
 
   const roomsCount = useMemo(
     () => roomTypes.reduce((sum, t) => sum + Math.max(0, t.count), 0),
@@ -103,7 +163,15 @@ export function HotelOnboardingWizard() {
       toast.error("Add at least one room type with rooms");
       return;
     }
-    if (step < 5) {
+    if (step === 2 && roomTypes.some((t) => t.count > 0 && t.nightlyNet <= 0)) {
+      toast.error("Set a nightly room rate (Nu.) for every room type");
+      return;
+    }
+    if (step === 1 && !hotelName.trim()) {
+      toast.error("Hotel name is required");
+      return;
+    }
+    if (step < STEPS.length) {
       setDirection(1);
       setStep((s) => s + 1);
     }
@@ -128,7 +196,7 @@ export function HotelOnboardingWizard() {
           next.nightlyNet = Math.max(0, Math.floor(patch.nightlyNet));
         }
         if (typeof patch.code === "string") {
-          next.code = patch.code.toUpperCase().slice(0, 12);
+          next.code = patch.code.toUpperCase().replace(/[^A-Z0-9_]+/g, "_").slice(0, 32);
         }
         return next;
       }),
@@ -154,7 +222,7 @@ export function HotelOnboardingWizard() {
         code: `TYPE${prev.length + 1}`,
         name: "New room type",
         count: 1,
-        nightlyNet: 4500,
+        nightlyNet: 0,
       },
     ]);
   };
@@ -163,38 +231,154 @@ export function HotelOnboardingWizard() {
     setRoomTypes((prev) => (prev.length <= 1 ? prev : prev.filter((t) => t.id !== id)));
   };
 
-  const handleFinish = () => {
-    useFiscalStore.setState({ tillBalance: startingTill });
+  const handleFinish = async () => {
+    setCommissioning(true);
+    try {
+      const foodItems = BHUTAN_FOOD_MENU_CATALOG
+        .filter((it) => foodSelection[it.sku]?.selected)
+        .map((it) => ({
+          sku: it.sku,
+          name: it.name,
+          category: it.category,
+          price: foodSelection[it.sku]?.price ?? it.defaultPrice,
+        }));
 
-    const inv = useFrontOfficeStore.getState().commissionInventory({
-      floors: floorsCount,
-      roomTypes: roomTypes.map((t) => ({
-        code: t.code,
-        name: t.name,
-        count: t.count,
-        nightlyNet: t.nightlyNet,
-      })),
-    });
-    if (!inv.ok) {
-      toast.error(inv.error);
-      return;
+      const liquorItems = BHUTAN_LIQUOR_CATALOG
+        .filter((it) => liquorSelection[it.sku]?.selected)
+        .map((it) => ({
+          sku: it.sku,
+          name: it.name,
+          category: it.category,
+          pegMl: it.pegMl,
+          pegPrice: liquorSelection[it.sku]?.pegPrice ?? it.defaultPegPrice,
+          bottlePrice: liquorSelection[it.sku]?.bottlePrice ?? it.defaultBottlePrice,
+        }));
+
+      const agents = BHUTAN_TRAVEL_AGENTS_CATALOG
+        .filter((it) => agentSelection[it.name])
+        .map((it) => ({
+          code: it.code,
+          name: it.name,
+          phone: it.phone,
+          email: it.email,
+          website: it.website,
+        }));
+
+      const token = readHotelToken() || sessionStorage.getItem("hos.v2.staff.token");
+      const activeProp = readHotelProperty();
+      if (!token) {
+        toast.error("Sign in to this hotel first — setup saves to the server only");
+        return;
+      }
+
+      {
+        const res = await fetch(`${API_BASE}/v1/onboarding/commission`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            propertyId: activeProp?.id,
+            idempotencyKey: commissionKey,
+            hotelName: hotelName.trim(),
+            profile: {
+              tpn: tpn.trim(),
+              tradeLicense: tradeLicense.trim(),
+              dzongkhag,
+              dotStars,
+            },
+            floors: floorsCount,
+            blocks: layoutMode === "cottages"
+              ? blocks.map((b) => ({ code: b.code, name: b.name, floors: b.floors }))
+              : [],
+            scEnabled,
+            bstEnabled,
+            roomTypes: roomTypes.map((t) => ({
+              code: t.code,
+              name: t.name,
+              count: t.count,
+              nightlyNet: t.nightlyNet,
+              blockCode: layoutMode === "cottages" ? (t.blockCode || null) : null,
+            })),
+            foodItems,
+            liquorItems,
+            agents,
+          }),
+        });
+        let data: {
+          ok?: boolean;
+          error?: string;
+          roomCount?: number;
+          foodAdded?: number;
+          barAdded?: number;
+          agentsAdded?: number;
+        };
+        try {
+          data = (await res.json()) as typeof data;
+        } catch (parseErr) {
+          console.error("[wizard] commission response unreadable", { status: res.status, parseErr });
+          toast.error(`Setup failed (HTTP ${res.status}) — nothing was changed on screen`);
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          toast.error(data.error || "Failed to save setup to the server");
+          return;
+        }
+        if (activeProp) {
+          writeHotelGate(token, {
+            ...activeProp,
+            name: hotelName.trim(),
+            roomCount: data.roomCount ?? roomsCount,
+          });
+        }
+
+        useFiscalStore.setState({ tillBalance: startingTill });
+        completeHotelOnboarding({
+          hotelName: hotelName.trim(),
+          dzongkhag,
+          dotStars,
+          tradeLicense: tradeLicense.trim(),
+          tpn: tpn.trim(),
+          scEnabled,
+          bstEnabled,
+          roomsCount: data.roomCount ?? roomsCount,
+          startingTill,
+        });
+
+        if (gmName.trim() && staffPin.length === 4 && !leadStaffCreated) {
+          const staff = await runCommandRaw<{ id: string }>("hr.createStaff", {
+            displayName: gmName.trim(),
+            role: "gm",
+            pin: staffPin,
+            idempotencyKey: newIdempotencyKey(),
+          });
+          if (staff.ok) {
+            setLeadStaffCreated(true);
+          } else {
+            toast.warning("Hotel saved, but the lead staff PIN was not created", {
+              description: `${staff.error} — add the PIN under Staff`,
+            });
+          }
+        }
+
+        const hydrated = await useFrontOfficeStore.getState().hydrateFromApi();
+        await Promise.all([
+          useCommercialStore.getState().hydrateRateCards(),
+          hydratePartnersRemote(),
+        ]);
+        if (!hydrated.ok) {
+          toast.warning("Saved — reload to see the new rooms", { description: hydrated.error });
+        }
+        toast.success(`${hotelName.trim()} commissioned`, {
+          description: `${data.roomCount ?? roomsCount} rooms · ${data.foodAdded ?? 0} food · ${data.barAdded ?? 0} bar · ${data.agentsAdded ?? 0} agents saved`,
+        });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Commissioning failed");
+    } finally {
+      setCommissioning(false);
     }
-
-    completeHotelOnboarding({
-      hotelName,
-      dzongkhag,
-      dotStars,
-      tradeLicense,
-      tpn,
-      scEnabled,
-      bstEnabled,
-      roomsCount: inv.roomCount,
-      startingTill,
-    });
-
-    toast.success(`${hotelName} successfully commissioned!`, {
-      description: `${inv.roomCount} rooms · ${floorsCount} floors · ${roomTypes.filter((t) => t.count > 0).length} types · tour starting…`,
-    });
   };
 
   const fieldClass =
@@ -217,6 +401,9 @@ export function HotelOnboardingWizard() {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 12 }}
         transition={{ type: "spring", damping: 28, stiffness: 320 }}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") e.stopPropagation();
+        }}
         className="hos-luxury-card relative z-10 flex h-[100dvh] w-full max-w-none flex-col overflow-hidden rounded-none border-0 bg-[var(--hos-cell)] shadow-none sm:h-[min(720px,calc(100dvh-2rem))] sm:max-w-[720px] sm:rounded-[24px] sm:border sm:border-[var(--hos-line)] sm:shadow-[var(--hos-elevated-shadow)] md:max-w-[840px]"
         role="dialog"
         aria-modal="true"
@@ -399,39 +586,161 @@ export function HotelOnboardingWizard() {
               {step === 2 && (
                 <div className="space-y-4">
                   <p className="m-0 text-[13px] leading-relaxed text-[var(--hos-ink-3)]">
-                    Set floors, then add every room type with its count and nightly net rack
-                    rate. Total rooms = sum of type counts.
+                    Choose a single building or multiple cottages/blocks (each with its own floors),
+                    then add every room type with its count and nightly net rack rate.
                   </p>
 
-                  <div className="hos-luxury-card flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
-                    <div>
-                      <p className={labelClass}>Building floors</p>
-                      <p className="m-0 text-[12px] text-[var(--hos-ink-3)]">
-                        F1 to F{floorsCount}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        aria-label="Fewer floors"
-                        onClick={() => setFloorsCount((f) => Math.max(1, f - 1))}
-                        className="hos-btn-tactile inline-flex size-11 items-center justify-center rounded-full border border-[var(--hos-line)] text-lg font-medium sm:size-10"
-                      >
-                        −
-                      </button>
-                      <span className="min-w-[2ch] text-center font-mono text-2xl font-medium tabular-nums text-[var(--hos-ink)]">
-                        {floorsCount}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="More floors"
-                        onClick={() => setFloorsCount((f) => Math.min(8, f + 1))}
-                        className="hos-btn-tactile inline-flex size-11 items-center justify-center rounded-full border border-[var(--hos-line)] text-lg font-medium sm:size-10"
-                      >
-                        +
-                      </button>
-                    </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setLayoutMode("single")}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                        layoutMode === "single"
+                          ? "bg-[var(--hos-ink)] text-white"
+                          : "border border-[var(--hos-line)] bg-[var(--hos-surface)] text-[var(--hos-ink-3)]"
+                      }`}
+                    >
+                      Single building
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLayoutMode("cottages")}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                        layoutMode === "cottages"
+                          ? "bg-[var(--hos-ink)] text-white"
+                          : "border border-[var(--hos-line)] bg-[var(--hos-surface)] text-[var(--hos-ink-3)]"
+                      }`}
+                    >
+                      Multiple cottages / blocks
+                    </button>
                   </div>
+
+                  {layoutMode === "single" ? (
+                    <div className="hos-luxury-card flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+                      <div>
+                        <p className={labelClass}>Building floors</p>
+                        <p className="m-0 text-[12px] text-[var(--hos-ink-3)]">
+                          F1 to F{floorsCount}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          aria-label="Fewer floors"
+                          onClick={() => setFloorsCount((f) => Math.max(1, f - 1))}
+                          className="hos-btn-tactile inline-flex size-11 items-center justify-center rounded-full border border-[var(--hos-line)] text-lg font-medium sm:size-10"
+                        >
+                          −
+                        </button>
+                        <span className="min-w-[2ch] text-center font-mono text-2xl font-medium tabular-nums text-[var(--hos-ink)]">
+                          {floorsCount}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="More floors"
+                          onClick={() => setFloorsCount((f) => Math.min(8, f + 1))}
+                          className="hos-btn-tactile inline-flex size-11 items-center justify-center rounded-full border border-[var(--hos-line)] text-lg font-medium sm:size-10"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="hos-luxury-card space-y-2.5 p-3.5 sm:p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className={`m-0 ${labelClass}`}>Cottages / Blocks &amp; floors per cottage</p>
+                          <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
+                            Rooms will be numbered cleanly like <span className="font-mono">C1-101, C1-201, C2-101</span>.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBlocks((prev) => [
+                              ...prev,
+                              {
+                                id: `blk-${crypto.randomUUID().slice(0, 6)}`,
+                                code: `C${prev.length + 1}`,
+                                name: `Cottage ${prev.length + 1}`,
+                                floors: 2,
+                              },
+                            ])
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--hos-line)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--hos-ink)] hover:bg-[var(--hos-surface-2)]"
+                        >
+                          <Plus className="size-3.5" /> Add cottage
+                        </button>
+                      </div>
+                      <div className="space-y-2">
+                        {blocks.map((blk) => (
+                          <div key={blk.id} className="grid grid-cols-[1fr_90px_auto_auto] items-center gap-2">
+                            <input
+                              type="text"
+                              value={blk.name}
+                              onChange={(e) =>
+                                setBlocks((prev) =>
+                                  prev.map((x) => (x.id === blk.id ? { ...x, name: e.target.value } : x)),
+                                )
+                              }
+                              placeholder="Cottage name"
+                              className={fieldClass}
+                            />
+                            <input
+                              type="text"
+                              value={blk.code}
+                              onChange={(e) =>
+                                setBlocks((prev) =>
+                                  prev.map((x) =>
+                                    x.id === blk.id
+                                      ? { ...x, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) }
+                                      : x,
+                                  ),
+                                )
+                              }
+                              placeholder="C1"
+                              className={`${fieldClass} !font-mono !text-center`}
+                            />
+                            <div className="flex items-center gap-1 rounded-xl border border-[var(--hos-line)] px-2 py-1 text-xs">
+                              <span className="text-[10px] text-[var(--hos-ink-3)]">F:</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBlocks((prev) =>
+                                    prev.map((x) => (x.id === blk.id ? { ...x, floors: Math.max(1, x.floors - 1) } : x)),
+                                  )
+                                }
+                                className="px-1 font-bold"
+                              >
+                                −
+                              </button>
+                              <span className="min-w-[1.5ch] text-center font-mono font-semibold">{blk.floors}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBlocks((prev) =>
+                                    prev.map((x) => (x.id === blk.id ? { ...x, floors: Math.min(8, x.floors + 1) } : x)),
+                                  )
+                                }
+                                className="px-1 font-bold"
+                              >
+                                +
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="Remove cottage"
+                              disabled={blocks.length <= 1}
+                              onClick={() => setBlocks((prev) => (prev.length <= 1 ? prev : prev.filter((x) => x.id !== blk.id)))}
+                              className="inline-flex size-9 items-center justify-center rounded-lg border border-[var(--hos-line)] text-rose-600 disabled:opacity-30"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex items-end justify-between gap-2">
                     <div>
@@ -620,6 +929,18 @@ export function HotelOnboardingWizard() {
               )}
 
               {step === 4 && (
+                <FoodMenuStep selection={foodSelection} onChange={setFoodSelection} />
+              )}
+
+              {step === 5 && (
+                <BarDrinksStep selection={liquorSelection} onChange={setLiquorSelection} />
+              )}
+
+              {step === 6 && (
+                <TravelAgentsStep selection={agentSelection} onChange={setAgentSelection} />
+              )}
+
+              {step === 7 && (
                 <div className="space-y-4">
                   <p className="m-0 text-[13px] leading-relaxed text-[var(--hos-ink-3)]">
                     Primary staff PIN for the GM or front-desk lead.
@@ -665,7 +986,7 @@ export function HotelOnboardingWizard() {
                 </div>
               )}
 
-              {step === 5 && (
+              {step === 8 && (
                 <div className="flex flex-col items-center justify-center gap-4 py-6 text-center sm:py-8">
                   <div className="hos-btn-gemini relative flex size-16 items-center justify-center rounded-full text-2xl text-white sm:size-20 sm:text-3xl">
                     👑
@@ -700,7 +1021,25 @@ export function HotelOnboardingWizard() {
                           </span>
                         </div>
                       ))}
-                    <div className="border-t border-[var(--hos-line)] pt-2">
+                    <div className="border-t border-[var(--hos-line)] pt-2 space-y-1.5">
+                      <div className="flex justify-between text-[13px]">
+                        <span className="text-[var(--hos-ink-3)]">Food menu items</span>
+                        <span className="font-mono font-medium text-[var(--hos-ink)]">
+                          {selectedFoodCount}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[13px]">
+                        <span className="text-[var(--hos-ink-3)]">Bar &amp; Duty Free drinks</span>
+                        <span className="font-mono font-medium text-[var(--hos-ink)]">
+                          {selectedLiquorCount}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[13px]">
+                        <span className="text-[var(--hos-ink-3)]">Travel agents</span>
+                        <span className="font-mono font-medium text-[var(--hos-ink)]">
+                          {selectedAgentCount}
+                        </span>
+                      </div>
                       <div className="flex justify-between text-[13px]">
                         <span className="text-[var(--hos-ink-3)]">Till float</span>
                         <span className="font-mono font-medium text-[var(--hos-emerald)]">
@@ -727,7 +1066,7 @@ export function HotelOnboardingWizard() {
             <span className="hidden xs:inline sm:inline">Back</span>
           </Button>
 
-          {step < 5 ? (
+          {step < STEPS.length ? (
             <Button
               onClick={nextStep}
               className="hos-btn-primary !h-11 gap-1.5 !px-5 text-[13px] sm:!h-10"
@@ -737,10 +1076,11 @@ export function HotelOnboardingWizard() {
             </Button>
           ) : (
             <Button
-              onClick={handleFinish}
+              onClick={() => void handleFinish()}
+              disabled={commissioning}
               className="hos-btn-gemini !h-11 gap-1.5 !px-5 text-[13px] sm:!h-10"
             >
-              Launch desk
+              {commissioning ? "Saving to database…" : "Launch desk"}
               <ArrowRight className="size-4" />
             </Button>
           )}

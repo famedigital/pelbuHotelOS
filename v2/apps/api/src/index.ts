@@ -6,6 +6,7 @@ import cors from "@fastify/cors";
 import { z } from "zod";
 import { globalOutbox, type Actor, type OutboxEvent } from "./platform/command.js";
 import { store } from "./platform/memory-store.js";
+import { syncPropertyFromDb } from "./platform/property-sync.js";
 import { MODULE_REGISTRY, commandHandlers } from "./modules/registry.js";
 import { runCoreHandlers } from "./modules/handlers.js";
 
@@ -17,14 +18,18 @@ import "./modules/wave-menu.js";
 import "./modules/wave-dining.js";
 import {
   diningGuestOpen,
-  diningGuestOrder,
 } from "./modules/wave-dining.js";
+import { hospGuestOrder, hospGuestServiceCall } from "./modules/wave-hosp-counter.js";
 import "./modules/wave-e.js";
 import "./modules/wave-f.js";
 import "./modules/wave-g.js";
 import "./modules/wave-h.js";
 import "./modules/wave-i.js";
 import "./modules/wave-pos-ops.js";
+import "./modules/wave-pos-checks.js";
+import "./modules/group-billing.js";
+import { registerRateCardRoutes } from "./modules/rate-cards.js";
+import { registerPartyLedgerRoutes } from "./modules/party-ledger.js";
 import "./modules/wave-hr-ops.js";
 import "./modules/wave-reports.js";
 import "./modules/hermes/wave-hermes.js";
@@ -64,11 +69,16 @@ import { registerOpsRestRoutes } from "./modules/ops-rest.js";
 import { registerAuthPinRoutes } from "./modules/auth-pin.js";
 import { registerAuthPortalRoutes } from "./modules/auth-portals.js";
 import { registerAuthHotelEmailRoutes } from "./modules/auth-hotel-email.js";
+import { registerOnboardingCommissionRoutes } from "./modules/onboarding-commission.js";
+import { registerHotelOpsSuiteRoutes } from "./modules/hotel-ops-suite.js";
+import { registerOwnerDashboardRoutes } from "./modules/owner-dashboard.js";
+import { registerMealPlanRatesRoutes } from "./modules/meal-plan-rates.js";
 import { registerAuthPortalEmailRoutes } from "./modules/auth-portal-email.js";
 import { registerAuthE2eDemoRoutes } from "./modules/auth-e2e-demo.js";
 import { registerAuthUnifiedLoginRoutes } from "./modules/auth-unified-login.js";
 import { registerGstRoutes } from "./modules/gst.js";
 import { registerSuperadminRoutes } from "./modules/superadmin.js";
+import { registerPartnerRegistryRoutes } from "./modules/partner-registry.js";
 import {
   assertDeskJwtSecretConfigured,
   bearerToken,
@@ -254,6 +264,7 @@ const RATE_LIMITED_AUTH_PATHS = new Set([
   "/v1/auth/hotel/login",
   "/v1/auth/portal/login",
   "/v1/auth/portal/email-login",
+  "/v1/auth/platform/login",
 ]);
 
 /** Explicit tiny allowlist of public /v1/* paths (everything else under /v1/ is default-deny). */
@@ -264,8 +275,11 @@ const PUBLIC_V1_EXACT = new Set([
   "/v1/auth/hotel/unlock",
   "/v1/auth/portal/login",
   "/v1/auth/portal/email-login",
+  "/v1/auth/platform/login",
   "/v1/auth/e2e/hotel-gate",
   "/v1/auth/e2e/staff-pin",
+  "/v1/auth/e2e/platform",
+  "/v1/auth/e2e/registry-cleanup",
   "/v1/telegram/webhook",
   "/v1/cron/tick",
 ]);
@@ -333,10 +347,17 @@ app.addHook("onRequest", async (req, reply) => {
 await registerAuthPinRoutes(app);
 await registerAuthPortalRoutes(app);
 await registerAuthHotelEmailRoutes(app);
+await registerOnboardingCommissionRoutes(app);
+await registerHotelOpsSuiteRoutes(app);
+await registerOwnerDashboardRoutes(app);
+await registerMealPlanRatesRoutes(app);
+await registerRateCardRoutes(app);
+await registerPartyLedgerRoutes(app);
 await registerAuthPortalEmailRoutes(app);
 await registerAuthUnifiedLoginRoutes(app);
 await registerGstRoutes(app);
 await registerSuperadminRoutes(app);
+await registerPartnerRegistryRoutes(app);
 registerAuthE2eDemoRoutes(app);
 
 app.addContentTypeParser(
@@ -422,27 +443,39 @@ app.get<{ Params: { token: string } }>("/v1/guest/table/:token", async (req, rep
   }
 });
 
-app.post<{
-  Params: { token: string };
-  Body: { menuItemId?: string; qty?: number; note?: string; idempotencyKey?: string };
-}>("/v1/guest/table/:token/order", async (req, reply) => {
-  const body = req.body ?? {};
-  const menuItemId = String(body.menuItemId ?? "");
-  const qty = Number(body.qty) || 1;
-  const idempotencyKey =
-    typeof body.idempotencyKey === "string" && body.idempotencyKey.length > 8
-      ? body.idempotencyKey
-      : crypto.randomUUID();
-  if (!/^[0-9a-f-]{36}$/i.test(menuItemId)) {
-    return reply.code(400).send({ ok: false, error: "menuItemId required" });
+const guestOrderBody = z.object({
+  menuItemId: z.string().uuid().optional(),
+  qty: z.number().int().min(1).max(20).optional(),
+  note: z.string().max(200).optional(),
+  guestPhone: z.string().max(40).optional(),
+  lines: z
+    .array(
+      z.object({
+        menuItemId: z.string().uuid(),
+        qty: z.number().int().min(1).max(20),
+        note: z.string().max(200).optional(),
+      }),
+    )
+    .max(40)
+    .optional(),
+  idempotencyKey: z.string().uuid(),
+});
+
+app.post<{ Params: { token: string } }>("/v1/guest/table/:token/order", async (req, reply) => {
+  const parsed = guestOrderBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return reply.code(400).send({ ok: false, error: "Invalid order", code: "VALIDATION" });
   }
+  const body = parsed.data;
+  const lines =
+    body.lines ??
+    (body.menuItemId ? [{ menuItemId: body.menuItemId, qty: body.qty ?? 1, note: body.note }] : []);
   try {
-    const result = await diningGuestOrder({
+    const result = await hospGuestOrder({
       token: req.params.token,
-      menuItemId,
-      qty: Math.min(20, Math.max(1, Math.floor(qty))),
-      note: typeof body.note === "string" ? body.note.slice(0, 200) : undefined,
-      idempotencyKey,
+      lines,
+      guestPhone: body.guestPhone,
+      idempotencyKey: body.idempotencyKey,
     });
     if (!result.ok) {
       return reply.code(400).send(result);
@@ -456,6 +489,20 @@ app.post<{
     });
   }
 });
+
+/** Guest QR — call waiter / water / request bill (lights the Counter floor). */
+app.post<{ Params: { token: string }; Body: { kind?: string } }>(
+  "/v1/guest/table/:token/service",
+  async (req, reply) => {
+    const kind = req.body?.kind;
+    if (kind !== "waiter" && kind !== "water" && kind !== "bill") {
+      return reply.code(400).send({ ok: false, error: "kind must be waiter, water or bill" });
+    }
+    const result = await hospGuestServiceCall(req.params.token, kind);
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
+  },
+);
 
 /** M10 — public trip share open (token is the capability; no session). */
 app.get<{ Params: { token: string } }>("/v1/agency/share/:token", async (req, reply) => {
@@ -634,10 +681,27 @@ app.get<{ Querystring: { propertyId?: string; since?: string; token?: string } }
 app.get<{ Querystring: { propertyId?: string } }>("/v1/settings/snapshot", async (req, reply) => {
   const propertyId = req.query.propertyId;
   if (!propertyId) return reply.code(400).send({ ok: false, error: "propertyId required" });
+  if (getDb()) {
+    try {
+      const synced = await syncPropertyFromDb(propertyId);
+      if (!synced) return reply.code(404).send({ ok: false, error: "PROPERTY_NOT_FOUND" });
+      return {
+        ok: true,
+        property: store.properties.get(propertyId),
+        profile: synced.profile,
+        roomTypes: synced.roomTypes,
+        rooms: synced.rooms,
+      };
+    } catch (err) {
+      req.log.error({ err, propertyId }, "[settings/snapshot] property sync failed");
+      return reply.code(500).send({ ok: false, error: "PROPERTY_SYNC_FAILED" });
+    }
+  }
   const property = store.ensureDemoProperty(propertyId);
   return {
     ok: true,
     property,
+    profile: null,
     roomTypes: store.roomTypes.filter((r) => r.propertyId === propertyId),
     rooms: store.rooms.filter((r) => r.propertyId === propertyId),
   };
@@ -692,6 +756,8 @@ app.get<{ Querystring: { propertyId?: string } }>(
         credit_hold: boolean;
         contact: string | null;
         status: string | null;
+        registry_id: string | null;
+        registry_status: string | null;
       };
       type GuideRow = {
         id: string;
@@ -701,6 +767,8 @@ app.get<{ Querystring: { propertyId?: string } }>(
         languages: string[] | null;
         verified: boolean;
         active: boolean;
+        registry_id: string | null;
+        registry_status: string | null;
       };
       const agents = (await queryRaw(
         `SELECT
@@ -713,8 +781,11 @@ app.get<{ Querystring: { propertyId?: string } }>(
              NULLIF(trim(pa.contact_phone), ''),
              NULLIF(trim(pa.contact_email), '')
            )), '') AS contact,
-           COALESCE(pa.status, 'approved') AS status
+           COALESCE(pa.status, 'approved') AS status,
+           rp.id::text AS registry_id,
+           rp.status AS registry_status
          FROM v2.agents a
+         LEFT JOIN v2.registry_profiles rp ON rp.id = a.registry_id
          LEFT JOIN v2.etl_id_map m
            ON m.entity = 'agent'
           AND m.property_id = a.property_id
@@ -731,9 +802,12 @@ app.get<{ Querystring: { propertyId?: string } }>(
            g.tcr_license_no AS tcr,
            g.phone,
            g.languages,
-           (g.status = 'active' OR g.active = true) AS verified,
-           g.active
+           COALESCE(rp.status = 'verified', false) AS verified,
+           g.active,
+           rp.id::text AS registry_id,
+           rp.status AS registry_status
          FROM v2.tour_guides g
+         LEFT JOIN v2.registry_profiles rp ON rp.id = g.registry_id
          WHERE g.property_id = '${pid}'::uuid
          ORDER BY g.full_name ASC`,
       )) as GuideRow[];
@@ -748,6 +822,8 @@ app.get<{ Querystring: { propertyId?: string } }>(
           creditHold: Boolean(a.credit_hold),
           contact: a.contact ?? "",
           status: a.status ?? "approved",
+          registryId: a.registry_id,
+          registryStatus: a.registry_status,
         })),
         guides: (guides ?? []).map((g) => ({
           id: g.id,
@@ -757,6 +833,8 @@ app.get<{ Querystring: { propertyId?: string } }>(
           languages: Array.isArray(g.languages) ? g.languages.join(" · ") : "",
           verified: Boolean(g.verified),
           active: Boolean(g.active),
+          registryId: g.registry_id,
+          registryStatus: g.registry_status,
         })),
       };
     } catch (err) {

@@ -4,7 +4,12 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { queryParams, withSqlTransaction } from "@hos-v2/db";
 import { issueDeskToken } from "../platform/desk-token.js";
+
+const E2E_PLATFORM_EMAIL = "e2e-platform@hotelos.invalid";
+/** Registry fixtures created by Playwright carry this display-name prefix. */
+export const E2E_REGISTRY_PREFIX = "E2E-REG-";
 
 const DEMO_STAFF = {
   karma: {
@@ -123,5 +128,84 @@ export function registerAuthE2eDemoRoutes(app: FastifyInstance): void {
       },
       property,
     };
+  });
+
+  app.post("/v1/auth/e2e/platform", async (req, reply) => {
+    if (!e2eEnabled()) {
+      return reply.code(404).send({ ok: false, error: "Not found" });
+    }
+    try {
+      const rows = await queryParams<{ id: string; display_name: string }>(
+        `INSERT INTO v2.platform_staff (email, display_name, role, active)
+         VALUES ($1, 'E2E Platform', 'super_admin', true)
+         ON CONFLICT (email) DO UPDATE SET active = true, role = 'super_admin'
+         RETURNING id::text, display_name`,
+        [E2E_PLATFORM_EMAIL],
+      );
+      const staff = rows[0];
+      if (!staff) return reply.code(500).send({ ok: false, error: "E2E platform staff upsert failed" });
+      const token = issueDeskToken({
+        sub: staff.id,
+        role: "super_admin",
+        propertyId: "00000000-0000-0000-0000-000000000000",
+        staffName: staff.display_name,
+        deskRole: "platform_admin",
+        homeRoute: "/superadmin",
+      });
+      return { ok: true, token, staff: { id: staff.id, email: E2E_PLATFORM_EMAIL, displayName: staff.display_name } };
+    } catch (err) {
+      req.log.error({ err }, "[e2e/platform] failed");
+      return reply.code(500).send({ ok: false, error: err instanceof Error ? err.message : "E2E platform failed" });
+    }
+  });
+
+  /** Removes only Playwright registry fixtures for the e2e property and parks the e2e platform account. */
+  app.post("/v1/auth/e2e/registry-cleanup", async (req, reply) => {
+    if (!e2eEnabled()) {
+      return reply.code(404).send({ ok: false, error: "Not found" });
+    }
+    const property = demoProperty();
+    try {
+      const removed = await withSqlTransaction(async (tx) => {
+        const ids = (
+          await tx<{ id: string }>(
+            `SELECT id::text FROM v2.registry_profiles
+             WHERE display_name LIKE $1 AND submitted_by_property_id = $2::uuid
+               AND created_at > now() - interval '1 day'
+             FOR UPDATE`,
+            [`${E2E_REGISTRY_PREFIX}%`, property.id],
+          )
+        ).map((r) => r.id);
+        if (ids.length) {
+          const like = `${E2E_REGISTRY_PREFIX}%`;
+          await tx(
+            `DELETE FROM v2.tour_guides WHERE property_id = $1::uuid AND registry_id = ANY($2::uuid[]) AND full_name LIKE $3`,
+            [property.id, ids, like],
+          );
+          await tx(
+            `DELETE FROM v2.agents WHERE property_id = $1::uuid AND registry_id = ANY($2::uuid[]) AND name LIKE $3
+               AND NOT EXISTS (SELECT 1 FROM v2.bookings b WHERE b.agent_id = v2.agents.id)`,
+            [property.id, ids, like],
+          );
+          await tx(`UPDATE v2.tour_guides SET registry_id = NULL WHERE registry_id = ANY($1::uuid[])`, [ids]);
+          await tx(`UPDATE v2.agents SET registry_id = NULL WHERE registry_id = ANY($1::uuid[])`, [ids]);
+          await tx(
+            `UPDATE v2.fleet_vehicles SET registry_id = NULL, driver_registry_id = NULL
+             WHERE registry_id = ANY($1::uuid[]) OR driver_registry_id = ANY($1::uuid[])`,
+            [ids],
+          );
+          await tx(`UPDATE v2.registry_profiles SET photo_file_id = NULL WHERE id = ANY($1::uuid[])`, [ids]);
+          await tx(`DELETE FROM v2.registry_files WHERE profile_id = ANY($1::uuid[])`, [ids]);
+          await tx(`DELETE FROM v2.registry_events WHERE profile_id = ANY($1::uuid[])`, [ids]);
+          await tx(`DELETE FROM v2.registry_profiles WHERE id = ANY($1::uuid[])`, [ids]);
+        }
+        await tx(`UPDATE v2.platform_staff SET active = false WHERE email = $1`, [E2E_PLATFORM_EMAIL]);
+        return ids.length;
+      });
+      return { ok: true, removed };
+    } catch (err) {
+      req.log.error({ err }, "[e2e/registry-cleanup] failed");
+      return reply.code(500).send({ ok: false, error: err instanceof Error ? err.message : "Cleanup failed" });
+    }
   });
 }

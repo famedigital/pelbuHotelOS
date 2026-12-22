@@ -90,7 +90,7 @@ export function HotelLoginPage() {
           setError(humanizeAuthError(r.error));
           return;
         }
-        // Always stop for hotel selection — default to live Pelbu, never Demo.
+        // Always stop for hotel selection — preselect the server's hotel, never Demo.
         const list = r.properties.length > 0 ? r.properties : [r.property];
         const preferred = preferLiveProperty(list, r.property);
         setProperties(list);

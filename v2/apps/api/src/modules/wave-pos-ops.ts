@@ -135,6 +135,81 @@ registerCommand("pos.sales.list", async (raw, ctx) => {
   return { ok: true, data: { orders: rows } };
 });
 
+/** Settled guest checks for one business date, with lines + tenders (Print Studio F&B pass). */
+registerCommand("pos.settledChecks.list", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      limit: z.number().int().min(1).max(200).default(100),
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("pos", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const orders = await queryParams<{
+    id: string;
+    invoice_no: string | null;
+    table_label: string | null;
+    channel: string | null;
+    settled_at: string | null;
+    net_amount: string | null;
+    sc_amount: string | null;
+    gst_amount: string | null;
+    total_amount: string | null;
+    guest_name: string | null;
+    tenders: string | null;
+  }>(
+    `SELECT o.id::text, o.invoice_no, o.table_label, o.channel, o.settled_at::text,
+            o.net_amount::text, o.sc_amount::text, o.gst_amount::text, o.total_amount::text,
+            g.full_name AS guest_name,
+            (SELECT string_agg(DISTINCT p.tender, ' + ') FROM v2.pos_payments p
+              WHERE p.order_id = o.id AND p.property_id = o.property_id) AS tenders
+       FROM v2.pos_orders o
+       LEFT JOIN v2.bookings b ON b.id = o.booking_id AND b.property_id = o.property_id
+       LEFT JOIN v2.guests g ON g.id = b.guest_id
+      WHERE o.property_id = $1::uuid
+        AND o.status = 'settled'
+        AND o.business_date = $2::date
+      ORDER BY o.settled_at DESC NULLS LAST
+      LIMIT $3`,
+    [input.propertyId, input.businessDate, input.limit],
+  );
+  const ids = orders.map((o) => o.id);
+  const lines =
+    ids.length === 0
+      ? []
+      : await queryParams<{ order_id: string; item_name: string; qty: string; net_unit: string }>(
+          `SELECT order_id::text, item_name, qty::text, net_unit::text
+             FROM v2.pos_order_lines
+            WHERE property_id = $1::uuid AND order_id = ANY($2::uuid[]) AND NOT voided
+            ORDER BY created_at ASC`,
+          [input.propertyId, ids],
+        );
+  const num = (v: string | null) => Number(v ?? 0) || 0;
+  return {
+    ok: true,
+    data: {
+      checks: orders.map((o) => ({
+        id: o.id,
+        billNo: o.invoice_no ?? "",
+        tableLabel: o.table_label ?? "",
+        channel: o.channel ?? "",
+        settledAt: o.settled_at,
+        guestName: o.guest_name,
+        tenders: o.tenders ?? "",
+        net: num(o.net_amount),
+        sc: num(o.sc_amount),
+        bst: num(o.gst_amount),
+        total: num(o.total_amount),
+        lines: lines
+          .filter((l) => l.order_id === o.id)
+          .map((l) => ({ name: l.item_name, qty: Number(l.qty) || 0, netUnit: Number(l.net_unit) || 0 })),
+      })),
+    },
+  };
+});
+
 /* ── Inventory SKUs & Append-Only Stock Movements ────────────────────────── */
 
 registerCommand("inventory.skus.list", async (raw, ctx) => {

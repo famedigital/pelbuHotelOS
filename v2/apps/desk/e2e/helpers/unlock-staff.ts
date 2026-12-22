@@ -123,6 +123,18 @@ function issueDeskToken(input: {
   return `${body}.${sig}`;
 }
 
+/** GM desk JWT for one explicitly named property (throwaway e2e tenants only). */
+export function mintGmTokenFor(propertyId: string): string {
+  const preset = STAFF_PRESETS.ugyen;
+  return issueDeskToken({
+    staffId: preset.staffId,
+    fullName: preset.fullName,
+    deskRole: preset.deskRole,
+    propertyId,
+    homeRoute: preset.homeRoute,
+  });
+}
+
 async function resolveE2eProperty(request: APIRequestContext): Promise<DeskProperty> {
   try {
     const res = await request.get(`${API}/v1/auth/hotels`);

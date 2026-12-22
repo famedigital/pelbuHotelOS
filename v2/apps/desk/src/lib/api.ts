@@ -6,9 +6,11 @@ import { consumePosTabHandoff } from "./open-pos-till";
  * Empty string = same-origin (production nginx proxies /v1 + /health).
  * Unset in local Vite → localhost API. Explicit VITE_API_URL overrides.
  */
+const VITE_API_URL: string | undefined = import.meta.env?.VITE_API_URL;
+
 export const API_BASE =
-  import.meta.env.VITE_API_URL !== undefined
-    ? String(import.meta.env.VITE_API_URL).replace(/\/$/, "")
+  VITE_API_URL !== undefined
+    ? String(VITE_API_URL).replace(/\/$/, "")
     : "http://127.0.0.1:4200";
 
 /** Absolute URL for fetch / EventSource when API_BASE may be same-origin "". */

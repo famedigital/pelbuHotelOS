@@ -27,7 +27,22 @@ import {
   type GroupMeta,
   type Stay,
 } from "../lib/front-office-store";
-import { useFnbStore } from "../lib/fnb-store";
+import { runCommandRaw, sessionPropertyId } from "../lib/api";
+
+type SettledCheck = {
+  id: string;
+  billNo: string;
+  tableLabel: string;
+  channel: string;
+  settledAt: string | null;
+  guestName: string | null;
+  tenders: string;
+  net: number;
+  sc: number;
+  bst: number;
+  total: number;
+  lines: { name: string; qty: number; netUnit: number }[];
+};
 import { useFiscalStore } from "../lib/fiscal-store";
 import { useOpsStore } from "../lib/ops-store";
 import { useSettingsStore } from "../lib/settings-store";
@@ -317,11 +332,35 @@ export function DepartmentPrintModal({
 
   const hotelName = useSettingsStore((s) => s.hotelName);
   const dzongkhag = useSettingsStore((s) => s.dzongkhag);
+  const hotelAddress = useSettingsStore((s) => s.address);
+  const hotelPhone = useSettingsStore((s) => s.phone);
+  const hotelTpn = useSettingsStore((s) => s.tpn);
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const stays = useFrontOfficeStore((s) => s.stays);
   const rooms = useFrontOfficeStore((s) => s.rooms);
   const groupMeta = useFrontOfficeStore((s) => s.groupMeta);
-  const orders = useFnbStore((s) => s.orders);
+  const [orders, setOrders] = useState<SettledCheck[]>([]);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || pass !== "fb" || !businessDate) return;
+    let cancelled = false;
+    void runCommandRaw<{ checks: SettledCheck[] }>("pos.settledChecks.list", {
+      propertyId: sessionPropertyId(),
+      businessDate,
+    }).then((res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        console.error("[print] settled checks load failed", res.error);
+        setOrdersError(res.error);
+        return;
+      }
+      setOrdersError(null);
+      setOrders(res.data.checks);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, pass, businessDate]);
   const tillBalance = useFiscalStore((s) => s.tillBalance);
   const purchases = useFiscalStore((s) => s.purchases);
   const maids = useOpsStore((s) => s.maids);
@@ -670,7 +709,7 @@ export function DepartmentPrintModal({
             className="hos-input !rounded-[10px] !py-2 !text-[12.5px]"
           >
             {orders.length === 0 ? (
-              <option value="">No settled tickets</option>
+              <option value="">{ordersError ? "Could not load checks" : "No settled checks today"}</option>
             ) : (
               orders.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -1212,8 +1251,14 @@ export function DepartmentPrintModal({
                   {hotelName}
                 </h1>
                 <p className="m-0 mt-0.5 text-xs font-semibold">
+                  {hotelAddress ? `${hotelAddress} · ` : ""}
                   {dzongkhag} Dzongkhag · Kingdom of Bhutan
                 </p>
+                {hotelPhone || hotelTpn ? (
+                  <p className="m-0 mt-0.5 text-[11px]">
+                    {[hotelPhone, hotelTpn ? `TPN ${hotelTpn}` : ""].filter(Boolean).join(" · ")}
+                  </p>
+                ) : null}
                 <p className="m-0 mt-1 text-[11px] font-bold uppercase tracking-wide">
                   {PASSES.find((p) => p.id === pass)?.label}
                 </p>
@@ -1433,8 +1478,8 @@ export function DepartmentPrintModal({
                       <p className="m-0 mt-2 text-[11px]">
                         {fbOrder.billNo || fbOrder.id.slice(0, 8)} ·{" "}
                         {fbOrder.tableLabel || "Walk-up"}
-                        {fbOrder.roomNumber ? ` · Rm ${fbOrder.roomNumber}` : ""}
                         {fbOrder.guestName ? ` · ${fbOrder.guestName}` : ""}
+                        {fbOrder.tenders ? ` · ${fbOrder.tenders}` : ""}
                       </p>
                       {fbOrder.lines.length > 0 ? (
                         <table className="mt-2">

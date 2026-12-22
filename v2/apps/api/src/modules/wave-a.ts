@@ -13,6 +13,13 @@ import {
   idempotencyKeySchema,
 } from "../platform/command.js";
 import { store } from "../platform/memory-store.js";
+import {
+  hhmm,
+  propertyProfilePatchSchema,
+  syncPropertyFromDb,
+  updatePropertyProfile,
+  type PropertyProfile,
+} from "../platform/property-sync.js";
 import { registerCommand } from "./registry.js";
 
 function datesInclusive(from: string, to: string): string[] {
@@ -42,18 +49,23 @@ registerCommand("settings.upsertRoomType", async (raw, ctx) => {
   if (denied) return denied;
 
   store.ensureDemoProperty(input.propertyId);
-  const existing = store.roomTypes.find(
-    (r) => r.propertyId === input.propertyId && r.code === input.code,
-  );
-  /* Prefer idempotencyKey as stable id so desk ROOM_TYPE_IDS stay aligned. */
-  const fromKey =
-    typeof input.idempotencyKey === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      input.idempotencyKey,
-    )
-      ? input.idempotencyKey
-      : null;
-  const id = existing?.id ?? fromKey ?? crypto.randomUUID();
+  const db = getDb();
+  let id: string;
+  if (db) {
+    /* Postgres owns the id — keyed by (property_id, code), never a client-supplied UUID. */
+    const persisted = await upsertRoomTypePersist(db, {
+      propertyId: input.propertyId,
+      code: input.code,
+      name: input.name,
+      baseOccupancy: input.baseOccupancy,
+    });
+    if (!persisted.ok) return { ok: false, error: persisted.error, code: "PERSIST" };
+    id = persisted.id;
+  } else {
+    id =
+      store.roomTypes.find((r) => r.propertyId === input.propertyId && r.code === input.code)?.id ??
+      crypto.randomUUID();
+  }
   const row = {
     id,
     propertyId: input.propertyId,
@@ -61,22 +73,9 @@ registerCommand("settings.upsertRoomType", async (raw, ctx) => {
     name: input.name,
     baseOccupancy: input.baseOccupancy,
   };
-  if (existing) {
-    Object.assign(existing, row);
-  } else {
-    store.roomTypes.push(row);
-  }
-
-  const db = getDb();
-  if (db) {
-    const persisted = await upsertRoomTypePersist(db, row);
-    if (!persisted.ok) {
-      if (!existing) {
-        store.roomTypes = store.roomTypes.filter((t) => t.id !== id);
-      }
-      return { ok: false, error: persisted.error, code: "PERSIST" };
-    }
-  }
+  const existing = store.roomTypes.find((t) => t.id === id && t.propertyId === input.propertyId);
+  if (existing) Object.assign(existing, row);
+  else store.roomTypes.push(row);
 
   ctx.audit({
     action: "settings.upsertRoomType",
@@ -100,8 +99,6 @@ registerCommand("settings.createRoom", async (raw, ctx) => {
       roomTypeId: z.string().uuid(),
       number: z.string().min(1),
       floor: z.string().optional(),
-      /** Deterministic id for desk↔API room mapping (optional). */
-      id: z.string().uuid().optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -121,38 +118,29 @@ registerCommand("settings.createRoom", async (raw, ctx) => {
   if (dup) {
     return { ok: true, data: dup };
   }
-  if (input.id) {
-    const byId = store.rooms.find(
-      (r) => r.id === input.id && r.propertyId === input.propertyId,
-    );
-    if (byId) return { ok: true, data: byId };
-  }
 
   const row = {
-    id: input.id ?? crypto.randomUUID(),
+    id: crypto.randomUUID() as string,
     propertyId: input.propertyId,
     roomTypeId: input.roomTypeId,
     number: input.number,
     floor: input.floor ?? null,
     hkStatus: "clean",
   };
-  store.rooms.push(row);
 
   const db = getDb();
   if (db) {
     const persisted = await createRoomPersist(db, {
-      id: row.id,
       propertyId: row.propertyId,
       roomTypeId: row.roomTypeId,
       number: row.number,
       floor: row.floor,
       hkStatus: row.hkStatus,
     });
-    if (!persisted.ok) {
-      store.rooms = store.rooms.filter((r) => r.id !== row.id);
-      return { ok: false, error: persisted.error, code: "PERSIST" };
-    }
+    if (!persisted.ok) return { ok: false, error: persisted.error, code: "PERSIST" };
+    row.id = persisted.id;
   }
+  store.rooms.push(row);
 
   ctx.audit({
     action: "settings.createRoom",
@@ -171,8 +159,9 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
       scRate: z.number().min(0).max(1).optional(),
       gstRate: z.number().min(0).max(1).optional(),
       gstEnabled: z.boolean().optional(),
-      checkInTime: z.string().optional(),
-      checkOutTime: z.string().optional(),
+      checkInTime: hhmm.optional(),
+      checkOutTime: hhmm.optional(),
+      profile: propertyProfilePatchSchema.optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -190,6 +179,7 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
   if (input.checkOutTime !== undefined) p.checkOutTime = input.checkOutTime;
 
   const db = getDb();
+  let profile: PropertyProfile | null = null;
   if (db) {
     try {
       await queryParams(
@@ -198,13 +188,20 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
              sc_rate = $3,
              gst_rate = $4,
              gst_enabled = $5,
+             check_in_time = $6,
+             check_out_time = $7,
              updated_at = now()
          WHERE id = $1::uuid`,
-        [p.id, p.name, p.scRate, p.gstRate, p.gstEnabled],
+        [p.id, p.name, p.scRate, p.gstRate, p.gstEnabled, p.checkInTime, p.checkOutTime],
       );
+      if (input.profile) {
+        await updatePropertyProfile(queryParams, p.id, input.profile);
+      }
+      profile = (await syncPropertyFromDb(p.id))?.profile ?? null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { ok: false, error: `PROPERTY_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
+      console.error("[settings.updateProperty] persist failed", { propertyId: p.id, err: msg });
+      return { ok: false, error: "PROPERTY_PERSIST_FAILED", code: "PERSIST" };
     }
   }
 
@@ -212,7 +209,7 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
     action: "settings.updateProperty",
     entityType: "property",
     entityId: p.id,
-    after: p,
+    after: { ...p, profile },
   });
   if (input.scRate !== undefined || input.gstRate !== undefined || input.gstEnabled !== undefined) {
     ctx.emit({
@@ -222,7 +219,7 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
       payload: { scRate: p.scRate, gstRate: p.gstRate, gstEnabled: p.gstEnabled },
     });
   }
-  return { ok: true, data: p };
+  return { ok: true, data: { ...p, profile } };
 });
 
 registerCommand("hr.createStaff", async (raw, ctx) => {

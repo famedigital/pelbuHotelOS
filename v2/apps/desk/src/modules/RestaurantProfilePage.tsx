@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button, EmptyState, GlassPanel, ModuleFrame } from "@hos-v2/ui";
 import { runCommandRaw, sessionPropertyId } from "../lib/api";
 import { readDeskProperty } from "../lib/desk-session";
+import "../styles/hospitality.css";
 
 type OutletRow = {
   id: string;
@@ -48,6 +49,13 @@ export function RestaurantProfilePage() {
   const [form, setForm] = useState({
     ...emptyForm,
     name: property?.name ? `${property.name} Restaurant` : "",
+  });
+  const [emvStatic, setEmvStatic] = useState(() => {
+    try {
+      return localStorage.getItem("hos-emv-static") || "";
+    } catch {
+      return "";
+    }
   });
 
   const load = useCallback(() => {
@@ -226,6 +234,25 @@ export function RestaurantProfilePage() {
               <option value="gst_inclusive">GST inclusive</option>
               <option value="exempt">Exempt</option>
             </select>
+          </label>
+          <label className="grid gap-1 text-[11px] text-[var(--hos-ink-3)]">
+            mBoB / mPAY Static EMV QR (for live dynamic QR on /pos &amp; /pos/display)
+            <textarea
+              rows={2}
+              value={emvStatic}
+              placeholder="000201010211..."
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                setEmvStatic(v);
+                try {
+                  if (v) localStorage.setItem("hos-emv-static", v);
+                  else localStorage.removeItem("hos-emv-static");
+                } catch {
+                  /* ignore */
+                }
+              }}
+              className="rounded-none border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 font-mono text-[11px] text-[var(--hos-ink)]"
+            />
           </label>
           <Button disabled={pending} onClick={save}>
             Save profile

@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useState, useTransition } from "react";
+import { Link } from "react-router-dom";
 import { Badge, Button, GlassPanel, KpiCard, ModuleFrame } from "@hos-v2/ui";
 import { useExtrasStore } from "../lib/extras-store";
 
@@ -25,6 +26,11 @@ export function InnoraAiPage() {
     <ModuleFrame
       title="Innora AI"
       description="Local front-office query helper · cloud LLM proxy coming soon"
+      actions={
+        <Button size="sm" variant="secondary" asChild>
+          <Link to="/training">FO &amp; Reservations Training</Link>
+        </Button>
+      }
     >
       <div className="flex flex-col gap-4">
         <div>

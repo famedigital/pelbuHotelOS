@@ -22,7 +22,6 @@ import {
 } from "lucide-react";
 import { RatesMobileView } from "./mobile/RatesMobileView";
 import { apiGet, newIdempotencyKey, runCommand, sessionPropertyId } from "../lib/api";
-import { ROOM_TYPE_IDS } from "../lib/fo-remote";
 import {
   formatNu,
   ymd,
@@ -30,7 +29,6 @@ import {
   useFrontOfficeStore,
 } from "../lib/front-office-store";
 import {
-  TYPES,
   cellBandNet,
   cellsForCard,
   useCommercialStore,
@@ -47,6 +45,7 @@ import {
 } from "../lib/rate-sheet-share";
 import { RateSheetPrintOverlay } from "./RateSheetPrintOverlay";
 import { RateSheetShareModal } from "./RateSheetShareModal";
+import { RateCardMealCosts } from "./RateCardMealCosts";
 
 const KIND_EDGE: Record<RateCardKind, string> = {
   public: "var(--hos-primary)",
@@ -134,6 +133,13 @@ export function RatesPage() {
   const createRateCard = useCommercialStore((s) => s.createRateCard);
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
   const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
+  const setMealCosts = useCommercialStore((s) => s.setMealCosts);
+  const roomTypes = useCommercialStore((s) => s.roomTypes);
+  const cardsLoaded = useCommercialStore((s) => s.cardsLoaded);
+  const cardsError = useCommercialStore((s) => s.cardsError);
+  const propertyMealRates = useCommercialStore((s) => s.propertyMealRates);
+  const [savingCard, setSavingCard] = useState(false);
+  const [newAgentId, setNewAgentId] = useState("");
   const quoteDisplay = useCommercialStore((s) => s.quoteDisplay);
   const shownFromNet = useCommercialStore((s) => s.shownFromNet);
   const netFromShown = useCommercialStore((s) => s.netFromShown);
@@ -225,8 +231,7 @@ export function RatesPage() {
     const toDate = addDays(fromDate, 14);
     let failed = 0;
     for (const cell of visible) {
-      const roomTypeId = ROOM_TYPE_IDS[cell.typeCode as RoomTypeCode];
-      if (!roomTypeId) continue;
+      const roomTypeId = cell.roomTypeId;
       const pub = await runCommand("rates.publishRange", {
         ratePlanId,
         roomTypeId,
@@ -278,7 +283,7 @@ export function RatesPage() {
 
   const avgNet =
     visible.reduce((s, c) => s + cellBandNet(c, "double"), 0) /
-    Math.max(1, TYPES.length);
+    Math.max(1, roomTypes.length);
   const sample = quoteDisplay(Math.round(avgNet || 0));
 
   const assignedAgents = agents.filter((a) => a.rateCardId === selected?.id);
@@ -294,26 +299,39 @@ export function RatesPage() {
     confidential: selected?.kind === "mou",
   });
 
-  const submitNew = () => {
-    const res = createRateCard({
+  const agentKind = newKind === "agent" || newKind === "mou";
+  const submitNew = async () => {
+    if (savingCard) return;
+    setSavingCard(true);
+    const res = await createRateCard({
       code: newCode,
       name: newName,
       kind: newKind,
-      cloneFromId: cloneFrom || undefined,
+      cloneFromId: cloneFrom || selected?.id || undefined,
+      agentId: agentKind && newAgentId ? newAgentId : null,
     });
+    setSavingCard(false);
     if (!res.ok) {
-      toast.error(res.error);
+      toast.error("Rate card not saved", { description: res.error });
       return;
     }
-    toast.success("Rate card created", {
-      description:
-        newKind === "agent" || newKind === "mou"
-          ? `${newName || newCode} · Assign this card to an agent for Fast Book MoU pickup`
+    const linked = agentKind ? agents.find((a) => a.id === newAgentId) : undefined;
+    toast.success("Rate card saved", {
+      description: linked
+        ? `${newName || newCode} · linked to ${linked.name}`
+        : agentKind
+          ? `${newName || newCode} · use Assign to link agents`
           : newName || newCode,
     });
     setShowNew(false);
     setNewCode("");
     setNewName("");
+    setNewAgentId("");
+  };
+
+  const saveRate = async (cardId: string, typeCode: RoomTypeCode, band: OccupancyBand, net: number) => {
+    const res = await setOccupancyRate(cardId, typeCode, band, net);
+    if (!res.ok) toast.error("Rate not saved", { description: res.error });
   };
 
   if (isPhone) return <RatesMobileView />;
@@ -401,6 +419,26 @@ export function RatesPage() {
       }
     >
       <div className="flex flex-col gap-3">
+      {cardsError ? (
+        <GlassPanel className="p-3 text-[12px] text-[var(--hos-ruby,#EF4444)]">
+          Rate cards could not load: {cardsError}
+        </GlassPanel>
+      ) : !cardsLoaded ? (
+        <GlassPanel className="p-3 text-[12px] text-[var(--hos-ink-3)]">Loading rate cards…</GlassPanel>
+      ) : rateCards.length === 0 || roomTypes.length === 0 ? (
+        <GlassPanel className="flex flex-wrap items-center justify-between gap-2 p-3 text-[12px] text-[var(--hos-ink-2)]">
+          <span>
+            {roomTypes.length === 0
+              ? "No room types yet — run the hotel setup wizard to create rooms and the PUBLIC card."
+              : "No rate cards yet — create the PUBLIC card with New card."}
+          </span>
+          {propertyMealRates.map > 0 ? (
+            <span className="text-[11px] text-[var(--hos-ink-3)]">
+              Hotel MAP per guest {formatNu(propertyMealRates.map)}
+            </span>
+          ) : null}
+        </GlassPanel>
+      ) : null}
       {showNew ? (
         <GlassPanel className="grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex flex-col gap-1 text-[11px]">
@@ -449,9 +487,38 @@ export function RatesPage() {
               ))}
             </select>
           </label>
+          {agentKind ? (
+            <label className="flex flex-col gap-1 text-[11px] sm:col-span-2">
+              <span className="uppercase text-[var(--hos-ink-3)]">Link to agent</span>
+              <select
+                value={newAgentId}
+                onChange={(e) => setNewAgentId(e.target.value)}
+                className="hos-input rounded-xl px-3 py-2 text-xs"
+              >
+                <option value="">Link later (Assign)</option>
+                {agents
+                  .filter((a) => a.active)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} · {a.name}
+                    </option>
+                  ))}
+              </select>
+              {agents.length === 0 ? (
+                <span className="text-[10px] text-[var(--hos-ink-3)]">
+                  No agents yet — add them under Agents first.
+                </span>
+              ) : null}
+            </label>
+          ) : null}
           <div className="sm:col-span-2 lg:col-span-4">
-            <Button size="sm" className="hos-btn-ink !rounded-xl" onClick={submitNew}>
-              Create card
+            <Button
+              size="sm"
+              className="hos-btn-ink !rounded-xl"
+              disabled={savingCard}
+              onClick={() => void submitNew()}
+            >
+              {savingCard ? "Saving…" : "Create card"}
             </Button>
           </div>
         </GlassPanel>
@@ -665,9 +732,10 @@ export function RatesPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => {
-                    const res = archiveRateCard(selected.id);
-                    if (!res.ok) toast.error(res.error);
-                    else toast.success("Rate card archived");
+                    void archiveRateCard(selected.id).then((res) => {
+                      if (!res.ok) toast.error("Archive failed", { description: res.error });
+                      else toast.success("Rate card archived — linked agents moved to PUBLIC");
+                    });
                   }}
                 >
                   Archive
@@ -675,6 +743,8 @@ export function RatesPage() {
               ) : null}
             </div>
           ) : null}
+
+          {selected ? <RateCardMealCosts card={selected} /> : null}
 
           {assignOpen && selected ? (
             <GlassPanel className="flex flex-wrap gap-2 p-3">
@@ -687,19 +757,10 @@ export function RatesPage() {
                       key={a.id}
                       type="button"
                       onClick={() => {
-                        if (on) {
-                          const pub =
-                            activeCards.find((c) => c.code === "PUBLIC")?.id ??
-                            activeCards[0]?.id;
-                          if (!pub) return;
-                          const res = assignAgentRateCard(a.id, pub);
-                          if (!res.ok) toast.error(res.error);
-                          else toast.success(`${a.code} → PUBLIC`);
-                          return;
-                        }
-                        const res = assignAgentRateCard(a.id, selected.id);
-                        if (!res.ok) toast.error(res.error);
-                        else toast.success(`${a.code} → ${selected.code}`);
+                        void assignAgentRateCard(a.id, on ? null : selected.id).then((res) => {
+                          if (!res.ok) toast.error("Assign failed", { description: res.error });
+                          else toast.success(on ? `${a.code} → PUBLIC` : `${a.code} → ${selected.code}`);
+                        });
                       }}
                       className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${
                         on
@@ -774,7 +835,7 @@ export function RatesPage() {
                 </tr>
               </thead>
               <tbody>
-                {TYPES.map((t, rowIdx) => {
+                {roomTypes.map((t, rowIdx) => {
                   const cell = visible.find((c) => c.typeCode === t.code);
                   const doubleSell = quoteDisplay(
                     cell ? cellBandNet(cell, "double") : 0,
@@ -812,7 +873,12 @@ export function RatesPage() {
                               inputMode="numeric"
                               aria-label={`${t.code} ${b.label}`}
                               value={editing ? draft : String(display)}
-                              disabled={!selected}
+                              disabled={!selected || mealPlan !== "EP"}
+                              title={
+                                mealPlan !== "EP"
+                                  ? "Room rate + this card's meal costs — edit room rates on EP"
+                                  : undefined
+                              }
                               onChange={(e) => {
                                 const raw = e.target.value.replace(/[^\d.]/g, "");
                                 setEditDrafts((d) => ({ ...d, [key]: raw }));
@@ -829,7 +895,7 @@ export function RatesPage() {
                                   });
                                   return;
                                 }
-                                setOccupancyRate(
+                                void saveRate(
                                   selected.id,
                                   t.code,
                                   b.id,

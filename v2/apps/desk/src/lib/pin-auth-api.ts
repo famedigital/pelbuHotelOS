@@ -113,11 +113,7 @@ export function preferLiveProperty(list: AuthProperty[], hinted?: AuthProperty |
     const hit = pool.find((p) => p.id === hintId);
     if (hit && hit.slug !== "demo-hotel" && hit.id !== DEV_PROPERTY_ID) return hit;
   }
-  return (
-    pool.find((p) => p.slug === "pelbu-olakha") ||
-    pool.find((p) => /pelbu/i.test(p.slug) || /pelbu/i.test(p.name)) ||
-    pool[0]!
-  );
+  return [...pool].sort((a, b) => a.name.localeCompare(b.name))[0]!;
 }
 
 export type AuthProperty = {

@@ -1,0 +1,46 @@
+/* Restaurant Counter (GoKora HospitalityTouchTill) tokens — scoped to .pos-hosp only. */
+.pos-hosp {
+  --canvas-bg: #f8fafd;
+  --glass-bg: rgba(255, 255, 255, 0.82);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.95);
+  --input-bg: rgba(255, 255, 255, 0.92);
+  --jewel-pine: #0a7a6e;
+  --jewel-saffron: #c47d08;
+  --jewel-coral: #e11d48;
+  color: #0f172a;
+  font-family: Figtree, Roboto, "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.pos-hosp .font-display {
+  font-family: "Bricolage Grotesque", Figtree, ui-sans-serif, system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pos-hosp {
+    --canvas-bg: #000000;
+    --glass-bg: #1c1c1e;
+    --glass-bg-elevated: #2c2c2e;
+    --input-bg: #1c1c1e;
+    --jewel-pine: #64d2ff;
+    --jewel-saffron: #ffd60a;
+    --jewel-coral: #ff453a;
+    color: #f8fafc;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .pos-hosp {
+    --glass-bg: #ffffff;
+    --glass-bg-elevated: #ffffff;
+    --input-bg: #ffffff;
+    --jewel-pine: #0f766e;
+    --jewel-saffron: #b45309;
+    --jewel-coral: #b91c1c;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pos-hosp .animate-pulse {
+    animation: none;
+  }
+}

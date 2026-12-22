@@ -49,7 +49,7 @@ const COMMANDS: Record<string, string[]> = {
   housekeeping: ["housekeeping.setStatus"],
   laundry: ["laundry.deliver"],
   agents: ["agents.create", "agents.creditHold", "agents.decideChangeRequest"],
-  registry: ["registry.upsertGuide"],
+  registry: ["registry.submit", "registry.adopt", "registry.upsertGuide"],
   channel: ["channel.acceptBooking"],
   purchases: ["purchases.receiveGrn", "purchases.approveBill"],
   "staff-portal": ["staff_portal.clockIn"],

@@ -35,6 +35,7 @@ import {
 import { escapePrintHtml, printHtmlDocument } from "../lib/print-html";
 import { PaidUnpaidBar } from "./PaidUnpaidBar";
 import { AgentPrintPackOverlay } from "./AgentPrintPackOverlay";
+import { AgentReceiptPanel } from "./AgentReceiptPanel";
 
 type DossierTab = "bookings" | "unpaid" | "statement" | "more";
 
@@ -60,8 +61,6 @@ export function AgentsPage() {
   const rateCards = useCommercialStore((s) => s.rateCards);
   const season = useCommercialStore((s) => s.season);
   const mealPlan = useCommercialStore((s) => s.mealPlan);
-  const recordPayment = useCommercialStore((s) => s.recordPayment);
-  const allocateWireBatch = useCommercialStore((s) => s.allocateWireBatch);
   const changeRequests = usePartnerPortalStore((s) => s.changeRequests);
   const deskReviewChange = usePartnerPortalStore((s) => s.deskReviewChange);
   const depositSlips = usePartnerPortalStore((s) => s.depositSlips);
@@ -83,10 +82,6 @@ export function AgentsPage() {
   const [dossierTab, setDossierTab] = useState<DossierTab>("bookings");
   const [statementOpen, setStatementOpen] = useState(false);
   const [statementAgentId, setStatementAgentId] = useState<string | null>(null);
-  const [wireAmt, setWireAmt] = useState(50000);
-  const [wireRef, setWireRef] = useState("");
-  const [payAmt, setPayAmt] = useState(25000);
-
   const bd = businessDate || new Date().toISOString().slice(0, 10);
 
   const depositAwaitingByAgent = useMemo(() => {
@@ -304,6 +299,7 @@ export function AgentsPage() {
         <td className="px-3 py-2.5">
           <button
             type="button"
+            data-testid="agent-open-dossier"
             className="flex flex-col text-left"
             onClick={() => openDossier(row.agentId)}
           >
@@ -574,6 +570,7 @@ export function AgentsPage() {
                     <div className="hos-cell flex flex-col gap-2 rounded-xl border border-[var(--hos-line)] p-3">
                       <button
                         type="button"
+                        data-testid="agent-open-dossier"
                         className="text-left"
                         onClick={() => openDossier(row.agentId)}
                       >
@@ -800,63 +797,7 @@ export function AgentsPage() {
                       <Link to="/rates">Open Rates</Link>
                     </Button>
                   </div>
-                  <div className="rounded-xl border border-[var(--hos-line)] p-3">
-                    <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                      Record payment
-                    </div>
-                    <div className="mt-2 flex gap-2">
-                      <input
-                        type="number"
-                        value={payAmt}
-                        onChange={(e) => setPayAmt(Number(e.target.value) || 0)}
-                        className="w-28 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-                      />
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          void recordPayment(selectedAgent.id, payAmt).then((res) => {
-                            if (!res.ok) toast.error(res.error);
-                            else toast.success(`Recorded ${formatNu(payAmt)}`);
-                          });
-                        }}
-                      >
-                        Post
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-[var(--hos-line)] p-3">
-                    <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                      Batch wire (accountant)
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <input
-                        type="number"
-                        value={wireAmt}
-                        onChange={(e) => setWireAmt(Number(e.target.value) || 0)}
-                        className="w-28 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-                      />
-                      <input
-                        value={wireRef}
-                        onChange={(e) => setWireRef(e.target.value)}
-                        placeholder="Bank ref"
-                        className="min-w-[120px] flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-                      />
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          const res = allocateWireBatch([selectedAgent.id], wireAmt);
-                          if (!res.ok) toast.error(res.error);
-                          else
-                            toast.success(`Wire ${formatNu(res.applied)}`, {
-                              description: wireRef || undefined,
-                            });
-                        }}
-                      >
-                        Apply wire
-                      </Button>
-                    </div>
-                  </div>
+                  <AgentReceiptPanel agentId={selectedAgent.id} agentCode={selectedAgent.code} />
                   <div className="rounded-xl border border-[var(--hos-line)] p-3">
                     <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
                       Partner change requests
