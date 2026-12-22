@@ -11,7 +11,7 @@
  * All queries are parameterized ($1, $2, ...) and strictly scoped by property_id.
  */
 import { queryParams, requireDb } from "@hos-v2/db";
-import { permission } from "@hos-v2/domain";
+import { permission, sellQtyInBaseUnit, type BarSellSize } from "@hos-v2/domain";
 import { z } from "zod";
 import { assertPermission, assertProperty, idempotencyKeySchema } from "../platform/command.js";
 import { registerCommand } from "./registry.js";
@@ -334,6 +334,131 @@ registerCommand("inventory.move", async (raw, ctx) => {
     ok: true,
     data: { movementId: rows[0]?.movement_id, onHandQty: Number(rows[0]?.on_hand_qty ?? 0) },
   };
+});
+
+export type SoldLineInput = {
+  lineId: string;
+  menuItemId: string;
+  qty: number;
+};
+
+/**
+ * Shared idempotent stock depletion helper for settled POS items (`pos.items_sold`).
+ * Resolves `v2.menu_items.inventory_sku_code` + `sell_size` and posts `sale` movements
+ * keyed by `pos_sale:<orderId>:<lineId>` so replays never double-deplete.
+ */
+export async function depleteStockForSoldLines(input: {
+  propertyId: string;
+  orderId: string;
+  lines: SoldLineInput[];
+  staffId?: string | null;
+}): Promise<Array<{ lineId: string; skuCode: string; qtyDelta: number; idempotent: boolean }>> {
+  if (!requireDb().ok || input.lines.length === 0) return [];
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const menuIds = [...new Set(input.lines.map((l) => l.menuItemId).filter((id) => uuidRegex.test(id)))];
+  if (menuIds.length === 0) return [];
+
+  const staffId = input.staffId && uuidRegex.test(input.staffId) ? input.staffId : null;
+  const links = await queryParams<{
+    menu_item_id: string;
+    sell_size: string | null;
+    sku_id: string;
+    sku_code: string;
+    pour_ml: string | number | null;
+  }>(
+    `SELECT m.id::text AS menu_item_id, m.sell_size,
+            s.id::text AS sku_id, s.code AS sku_code, s.pour_ml
+       FROM v2.menu_items m
+       JOIN v2.inventory_skus s
+         ON s.property_id = m.property_id
+        AND upper(s.code) = upper(m.inventory_sku_code)
+      WHERE m.property_id = $1::uuid
+        AND m.id = ANY($2::uuid[])
+        AND m.inventory_sku_code IS NOT NULL`,
+    [input.propertyId, menuIds],
+  );
+  const byMenu = new Map(links.map((r) => [r.menu_item_id, r]));
+
+  const depleted: Array<{ lineId: string; skuCode: string; qtyDelta: number; idempotent: boolean }> = [];
+  for (const line of input.lines) {
+    const link = byMenu.get(line.menuItemId);
+    if (!link) continue;
+
+    const sellSize: BarSellSize =
+      link.sell_size === "pek" || link.sell_size === "bottle" || link.sell_size === "case"
+        ? link.sell_size
+        : "single";
+    const drained = sellQtyInBaseUnit({
+      sellSize,
+      qty: line.qty,
+      pourMl: link.pour_ml != null ? Number(link.pour_ml) : undefined,
+    });
+    if (!drained.ok || drained.baseQty <= 0) continue;
+
+    const qtyDelta = -Math.abs(drained.baseQty);
+    const idempotencyKey = `pos_sale:${input.orderId}:${line.lineId}`;
+    const moved = await queryParams<{ movement_id: string }>(
+      `WITH ins AS (
+         INSERT INTO v2.stock_movements
+           (property_id, sku_id, kind, qty_delta, note, idempotency_key, created_by_staff_id)
+         VALUES ($1::uuid, $2::uuid, 'sale', $3, $4, $5, $6::uuid)
+         ON CONFLICT (property_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+         RETURNING id, qty_delta
+       )
+       UPDATE v2.inventory_skus s
+       SET on_hand_qty = s.on_hand_qty + ins.qty_delta, updated_at = now()
+       FROM ins
+       WHERE s.id = $2::uuid AND s.property_id = $1::uuid
+       RETURNING ins.id AS movement_id`,
+      [
+        input.propertyId,
+        link.sku_id,
+        qtyDelta,
+        `POS order ${input.orderId} (${link.sku_code})`,
+        idempotencyKey,
+        staffId,
+      ],
+    );
+    depleted.push({
+      lineId: line.lineId,
+      skuCode: link.sku_code,
+      qtyDelta,
+      idempotent: moved.length === 0,
+    });
+  }
+  return depleted;
+}
+
+registerCommand("pos.itemsSold.deplete", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      orderId: z.string().min(1).max(120),
+      lines: z
+        .array(
+          z.object({
+            lineId: z.string().min(1).max(120),
+            menuItemId: z.string().uuid(),
+            qty: z.number().int().min(1).max(999),
+          }),
+        )
+        .min(1)
+        .max(200),
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("pos", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+
+  const depleted = await depleteStockForSoldLines({
+    propertyId: input.propertyId,
+    orderId: input.orderId,
+    lines: input.lines,
+    staffId: ctx.actor.staffId,
+  });
+  return { ok: true, data: { depleted } };
 });
 
 /* ── Print Jobs Queue (FOR UPDATE SKIP LOCKED) ───────────────────────────── */

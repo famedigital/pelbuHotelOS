@@ -1,7 +1,7 @@
 /**
  * Restaurant floor — tables, QR tokens, guest menu (Gokora hospitality parity).
  */
-import { queryRaw, requireDb } from "@hos-v2/db";
+import { queryParams, requireDb } from "@hos-v2/db";
 import { permission } from "@hos-v2/domain";
 import { z } from "zod";
 import {
@@ -14,7 +14,25 @@ import { store } from "../platform/memory-store.js";
 import { registerCommand } from "./registry.js";
 import { guestOrderableIds } from "./wave-hosp-counter.js";
 
-const REST_OUTLET = "10000000-0000-4000-8000-0000000000a1";
+const FALLBACK_OUTLET = "10000000-0000-4000-8000-0000000000a1";
+
+async function outletIdForProperty(propertyId: string): Promise<string> {
+  if (!requireDb().ok) return FALLBACK_OUTLET;
+  try {
+    const rows = await queryParams<{ id: string }>(
+      `SELECT id::text AS id
+       FROM v2.pos_outlets
+       WHERE property_id = $1::uuid AND active = true
+       ORDER BY CASE WHEN outlet_type = 'restaurant' THEN 0 ELSE 1 END, created_at ASC
+       LIMIT 1`,
+      [propertyId],
+    );
+    return rows[0]?.id ?? FALLBACK_OUTLET;
+  } catch (e) {
+    console.error("[dining] outletIdForProperty", e);
+    return FALLBACK_OUTLET;
+  }
+}
 
 const DEFAULT_FLOOR: Array<{ label: string; seats: number; sort: number }> = [
   { label: "Counter", seats: 1, sort: 0 },
@@ -45,10 +63,6 @@ type DiningRow = {
 
 /** In-memory floor when Postgres dining_tables is unavailable. */
 const memTables: DiningRow[] = [];
-
-function sqlLit(v: string): string {
-  return `'${v.replace(/'/g, "''")}'`;
-}
 
 function newQrToken(): string {
   const raw = crypto.randomUUID().replace(/-/g, "");
@@ -89,15 +103,7 @@ async function listFromDb(propertyId: string): Promise<DiningRow[] | null> {
   const dbGate = requireDb();
   if (!dbGate.ok) return null;
   try {
-    const rows = (await queryRaw(
-      `SELECT id::text AS id, property_id::text AS property_id,
-              outlet_id::text AS outlet_id, label, seats, status,
-              qr_token, sort_order, active
-       FROM v2.dining_tables
-       WHERE property_id = ${sqlLit(propertyId)}::uuid
-         AND coalesce(active, true) = true
-       ORDER BY sort_order, label`,
-    )) as Array<{
+    const rows = await queryParams<{
       id: string;
       property_id: string;
       outlet_id: string | null;
@@ -107,7 +113,16 @@ async function listFromDb(propertyId: string): Promise<DiningRow[] | null> {
       qr_token: string | null;
       sort_order: number;
       active: boolean;
-    }>;
+    }>(
+      `SELECT id::text AS id, property_id::text AS property_id,
+              outlet_id::text AS outlet_id, label, seats, status,
+              qr_token, sort_order, active
+       FROM v2.dining_tables
+       WHERE property_id = $1::uuid
+         AND coalesce(active, true) = true
+       ORDER BY sort_order, label`,
+      [propertyId],
+    );
     return rows.map(mapDb);
   } catch (e) {
     console.error("[dining] listFromDb", e);
@@ -122,16 +137,16 @@ async function ensureFloorDb(propertyId: string): Promise<DiningRow[]> {
   if (!dbGate.ok) {
     return ensureFloorMem(propertyId);
   }
+  const outletId = await outletIdForProperty(propertyId);
   for (const t of DEFAULT_FLOOR) {
     const token = newQrToken();
     try {
-      await queryRaw(
+      await queryParams(
         `INSERT INTO v2.dining_tables
            (property_id, outlet_id, label, seats, status, qr_token, sort_order, active)
-         VALUES
-           (${sqlLit(propertyId)}::uuid, ${sqlLit(REST_OUTLET)}::uuid,
-            ${sqlLit(t.label)}, ${t.seats}, 'free', ${sqlLit(token)}, ${t.sort}, true)
+         VALUES ($1::uuid, $2::uuid, $3, $4, 'free', $5, $6, true)
          ON CONFLICT (property_id, label) DO NOTHING`,
+        [propertyId, outletId, t.label, t.seats, token, t.sort],
       );
     } catch (e) {
       console.error("[dining] seed table", t.label, e);
@@ -147,7 +162,7 @@ function ensureFloorMem(propertyId: string): DiningRow[] {
     memTables.push({
       id: crypto.randomUUID(),
       propertyId,
-      outletId: REST_OUTLET,
+      outletId: FALLBACK_OUTLET,
       label: t.label,
       seats: t.seats,
       status: "free",
@@ -165,15 +180,7 @@ async function findByToken(token: string): Promise<DiningRow | null> {
   const dbGate = requireDb();
   if (dbGate.ok) {
     try {
-      const rows = (await queryRaw(
-        `SELECT id::text AS id, property_id::text AS property_id,
-                outlet_id::text AS outlet_id, label, seats, status,
-                qr_token, sort_order, active
-         FROM v2.dining_tables
-         WHERE qr_token = ${sqlLit(t)}
-           AND coalesce(active, true) = true
-         LIMIT 1`,
-      )) as Array<{
+      const rows = await queryParams<{
         id: string;
         property_id: string;
         outlet_id: string | null;
@@ -183,7 +190,16 @@ async function findByToken(token: string): Promise<DiningRow | null> {
         qr_token: string | null;
         sort_order: number;
         active: boolean;
-      }>;
+      }>(
+        `SELECT id::text AS id, property_id::text AS property_id,
+                outlet_id::text AS outlet_id, label, seats, status,
+                qr_token, sort_order, active
+         FROM v2.dining_tables
+         WHERE qr_token = $1
+           AND coalesce(active, true) = true
+         LIMIT 1`,
+        [t],
+      );
       if (rows[0]) return mapDb(rows[0]);
     } catch (e) {
       console.error("[dining] findByToken", e);
@@ -200,7 +216,7 @@ registerCommand("dining.listTables", async (raw, ctx) => {
     })
     .parse(raw);
   const denied =
-    assertPermission(ctx.actor, permission("pos", "write")) ??
+    assertPermission(ctx.actor, permission("pos", "view")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
 
@@ -267,24 +283,26 @@ registerCommand("dining.ensureQr", async (raw, ctx) => {
   const dbGate = requireDb();
   if (dbGate.ok) {
     try {
-      const rows = (await queryRaw(
+      const rows = await queryParams<{ id: string; qr_token: string | null }>(
         `SELECT id::text AS id, qr_token
          FROM v2.dining_tables
-         WHERE id = ${sqlLit(input.tableId)}::uuid
-           AND property_id = ${sqlLit(input.propertyId)}::uuid
+         WHERE id = $1::uuid
+           AND property_id = $2::uuid
          LIMIT 1`,
-      )) as Array<{ id: string; qr_token: string | null }>;
+        [input.tableId, input.propertyId],
+      );
       const row = rows[0];
       if (!row) return { ok: false, error: "Table not found", code: "TABLE" };
       if (row.qr_token && !input.rotate) {
         return { ok: true, data: { tableId: row.id, qrToken: row.qr_token } };
       }
       const qrToken = newQrToken();
-      await queryRaw(
+      await queryParams(
         `UPDATE v2.dining_tables
-         SET qr_token = ${sqlLit(qrToken)}, updated_at = now()
-         WHERE id = ${sqlLit(input.tableId)}::uuid
-           AND property_id = ${sqlLit(input.propertyId)}::uuid`,
+         SET qr_token = $1, updated_at = now()
+         WHERE id = $2::uuid
+           AND property_id = $3::uuid`,
+        [qrToken, input.tableId, input.propertyId],
       );
       return { ok: true, data: { tableId: input.tableId, qrToken } };
     } catch (e) {
@@ -326,32 +344,32 @@ registerCommand("dining.upsertTable", async (raw, ctx) => {
   if (dbGate.ok) {
     try {
       if (input.id) {
-        await queryRaw(
+        await queryParams(
           `UPDATE v2.dining_tables
-           SET label = ${sqlLit(input.label)},
-               seats = ${input.seats},
-               sort_order = ${sortOrder},
-               active = ${active ? "true" : "false"},
+           SET label = $1,
+               seats = $2,
+               sort_order = $3,
+               active = $4,
                updated_at = now()
-           WHERE id = ${sqlLit(input.id)}::uuid
-             AND property_id = ${sqlLit(input.propertyId)}::uuid`,
+           WHERE id = $5::uuid
+             AND property_id = $6::uuid`,
+          [input.label, input.seats, sortOrder, active, input.id, input.propertyId],
         );
         return { ok: true, data: { id: input.id } };
       }
       const id = crypto.randomUUID();
       const qrToken = newQrToken();
-      await queryRaw(
+      const outletId = await outletIdForProperty(input.propertyId);
+      await queryParams(
         `INSERT INTO v2.dining_tables
            (id, property_id, outlet_id, label, seats, status, qr_token, sort_order, active)
-         VALUES
-           (${sqlLit(id)}::uuid, ${sqlLit(input.propertyId)}::uuid,
-            ${sqlLit(REST_OUTLET)}::uuid, ${sqlLit(input.label)}, ${input.seats},
-            'free', ${sqlLit(qrToken)}, ${sortOrder}, ${active ? "true" : "false"})
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'free', $6, $7, $8)
          ON CONFLICT (property_id, label) DO UPDATE
            SET seats = EXCLUDED.seats,
                sort_order = EXCLUDED.sort_order,
                active = EXCLUDED.active,
                updated_at = now()`,
+        [id, input.propertyId, outletId, input.label, input.seats, qrToken, sortOrder, active],
       );
       return { ok: true, data: { id, qrToken } };
     } catch (e) {
@@ -378,7 +396,7 @@ registerCommand("dining.upsertTable", async (raw, ctx) => {
   const row: DiningRow = {
     id: crypto.randomUUID(),
     propertyId: input.propertyId,
-    outletId: REST_OUTLET,
+    outletId: FALLBACK_OUTLET,
     label: input.label,
     seats: input.seats,
     status: "free",
@@ -419,9 +437,10 @@ export async function diningGuestOpen(token: string): Promise<
   const dbGate = requireDb();
   if (dbGate.ok) {
     try {
-      const props = (await queryRaw(
-        `SELECT name FROM v2.properties WHERE id = ${sqlLit(table.propertyId)}::uuid LIMIT 1`,
-      )) as Array<{ name: string }>;
+      const props = await queryParams<{ name: string }>(
+        `SELECT name FROM v2.properties WHERE id = $1::uuid LIMIT 1`,
+        [table.propertyId],
+      );
       if (props[0]?.name) propertyName = props[0].name;
     } catch (e) {
       console.error("[dining] guest property name", e);

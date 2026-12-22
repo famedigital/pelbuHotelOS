@@ -84,19 +84,45 @@ export function assertCashTender(args: {
   };
 }
 
+export type PosTaxMode = "gst_exclusive" | "gst_inclusive" | "exempt";
+
+export type PosTaxConfig = {
+  scRate?: number;
+  gstRate?: number;
+  taxMode?: PosTaxMode;
+};
+
 /**
- * POS check total from net — matches desk property tax default (SC 10%, GST off).
- * Do not use *1.1*1.05 (that inflated cash tender vs desk Nu display).
+ * POS check total from net.
+ * Defaults to SC 10%, GST 0% (gst_exclusive) to match safe desk default
+ * when an outlet has not configured GST in Settings.
  */
-export function posCheckTotalFromNet(netBtn: number): {
+export function posCheckTotalFromNet(
+  netBtn: number,
+  tax?: PosTaxConfig,
+): {
   net: number;
   sc: number;
   bst: number;
   total: number;
 } {
-  const net = Math.max(0, Math.round(Number(netBtn) || 0));
-  const sc = Math.round(net * 0.1);
-  const bst = 0;
+  const taxMode: PosTaxMode = tax?.taxMode ?? "gst_exclusive";
+  const scRate = Math.max(0, Math.min(0.5, Number(tax?.scRate ?? 0.1) || 0));
+  const gstRate =
+    taxMode === "exempt" ? 0 : Math.max(0, Math.min(0.5, Number(tax?.gstRate ?? 0) || 0));
+  const rawAmount = Math.max(0, Math.round(Number(netBtn) || 0));
+
+  if (taxMode === "gst_inclusive" && gstRate > 0) {
+    const netPlusSc = Math.round(rawAmount / (1 + gstRate));
+    const net = Math.round(netPlusSc / (1 + scRate));
+    const sc = netPlusSc - net;
+    const bst = rawAmount - netPlusSc;
+    return { net, sc, bst, total: rawAmount };
+  }
+
+  const net = rawAmount;
+  const sc = Math.round(net * scRate);
+  const bst = Math.round((net + sc) * gstRate);
   return { net, sc, bst, total: net + sc + bst };
 }
 

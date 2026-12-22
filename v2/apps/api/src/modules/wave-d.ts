@@ -18,6 +18,7 @@ import { getDb, queryParams, withSqlTransaction } from "@hos-v2/db";
 import { hydratePosMenuFromPublicDb } from "../platform/pos-menu-hydrate.js";
 import { verifyManagerPinForProperty } from "./auth-pin.js";
 import { commandHandlers, registerCommand } from "./registry.js";
+import { depleteStockForSoldLines } from "./wave-pos-ops.js";
 
 /** Catalog GET hydrates memory; commands must too or live menu UUIDs 404 as seed-only. */
 async function ensureMenuReady(
@@ -487,6 +488,12 @@ registerCommand("pos.settle", async (raw, ctx) => {
         lines: live.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty })),
       },
     });
+    void depleteStockForSoldLines({
+      propertyId: input.propertyId,
+      orderId: order.id,
+      lines: live.map((l) => ({ lineId: l.id, menuItemId: l.menuItemId, qty: l.qty })),
+      staffId: ctx.actor.staffId,
+    }).catch((err) => console.error("[pos.items_sold] deplete failed", err));
     return {
       ok: true,
       data: {
@@ -621,6 +628,12 @@ registerCommand("pos.settle", async (raw, ctx) => {
       lines: live.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty })),
     },
   });
+  void depleteStockForSoldLines({
+    propertyId: input.propertyId,
+    orderId: order.id,
+    lines: live.map((l) => ({ lineId: l.id, menuItemId: l.menuItemId, qty: l.qty })),
+    staffId: ctx.actor.staffId,
+  }).catch((err) => console.error("[pos.items_sold] deplete failed", err));
   return {
     ok: true,
     data: {

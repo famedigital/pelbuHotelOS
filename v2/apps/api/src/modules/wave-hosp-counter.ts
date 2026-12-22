@@ -28,6 +28,7 @@ import { store, type MenuItemRow } from "../platform/memory-store.js";
 import { hydratePosMenuFromPublicDb } from "../platform/pos-menu-hydrate.js";
 import { verifyManagerPinForProperty } from "./auth-pin.js";
 import { commandHandlers, registerCommand } from "./registry.js";
+import { depleteStockForSoldLines } from "./wave-pos-ops.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1382,6 +1383,12 @@ registerCommand("hosp.tender", async (raw, ctx) => {
         aggregateId: out.checkId,
         payload: { lines: out.sold },
       });
+      void depleteStockForSoldLines({
+        propertyId: input.propertyId,
+        orderId: out.checkId,
+        lines: out.sold.map((s) => ({ lineId: s.menuItemId, menuItemId: s.menuItemId, qty: s.qty })),
+        staffId: ctx.actor.staffId,
+      }).catch((err) => console.error("[hosp.tender] pos.items_sold deplete failed", err));
       ctx.audit({
         action: "hosp.tender",
         entityType: "pos_order",
