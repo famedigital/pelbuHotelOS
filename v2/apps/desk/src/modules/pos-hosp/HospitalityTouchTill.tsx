@@ -514,6 +514,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
       return;
     }
     addKeyRef.current = null;
+    setErr("");
     // Keep Alt+L loop open after Enter (grocery Find parity).
     closeDish({ resumeMenu: true });
     await refresh();

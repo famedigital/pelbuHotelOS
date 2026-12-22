@@ -157,16 +157,21 @@ type AddState =
   | { step: "form" }
   | { step: "confirm"; matches: RegistryDuplicate[] };
 
-function AddPanel({
+export function AddPanel({
   kind,
+  initialName,
   onClose,
   onDone,
 }: {
   kind: RegistryKind;
+  initialName?: string;
   onClose: () => void;
   onDone: (profile: RegistryProfile) => void;
 }) {
-  const [draft, setDraft] = useState<RegistryDraft>(emptyDraft);
+  const [draft, setDraft] = useState<RegistryDraft>(() => ({
+    ...emptyDraft(),
+    displayName: initialName?.trim() ?? "",
+  }));
   const [state, setState] = useState<AddState>({ step: "form" });
   const [pending, start] = useTransition();
   const keyRef = useRef(newIdempotencyKey());

@@ -262,7 +262,7 @@ export function DepartmentPrintModal({
     const usable = Math.max(120, el.clientWidth - pad);
     /* CSS mm ≈ 96dpi CSS pixels — screen zoom only; print CSS clears transform. */
     const nativePx = (sheetCssMm / 25.4) * 96;
-    const next = Math.min(2, Math.max(0.7, (usable * 0.94) / nativePx));
+    const next = Math.min(2, Math.max(0.4, (usable * 0.94) / nativePx));
     setZoom(Number(next.toFixed(2)));
     setZoomManual(false);
   }, [sheetCssMm]);
@@ -1187,7 +1187,7 @@ export function DepartmentPrintModal({
               className="levena-pill-btn inline-flex size-7 items-center justify-center"
               onClick={() => {
                 setZoomManual(true);
-                setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))));
+                setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(1))));
               }}
             >
               <ZoomOut className="size-3.5" strokeWidth={2} />
@@ -1224,18 +1224,20 @@ export function DepartmentPrintModal({
         ref={stageRef}
         className="hos-print-stage hos-scroll-thin min-h-0 flex-1 overflow-auto bg-[var(--hos-canvas-2)] p-3 sm:p-5"
       >
-        <motion.div
-          key={`${pass}-${format}`}
-          initial={reduce ? false : { opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={reduce ? { duration: 0 } : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        <div
           className="hos-print-zoom mx-auto origin-top transition-transform duration-150"
           style={{
             transform: `scale(${zoom})`,
             width: format === "thermal80" ? "80mm" : "210mm",
             maxWidth: format === "thermal80" ? "80mm" : "210mm",
-            marginBottom: `${Math.max(0, (zoom - 1) * (format === "thermal80" ? 200 : 900))}px`,
+            marginBottom: `${(zoom - 1) * (format === "thermal80" ? 200 : 900)}px`,
           }}
+        >
+        <motion.div
+          key={`${pass}-${format}`}
+          initial={reduce ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduce ? { duration: 0 } : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         >
           <div
             id="hos-print-root"
@@ -1999,6 +2001,7 @@ export function DepartmentPrintModal({
             ) : null}
           </div>
         </motion.div>
+        </div>
       </div>
 
       {/* Mobile / Tablet sticky print dock */}

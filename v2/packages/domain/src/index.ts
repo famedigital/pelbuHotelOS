@@ -14,5 +14,6 @@ export * from "./dot/index.js";
 export * from "./hr/index.js";
 export * from "./catalog/index.js";
 export * from "./rates/meal-quote.js";
+export * from "./rates/rate-card-code.js";
 
 export * from "./registry/index.js";

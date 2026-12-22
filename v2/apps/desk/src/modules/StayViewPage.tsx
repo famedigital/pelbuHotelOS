@@ -12,7 +12,7 @@ import {
 } from "@dnd-kit/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -334,6 +334,8 @@ function StayHoverDossier({
   onStayHub,
   onShift,
   onSaveNote,
+  onPointerInside,
+  onPointerOutside,
 }: {
   stay: Stay;
   x: number;
@@ -344,6 +346,8 @@ function StayHoverDossier({
   onStayHub: () => void;
   onShift: () => void;
   onSaveNote: (notes: string) => void;
+  onPointerInside: () => void;
+  onPointerOutside: () => void;
 }) {
   const bal = folioBalance(stay);
   const nights = nightsBetween(stay.checkIn, stay.checkOut);
@@ -363,6 +367,8 @@ function StayHoverDossier({
         top: Math.min(y + 14, window.innerHeight - 320),
       }}
       onMouseDown={(e) => e.stopPropagation()}
+      onMouseEnter={onPointerInside}
+      onMouseLeave={onPointerOutside}
     >
       <div className="flex items-start justify-between gap-2">
         <strong className="text-sm text-[var(--hos-ink)]">{displayGuest}</strong>
@@ -493,7 +499,6 @@ function StayRibbon({
       {...attributes}
       onClick={onOpen}
       onMouseEnter={onHover}
-      onMouseMove={onHover}
       onMouseLeave={onLeave}
       whileHover={
         reduce
@@ -579,9 +584,32 @@ export function StayViewPage() {
   const apiOffline = useFrontOfficeStore((s) => s.apiOffline);
 
   const [activeDrag, setActiveDrag] = useState<DragPayload | null>(null);
-  const [hoverStay, setHoverStay] = useState<{ stay: Stay; x: number; y: number } | null>(
+  const [hoverStay, setHoverStayRaw] = useState<{ stay: Stay; x: number; y: number } | null>(
     null,
   );
+  const hoverCloseTimer = useRef<number | null>(null);
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimer.current !== null) {
+      window.clearTimeout(hoverCloseTimer.current);
+      hoverCloseTimer.current = null;
+    }
+  }, []);
+  const setHoverStay = useCallback(
+    (next: { stay: Stay; x: number; y: number } | null) => {
+      cancelHoverClose();
+      setHoverStayRaw((cur) => (next && cur && cur.stay.id === next.stay.id ? cur : next));
+    },
+    [cancelHoverClose],
+  );
+  /** Grace period so the pointer can travel from the bar onto the card's buttons. */
+  const scheduleHoverClose = useCallback(() => {
+    cancelHoverClose();
+    hoverCloseTimer.current = window.setTimeout(() => {
+      hoverCloseTimer.current = null;
+      setHoverStayRaw(null);
+    }, 280);
+  }, [cancelHoverClose]);
+  useEffect(() => cancelHoverClose, [cancelHoverClose]);
   const [queueOpen, setQueueOpen] = useState(false);
   const [assignMode, setAssignMode] = useState<SmartAssignMode | null>(null);
   const [dirtyPinPrompt, setDirtyPinPrompt] = useState<{
@@ -1971,7 +1999,7 @@ export function StayViewPage() {
                           onHover={(e) =>
                             setHoverStay({ stay, x: e.clientX, y: e.clientY })
                           }
-                          onLeave={() => setHoverStay(null)}
+                          onLeave={scheduleHoverClose}
                         />
                         );
                       })}
@@ -2061,6 +2089,8 @@ export function StayViewPage() {
             x={hoverStay.x}
             y={hoverStay.y}
             today={today}
+            onPointerInside={cancelHoverClose}
+            onPointerOutside={scheduleHoverClose}
             rateCardLabel={(() => {
               const agency = hoverStay.stay.agencyName;
               if (!agency) return "PUBLIC";

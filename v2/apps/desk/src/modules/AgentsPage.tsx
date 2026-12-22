@@ -1,5 +1,5 @@
 import { Drawer } from "vaul";
-import { FileText, Search } from "lucide-react";
+import { FileText, Search, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ import { DEMO_MOU_PROPERTY_ID, useMouStore } from "../lib/mou-store";
 import { usePartnerPortalStore } from "../lib/partner-portal-store";
 import { useExtrasStore } from "../lib/extras-store";
 import { hydratePartnersRemote } from "../lib/partners-remote";
+import { AgentAddModal } from "./registry/AgentAddModal";
 import { formatNu, useFrontOfficeStore, type Stay } from "../lib/front-office-store";
 import {
   agentHasBookings,
@@ -85,6 +86,7 @@ export function AgentsPage() {
   const [dossierTab, setDossierTab] = useState<DossierTab>("bookings");
   const [statementOpen, setStatementOpen] = useState(false);
   const [statementAgentId, setStatementAgentId] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
   const bd = businessDate || new Date().toISOString().slice(0, 10);
 
   const depositAwaitingByAgent = useMemo(() => {
@@ -363,6 +365,10 @@ export function AgentsPage() {
               { id: "over", label: "Overdue", swatch: "var(--hos-brass)" },
             ]}
           />
+          <Button size="sm" onClick={() => setAddOpen(true)} data-testid="agents-add-open">
+            <UserPlus className="size-4" aria-hidden />
+            Add agent
+          </Button>
           <Button size="sm" variant="secondary" onClick={exportCsv}>
             Export CSV
           </Button>
@@ -542,10 +548,10 @@ export function AgentsPage() {
           ) : agents.length === 0 ? (
             <EmptyState
               title="No travel agents at this hotel yet"
-              description="Pick agents from the national Partner Registry (900+ Bhutan, Jaigaon and India agencies) or add a new one there."
+              description="Pick agents from the Innora agent library (900+ Bhutan, Jaigaon and India agencies), or add a new one."
               action={
-                <Button size="sm" variant="secondary" asChild>
-                  <Link to="/registry">Open Partner Registry</Link>
+                <Button size="sm" onClick={() => setAddOpen(true)}>
+                  Add agent
                 </Button>
               }
             />
@@ -935,6 +941,7 @@ export function AgentsPage() {
           setStatementAgentId(null);
         }}
       />
+      {addOpen ? <AgentAddModal onClose={() => setAddOpen(false)} /> : null}
     </ModuleFrame>
   );
 }

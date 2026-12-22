@@ -1008,12 +1008,6 @@ export function App() {
         onSelect: () => navigate("/agents?print=1"),
       },
       {
-        id: "partner",
-        label: "Partner Portal",
-        group: "Sales",
-        onSelect: () => navigate("/partner"),
-      },
-      {
         id: "finance",
         label: "Finance hub",
         hint: "Income · expenses · AR",

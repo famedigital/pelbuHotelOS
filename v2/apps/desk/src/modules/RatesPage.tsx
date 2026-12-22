@@ -46,6 +46,9 @@ import {
 import { RateSheetPrintOverlay } from "./RateSheetPrintOverlay";
 import { RateSheetShareModal } from "./RateSheetShareModal";
 import { RateCardMealCosts } from "./RateCardMealCosts";
+import { RateCardAssignModal } from "./RateCardAssignModal";
+import { AgentAddModal } from "./registry/AgentAddModal";
+import { rateCardCodeFromName } from "@hos-v2/domain";
 
 const KIND_EDGE: Record<RateCardKind, string> = {
   public: "var(--hos-primary)",
@@ -132,7 +135,6 @@ export function RatesPage() {
   const setOccupancyRate = useCommercialStore((s) => s.setOccupancyRate);
   const createRateCard = useCommercialStore((s) => s.createRateCard);
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
-  const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
   const setMealCosts = useCommercialStore((s) => s.setMealCosts);
   const roomTypes = useCommercialStore((s) => s.roomTypes);
   const cardsLoaded = useCommercialStore((s) => s.cardsLoaded);
@@ -158,8 +160,14 @@ export function RatesPage() {
   };
 
   const [showNew, setShowNew] = useState(false);
-  const [newCode, setNewCode] = useState("");
+  const [newCodeTyped, setNewCodeTyped] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const autoCode = useMemo(
+    () => (newName.trim() ? rateCardCodeFromName(newName, rateCards.map((c) => c.code)) : ""),
+    [newName, rateCards],
+  );
+  const newCode = newCodeTyped ?? autoCode;
+  const setNewCode = (v: string) => setNewCodeTyped(v);
   const [newKind, setNewKind] = useState<RateCardKind>("custom");
   const [cloneFrom, setCloneFrom] = useState(selectedRateCardId);
   const [ariStatus, setAriStatus] = useState<"idle" | "publishing" | "queued" | "failed">(
@@ -174,6 +182,7 @@ export function RatesPage() {
   const [shareAgentId, setShareAgentId] = useState<string | undefined>();
   const [printOpen, setPrintOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [addAgentOpen, setAddAgentOpen] = useState(false);
   const [acceptTick, setAcceptTick] = useState(0);
   const [taxOpen, setTaxOpen] = useState(false);
   const [cardQuery, setCardQuery] = useState("");
@@ -324,7 +333,7 @@ export function RatesPage() {
           : newName || newCode,
     });
     setShowNew(false);
-    setNewCode("");
+    setNewCodeTyped(null);
     setNewName("");
     setNewAgentId("");
   };
@@ -442,21 +451,35 @@ export function RatesPage() {
       {showNew ? (
         <GlassPanel className="grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex flex-col gap-1 text-[11px]">
-            <span className="uppercase text-[var(--hos-ink-3)]">Code</span>
-            <input
-              value={newCode}
-              onChange={(e) => setNewCode(e.target.value)}
-              placeholder="AGT7-SPECIAL"
-              className="hos-input rounded-xl px-3 py-2 font-mono text-xs"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-[11px]">
             <span className="uppercase text-[var(--hos-ink-3)]">Name</span>
             <input
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="Agent 7 special MoU"
+              placeholder="Silverpine International"
               className="hos-input rounded-xl px-3 py-2 text-xs"
+              autoFocus
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[11px]">
+            <span className="flex items-center justify-between uppercase text-[var(--hos-ink-3)]">
+              Code
+              {newCodeTyped !== null ? (
+                <button
+                  type="button"
+                  className="cursor-pointer text-[10px] font-semibold normal-case text-[var(--hos-primary)]"
+                  onClick={() => setNewCodeTyped(null)}
+                >
+                  Auto
+                </button>
+              ) : (
+                <span className="text-[10px] normal-case">auto from name</span>
+              )}
+            </span>
+            <input
+              value={newCode}
+              onChange={(e) => setNewCode(e.target.value.toUpperCase())}
+              placeholder="SILVER-INTL"
+              className="hos-input rounded-xl px-3 py-2 font-mono text-xs"
             />
           </label>
           <label className="flex flex-col gap-1 text-[11px]">
@@ -506,7 +529,14 @@ export function RatesPage() {
               </select>
               {agents.length === 0 ? (
                 <span className="text-[10px] text-[var(--hos-ink-3)]">
-                  No agents at this hotel yet — pick them in Partner Registry first.
+                  No agents at this hotel yet —{" "}
+                  <button
+                    type="button"
+                    className="cursor-pointer font-semibold text-[var(--hos-primary)]"
+                    onClick={() => setAddAgentOpen(true)}
+                  >
+                    add one
+                  </button>
                 </span>
               ) : null}
             </label>
@@ -722,10 +752,11 @@ export function RatesPage() {
                 size="sm"
                 variant="secondary"
                 className="!rounded-xl"
-                onClick={() => setAssignOpen((v) => !v)}
+                onClick={() => setAssignOpen(true)}
+                data-testid="ratecard-assign-open"
               >
                 <Users className="size-3.5" strokeWidth={2} />
-                {assignOpen ? "Done" : "Assign"}
+                Assign
               </Button>
               {selected.kind !== "public" ? (
                 <Button
@@ -747,33 +778,16 @@ export function RatesPage() {
           {selected ? <RateCardMealCosts card={selected} /> : null}
 
           {assignOpen && selected ? (
-            <GlassPanel className="flex flex-wrap gap-2 p-3">
-              {agents
-                .filter((a) => a.active)
-                .map((a) => {
-                  const on = a.rateCardId === selected.id;
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => {
-                        void assignAgentRateCard(a.id, on ? null : selected.id).then((res) => {
-                          if (!res.ok) toast.error("Assign failed", { description: res.error });
-                          else toast.success(on ? `${a.code} → PUBLIC` : `${a.code} → ${selected.code}`);
-                        });
-                      }}
-                      className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${
-                        on
-                          ? "border-[var(--hos-primary)] bg-[var(--hos-primary)] text-white"
-                          : "border-[var(--hos-line)] text-[var(--hos-ink-2)]"
-                      }`}
-                    >
-                      {a.code}
-                    </button>
-                  );
-                })}
-            </GlassPanel>
+            <RateCardAssignModal
+              card={{ id: selected.id, code: selected.code, name: selected.name }}
+              onClose={() => setAssignOpen(false)}
+              onAddAgent={() => {
+                setAssignOpen(false);
+                setAddAgentOpen(true);
+              }}
+            />
           ) : null}
+          {addAgentOpen ? <AgentAddModal onClose={() => setAddAgentOpen(false)} /> : null}
 
           {listMouAcceptances().length > 0 ? (
             <GlassPanel className="p-3">

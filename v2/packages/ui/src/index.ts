@@ -13,7 +13,7 @@ export const SIDEBAR_GROUPS = [
     id: "reservations",
     label: "Reservations",
     tone: "teal" as const,
-    items: ["reservations", "groups", "rates", "agents", "partner", "channel"],
+    items: ["reservations", "groups", "rates", "agents", "channel"],
   },
   {
     id: "front_office",
