@@ -562,7 +562,7 @@ async function openCheckTx(
   );
   if (args.tableId) {
     await q(
-      `UPDATE v2.dining_tables SET status = 'occupied', updated_at = now()
+      `UPDATE v2.dining_tables SET status = 'seated', updated_at = now()
        WHERE id = $1::uuid AND property_id = $2::uuid`,
       [args.tableId, args.propertyId],
     );
@@ -1075,7 +1075,7 @@ registerCommand("hosp.moveTable", async (raw, ctx) => {
         );
       }
       await q(
-        `UPDATE v2.dining_tables SET status = 'occupied', updated_at = now()
+        `UPDATE v2.dining_tables SET status = 'seated', updated_at = now()
          WHERE id = $1::uuid AND property_id = $2::uuid`,
         [input.toTableId, input.propertyId],
       );

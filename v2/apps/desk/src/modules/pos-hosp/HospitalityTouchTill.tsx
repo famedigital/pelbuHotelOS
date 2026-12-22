@@ -449,6 +449,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
     if (activeCheckIdRef.current) return activeCheckIdRef.current;
     if (!activeTableIdRef.current) {
       setErr("Choose a table or Takeaway first");
+      toast.error("Choose a table or Takeaway first");
       return null;
     }
     const r = await openCheck(orgId, {
@@ -457,6 +458,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
     });
     if (!r.ok) {
       setErr(r.error);
+      toast.error(`Could not open the table: ${r.error}`);
       return null;
     }
     setActiveCheckId(r.checkId);
