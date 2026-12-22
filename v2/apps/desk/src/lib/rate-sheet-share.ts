@@ -14,6 +14,7 @@ import {
 import {
   getPropertyBrand,
   getRoomTypeMedia,
+  photosForType,
   type PropertyBrand,
   type RoomTypeMedia,
 } from "./property-brand";
@@ -190,7 +191,7 @@ export function composeRateSheetPack(input: {
     (c) => c.active && input.cardIds.includes(c.id),
   );
   const rows: RateSheetRow[] = useCommercialStore.getState().roomTypes.map((t) => {
-    const photos = media.find((m) => m.typeCode === t.code)?.photos ?? [];
+    const photos = photosForType(t.code);
     const cardCols = selected.map((card) => {
       const cell = input.cells.find(
         (c) =>

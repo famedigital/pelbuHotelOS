@@ -1,4 +1,5 @@
 import type { RoomTypeCode } from "./commercial-store";
+import { rateSheetPhotoUrls, useRoomPhotoStore } from "./room-photo-store";
 import { useSettingsStore } from "./settings-store";
 
 /** Property identity for rate sheets / print — always the signed-in hotel's server profile. */
@@ -25,7 +26,6 @@ export type RoomTypeMedia = {
 };
 
 let brandOverride: Partial<PropertyBrand> & { propertyId?: string } = {};
-let mediaState: { propertyId: string; media: RoomTypeMedia[] } = { propertyId: "", media: [] };
 
 export function getPropertyBrand(): PropertyBrand {
   const s = useSettingsStore.getState();
@@ -63,24 +63,23 @@ export function setPropertyBrand(patch: Partial<PropertyBrand>): PropertyBrand {
   return getPropertyBrand();
 }
 
-function currentMedia(): RoomTypeMedia[] {
-  const propertyId = useSettingsStore.getState().profilePropertyId ?? "";
-  if (mediaState.propertyId !== propertyId) mediaState = { propertyId, media: [] };
-  return mediaState.media;
-}
-
+/** Room photos uploaded in Settings ? Rooms & Floors, for the signed-in hotel only. */
 export function getRoomTypeMedia(): RoomTypeMedia[] {
-  return currentMedia().map((m) => ({ ...m, photos: [...m.photos] }));
-}
-
-export function setRoomTypePhotos(typeCode: RoomTypeCode, photos: string[], label = typeCode): void {
-  const media = currentMedia();
-  const hit = media.find((m) => m.typeCode === typeCode);
-  mediaState.media = hit
-    ? media.map((m) => (m.typeCode === typeCode ? { ...m, photos: [...photos] } : m))
-    : [...media, { typeCode, label, photos: [...photos] }];
+  const st = useRoomPhotoStore.getState();
+  const propertyId = useSettingsStore.getState().profilePropertyId ?? "";
+  if (propertyId && st.propertyId !== propertyId) return [];
+  const byCode = new Map<string, string>();
+  for (const p of st.photos) if (!byCode.has(p.typeCode)) byCode.set(p.typeCode, p.typeName);
+  return [...byCode].map(([typeCode, label]) => ({
+    typeCode,
+    label,
+    photos: rateSheetPhotoUrls(st.photos, typeCode),
+  }));
 }
 
 export function photosForType(typeCode: RoomTypeCode): string[] {
-  return currentMedia().find((m) => m.typeCode === typeCode)?.photos ?? [];
+  const st = useRoomPhotoStore.getState();
+  const propertyId = useSettingsStore.getState().profilePropertyId ?? "";
+  if (propertyId && st.propertyId !== propertyId) return [];
+  return rateSheetPhotoUrls(st.photos, typeCode);
 }

@@ -79,6 +79,7 @@ import { registerAuthUnifiedLoginRoutes } from "./modules/auth-unified-login.js"
 import { registerGstRoutes } from "./modules/gst.js";
 import { registerSuperadminRoutes } from "./modules/superadmin.js";
 import { registerPartnerRegistryRoutes } from "./modules/partner-registry.js";
+import { registerRoomPhotoRoutes } from "./modules/room-photos.js";
 import {
   assertDeskJwtSecretConfigured,
   bearerToken,
@@ -288,6 +289,7 @@ function isPublicV1Path(path: string): boolean {
   if (PUBLIC_V1_EXACT.has(path)) return true;
   if (path.startsWith("/v1/guest/table/")) return true;
   if (path.startsWith("/v1/agency/share/")) return true;
+  if (path.startsWith("/v1/room-photos/file/")) return true;
   return false;
 }
 
@@ -358,6 +360,7 @@ await registerAuthUnifiedLoginRoutes(app);
 await registerGstRoutes(app);
 await registerSuperadminRoutes(app);
 await registerPartnerRegistryRoutes(app);
+await registerRoomPhotoRoutes(app);
 registerAuthE2eDemoRoutes(app);
 
 app.addContentTypeParser(

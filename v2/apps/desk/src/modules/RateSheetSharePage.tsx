@@ -14,6 +14,7 @@ import {
   type RateSharePayload,
   type RateSheetPack,
 } from "../lib/rate-sheet-share";
+import { useRoomPhotosForRates } from "../lib/room-photo-store";
 import { RateSheetPrintView } from "./RateSheetPrintView";
 
 type GateStep = "loading" | "invalid" | "verify" | "sign" | "view";
@@ -39,6 +40,7 @@ export function RateSheetSharePage() {
   const token = rawToken ? decodeURIComponent(rawToken) : "";
   const rateCards = useCommercialStore((s) => s.rateCards);
   const cells = useCommercialStore((s) => s.cells);
+  const roomPhotos = useRoomPhotosForRates();
   const agents = useCommercialStore((s) => s.agents);
 
   const [step, setStep] = useState<GateStep>("loading");
@@ -92,7 +94,7 @@ export function RateSheetSharePage() {
       agent: payload.audience === "mou" ? agent ?? null : null,
       confidential: payload.audience === "mou",
     });
-  }, [payload, rateCards, cells, agent]);
+  }, [payload, rateCards, cells, agent, roomPhotos]);
 
   const runVerify = () => {
     if (!payload || !agent) {

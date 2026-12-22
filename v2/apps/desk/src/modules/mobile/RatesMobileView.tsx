@@ -41,6 +41,7 @@ import {
   publicB2bCardIds,
   type RateShareAudience,
 } from "../../lib/rate-sheet-share";
+import { useRoomPhotosForRates } from "../../lib/room-photo-store";
 import { RateSheetPrintOverlay } from "../RateSheetPrintOverlay";
 import { RateSheetShareModal } from "../RateSheetShareModal";
 import { RateCardMealCosts } from "../RateCardMealCosts";
@@ -147,6 +148,7 @@ export function RatesMobileView() {
 
   const draftKey = (type: RoomTypeCode, band: OccupancyBand) => `${type}:${band}`;
 
+  useRoomPhotosForRates();
   const printPack = composeRateSheetPack({
     cards: activeCards,
     cells,

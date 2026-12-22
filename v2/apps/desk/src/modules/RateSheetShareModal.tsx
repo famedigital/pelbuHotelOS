@@ -17,6 +17,7 @@ import {
   publicB2bCardIds,
   type RateShareAudience,
 } from "../lib/rate-sheet-share";
+import { useRoomPhotosForRates } from "../lib/room-photo-store";
 import { RateSheetPrintView } from "./RateSheetPrintView";
 
 type Props = {
@@ -38,6 +39,7 @@ export function RateSheetShareModal({
 }: Props) {
   const rateCards = useCommercialStore((s) => s.rateCards);
   const cells = useCommercialStore((s) => s.cells);
+  const roomPhotos = useRoomPhotosForRates();
   const agents = useCommercialStore((s) => s.agents);
   const activeCards = useMemo(
     () => rateCards.filter((c) => c.active),
@@ -84,7 +86,7 @@ export function RateSheetShareModal({
         agent: audience === "mou" ? selectedAgent : null,
         confidential: audience === "mou",
       }),
-    [activeCards, cells, resolvedCardIds, season, mealPlan, audience, selectedAgent],
+    [activeCards, cells, resolvedCardIds, season, mealPlan, audience, selectedAgent, roomPhotos],
   );
 
   if (!open) return null;

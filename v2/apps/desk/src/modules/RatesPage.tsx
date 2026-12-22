@@ -17,6 +17,7 @@ import {
   Radio,
   Search,
   Share2,
+  ImageIcon,
   SlidersHorizontal,
   Users,
 } from "lucide-react";
@@ -43,6 +44,8 @@ import {
   publicB2bCardIds,
   type RateShareAudience,
 } from "../lib/rate-sheet-share";
+import { useRoomPhotosForRates } from "../lib/room-photo-store";
+import { useNavigate } from "react-router-dom";
 import { RateSheetPrintOverlay } from "./RateSheetPrintOverlay";
 import { RateSheetShareModal } from "./RateSheetShareModal";
 import { RateCardMealCosts } from "./RateCardMealCosts";
@@ -137,6 +140,8 @@ export function RatesPage() {
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
   const setMealCosts = useCommercialStore((s) => s.setMealCosts);
   const roomTypes = useCommercialStore((s) => s.roomTypes);
+  const roomPhotoCount = useRoomPhotosForRates().length;
+  const navigate = useNavigate();
   const cardsLoaded = useCommercialStore((s) => s.cardsLoaded);
   const cardsError = useCommercialStore((s) => s.cardsError);
   const propertyMealRates = useCommercialStore((s) => s.propertyMealRates);
@@ -383,6 +388,16 @@ export function RatesPage() {
           >
             <Printer className="size-3.5" strokeWidth={2} />
             Print
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="!rounded-xl"
+            title="Photos printed on rate cards come from Settings → Rooms & Photos"
+            onClick={() => navigate("/settings?tab=rooms")}
+          >
+            <ImageIcon className="size-3.5" strokeWidth={2} />
+            {roomPhotoCount > 0 ? `Room photos · ${roomPhotoCount}` : "Add room photos"}
           </Button>
           <Button
             size="sm"

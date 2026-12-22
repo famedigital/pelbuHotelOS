@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Badge,
@@ -33,6 +34,8 @@ import {
 } from "../lib/doc-numbers";
 import { rewriteDeskDocInitials } from "../lib/hotel-identity";
 import { loadDeptSop, saveDeptSop, type DeptSop } from "../lib/dept-sop";
+import { deskCan } from "../lib/desk-auth";
+import { RoomPhotosPanel } from "./RoomPhotosPanel";
 type Tab = "property" | "rooms" | "fiscal" | "payments" | "sop";
 
 const DZONGKHAGS: Dzongkhag[] = [
@@ -47,7 +50,11 @@ const DZONGKHAGS: Dzongkhag[] = [
 
 export function SettingsPage() {
   const reduce = useReducedMotion();
-  const [tab, setTab] = useState<Tab>("property");
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = searchParams.get("tab");
+    return t === "rooms" || t === "fiscal" || t === "payments" || t === "sop" ? t : "property";
+  });
   const s = useSettingsStore();
   const [floorLabel, setFloorLabel] = useState("");
   const [catCode, setCatCode] = useState("");
@@ -74,7 +81,7 @@ export function SettingsPage() {
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "property", label: "Property" },
-    { id: "rooms", label: "Rooms & Floors" },
+    { id: "rooms", label: "Rooms & Photos" },
     { id: "fiscal", label: "DRC Fiscal" },
     { id: "payments", label: "Payments & RMA" },
     { id: "sop", label: "Dept SOP" },
@@ -351,6 +358,9 @@ export function SettingsPage() {
               </Button>
             </div>
           </GlassPanel>
+          <div className="lg:col-span-2">
+            <RoomPhotosPanel canEdit={deskCan("settings", "write")} />
+          </div>
         </div>
       ) : null}
 
