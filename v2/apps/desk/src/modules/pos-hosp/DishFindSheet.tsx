@@ -185,7 +185,17 @@ export function DishFindSheet({ open, dishes, onPick, onClose }: Props) {
             );
           })}
           {!rows.length ? (
-            <li className="px-3 py-10 text-center text-sm text-slate-400">No dishes match</li>
+            <li className="px-3 py-10 text-center text-sm text-slate-400">
+              No dishes match
+              <a
+                href="/menu?library=1"
+                target="_blank"
+                rel="noopener"
+                className="mt-3 block font-semibold text-[color:var(--jewel-pine)] underline-offset-2 hover:underline"
+              >
+                Add it from the menu library or create your own ↗
+              </a>
+            </li>
           ) : null}
         </ul>
       </aside>

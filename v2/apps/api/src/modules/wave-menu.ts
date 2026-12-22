@@ -2,8 +2,14 @@
  * Menu admin — register / edit v2.menu_items, link bar sell packs to Stock SKU codes.
  * All SQL is parameterized and scoped by property_id. Outlet IDs resolve per tenant.
  */
-import { queryParams, requireDb } from "@hos-v2/db";
-import { permission } from "@hos-v2/domain";
+import { queryParams, requireDb, withSqlTransaction } from "@hos-v2/db";
+import {
+  BHUTAN_MENU_LIBRARY,
+  libraryEntryOnMenu,
+  menuLibraryEntry,
+  normalizeMenuName,
+  permission,
+} from "@hos-v2/domain";
 import { z } from "zod";
 import {
   assertPermission,
@@ -74,10 +80,16 @@ function mapRow(r: MenuDbRow) {
   };
 }
 
+/** Outlet profiles (v2.pos_outlets) are optional; menu_items.outlet_id is nullable and POS falls back per category. */
 async function outletIdForProperty(
   propertyId: string,
   category: string,
 ): Promise<string | null> {
+  const present = await queryParams<{ ok: boolean }>(
+    `SELECT to_regclass('v2.pos_outlets') IS NOT NULL AS ok`,
+    [],
+  );
+  if (!present[0]?.ok) return null;
   const wanted = category === "bar" ? "bar" : "restaurant";
   const rows = await queryParams<{ id: string }>(
     `SELECT id::text AS id
@@ -308,6 +320,165 @@ registerCommand("menu.upsert", async (raw, ctx) => {
   });
 
   return { ok: true, data: mapRow(row) };
+});
+
+async function menuPresence(propertyId: string): Promise<{
+  catalogSkus: Set<string>;
+  names: Set<string>;
+}> {
+  const rows = await queryParams<{ name: string; catalog_sku: string | null }>(
+    `SELECT name, catalog_sku FROM v2.menu_items WHERE property_id = $1::uuid`,
+    [propertyId],
+  );
+  return {
+    catalogSkus: new Set(rows.flatMap((r) => (r.catalog_sku ? [r.catalog_sku] : []))),
+    names: new Set(rows.map((r) => normalizeMenuName(r.name))),
+  };
+}
+
+/** Predefined Bhutan menu library with an `onMenu` flag for this property. */
+registerCommand("menu.library", async (raw, ctx) => {
+  const input = z
+    .object({ propertyId: z.string().uuid(), idempotencyKey: idempotencyKeySchema })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("pos", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const dbGate = requireDb();
+  if (!dbGate.ok) {
+    return { ok: false, error: "DATABASE_REQUIRED — Menu library needs Postgres", code: "DATABASE_REQUIRED" };
+  }
+  const presence = await menuPresence(input.propertyId);
+  return {
+    ok: true,
+    data: {
+      items: BHUTAN_MENU_LIBRARY.map((e) => ({ ...e, onMenu: libraryEntryOnMenu(e, presence) })),
+    },
+  };
+});
+
+/**
+ * Add selected library rows to this property's menu in one transaction.
+ * Rows already on the menu (same library key or same name) are skipped, never duplicated.
+ */
+registerCommand("menu.addFromLibrary", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      items: z
+        .array(
+          z.object({
+            key: z.string().trim().min(1).max(64),
+            netPrice: z.number().finite().positive().max(1_000_000).optional(),
+          }),
+        )
+        .min(1)
+        .max(300),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("pos", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const dbGate = requireDb();
+  if (!dbGate.ok) {
+    return { ok: false, error: "DATABASE_REQUIRED — Menu library needs Postgres", code: "DATABASE_REQUIRED" };
+  }
+
+  const unknown = input.items.filter((i) => !menuLibraryEntry(i.key)).map((i) => i.key);
+  if (unknown.length > 0) {
+    return { ok: false, error: `Unknown library item: ${unknown.join(", ")}`, code: "MENU_LIBRARY_KEY" };
+  }
+
+  const outletByCategory = {
+    restaurant: await outletIdForProperty(input.propertyId, "restaurant"),
+    cafe: await outletIdForProperty(input.propertyId, "cafe"),
+    bar: await outletIdForProperty(input.propertyId, "bar"),
+  };
+
+  const result = await withSqlTransaction(async (q) => {
+    const prop = await q<{ id: string }>(
+      `SELECT id::text AS id FROM v2.properties WHERE id = $1::uuid FOR UPDATE`,
+      [input.propertyId],
+    );
+    if (!prop[0]) return { added: [] as string[], skipped: [] as string[], missingProperty: true };
+
+    const existing = await q<{ name: string; catalog_sku: string | null }>(
+      `SELECT name, catalog_sku FROM v2.menu_items WHERE property_id = $1::uuid`,
+      [input.propertyId],
+    );
+    const presence = {
+      catalogSkus: new Set(existing.flatMap((r) => (r.catalog_sku ? [r.catalog_sku] : []))),
+      names: new Set(existing.map((r) => normalizeMenuName(r.name))),
+    };
+
+    const added: string[] = [];
+    const skipped: string[] = [];
+    for (const pick of input.items) {
+      const entry = menuLibraryEntry(pick.key)!;
+      if (libraryEntryOnMenu(entry, presence)) {
+        skipped.push(entry.name);
+        continue;
+      }
+      const ins = await q<{ id: string }>(
+        `INSERT INTO v2.menu_items (
+           property_id, outlet_id, name, category, net_price, active, version,
+           station, sell_size, inventory_sku_code, sku_code, sell_online, catalog_sku
+         ) VALUES (
+           $1::uuid, $2::uuid, $3, $4, $5, true, 1,
+           $6, $7, $8, $8, true, $9
+         )
+         ON CONFLICT (property_id, catalog_sku) WHERE catalog_sku IS NOT NULL DO NOTHING
+         RETURNING id::text AS id`,
+        [
+          input.propertyId,
+          outletByCategory[entry.category],
+          entry.name,
+          entry.category,
+          pick.netPrice ?? entry.netPrice,
+          entry.station,
+          entry.sellSize,
+          entry.inventorySkuCode,
+          entry.key,
+        ],
+      );
+      if (ins[0]) {
+        added.push(entry.name);
+        presence.catalogSkus.add(entry.key);
+        presence.names.add(normalizeMenuName(entry.name));
+      } else {
+        skipped.push(entry.name);
+      }
+    }
+    if (added.length > 0) {
+      await q(
+        `UPDATE v2.properties SET catalog_rev = COALESCE(catalog_rev, 1) + 1 WHERE id = $1::uuid`,
+        [input.propertyId],
+      );
+    }
+    return { added, skipped, missingProperty: false };
+  });
+
+  if (result.missingProperty) {
+    return { ok: false, error: "Property not found", code: "NOT_FOUND" };
+  }
+
+  if (result.added.length > 0) {
+    invalidatePosMenuHydration(input.propertyId);
+    await hydratePosMenuFromPublicDb(input.propertyId, { force: true });
+    ctx.audit({
+      action: "menu.addFromLibrary",
+      entityType: "menu_item",
+      entityId: input.propertyId,
+      after: { added: result.added, skipped: result.skipped },
+    });
+  }
+
+  return { ok: true, data: { added: result.added.length, skipped: result.skipped.length, names: result.added } };
 });
 
 registerCommand("menu.setActive", async (raw, ctx) => {

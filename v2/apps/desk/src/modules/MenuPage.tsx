@@ -1,6 +1,6 @@
-import { BookOpen, Link2, Plus, RefreshCw } from "lucide-react";
+import { BookOpen, Library, Link2, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Badge,
@@ -17,6 +17,7 @@ import { useFnbStore } from "../lib/fnb-store";
 import { useInventoryStore } from "../lib/inventory-store";
 import { hydrateInventoryFromApi } from "../lib/inventory-remote";
 import { useCatalogRevPoll } from "../lib/use-catalog-rev-poll";
+import { MenuLibraryPanel } from "./MenuLibraryPanel";
 
 type MenuCategory =
   | "restaurant"
@@ -46,6 +47,15 @@ type MenuAdminItem = {
 };
 
 type CatFilter = "all" | MenuCategory;
+
+/** Onboarding stored descriptive groups ("Bhutanese Beer"); fold them into the POS category tabs. */
+function categoryTab(m: MenuAdminItem): MenuCategory {
+  const c = m.category.toLowerCase();
+  if (c === "restaurant" || c === "bar" || c === "cafe" || c === "room_service" || c === "banquet") return c;
+  if (m.sellSize || (m.station === "bar" && !c.includes("cafe"))) return "bar";
+  if (c.includes("cafe") || c.includes("coffee") || c.includes("tea")) return "cafe";
+  return "restaurant";
+}
 
 const CATEGORIES: { id: MenuCategory; label: string }[] = [
   { id: "restaurant", label: "Restaurant" },
@@ -95,6 +105,18 @@ export function MenuPage() {
   const [q, setQ] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const libraryOpen = params.get("library") === "1";
+  const setLibraryOpen = (open: boolean) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (open) next.set("library", "1");
+        else next.delete("library");
+        return next;
+      },
+      { replace: true },
+    );
 
   const load = useCallback(() => {
     start(() => {
@@ -131,7 +153,7 @@ export function MenuPage() {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return items.filter((m) => {
-      if (cat !== "all" && m.category !== cat) return false;
+      if (cat !== "all" && categoryTab(m) !== cat) return false;
       if (!needle) return true;
       return (
         m.name.toLowerCase().includes(needle) ||
@@ -146,9 +168,7 @@ export function MenuPage() {
     setForm({
       id: m.id,
       name: m.name,
-      category: (CATEGORIES.some((c) => c.id === m.category)
-        ? m.category
-        : "restaurant") as MenuCategory,
+      category: categoryTab(m),
       netPrice: String(m.netPrice),
       station: (STATIONS.includes(m.station as (typeof STATIONS)[number])
         ? m.station
@@ -281,6 +301,15 @@ export function MenuPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() => setLibraryOpen(true)}
+              className="hos-btn-ink !min-h-9"
+              data-testid="menu-open-library"
+            >
+              <Library className="mr-1 size-3.5" aria-hidden />
+              Add from menu library
+            </Button>
             <Link
               to="/stock"
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold text-[var(--hos-primary)]"
@@ -298,7 +327,16 @@ export function MenuPage() {
         </div>
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <GlassPanel className="flex min-h-0 flex-col gap-3 p-3">
+          <GlassPanel className="relative flex min-h-[min(70vh,720px)] flex-col gap-3 p-3">
+            {libraryOpen ? (
+              <MenuLibraryPanel
+                onClose={() => setLibraryOpen(false)}
+                onAdded={() => {
+                  load();
+                  void hydrateCatalog();
+                }}
+              />
+            ) : null}
             <MorphTabs
               glowId="menuCatGlow"
               value={cat}
@@ -334,7 +372,12 @@ export function MenuPage() {
             ) : filtered.length === 0 ? (
               <EmptyState
                 title="No menu items"
-                description="Add a dish or bar pack on the right. Bar items need a Stock SKU to drain on sell."
+                description="Pick ready dishes and drinks from the Bhutan menu library, or create your own item on the right."
+                action={
+                  <Button size="sm" onClick={() => setLibraryOpen(true)}>
+                    Open menu library
+                  </Button>
+                }
               />
             ) : (
               <div className="hos-scrollbar-slim max-h-[min(70vh,720px)] overflow-auto rounded-lg border border-[var(--hos-line)]">
