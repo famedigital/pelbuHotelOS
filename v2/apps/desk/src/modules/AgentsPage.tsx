@@ -23,6 +23,7 @@ import { buildPartneredAgentRows, type PartneredAgentRow } from "../lib/b2b-port
 import { DEMO_MOU_PROPERTY_ID, useMouStore } from "../lib/mou-store";
 import { usePartnerPortalStore } from "../lib/partner-portal-store";
 import { useExtrasStore } from "../lib/extras-store";
+import { hydratePartnersRemote } from "../lib/partners-remote";
 import { formatNu, useFrontOfficeStore, type Stay } from "../lib/front-office-store";
 import {
   agentHasBookings,
@@ -53,6 +54,8 @@ function stayMatchesAgent(stay: Stay, agent: Agent): boolean {
 export function AgentsPage() {
   const [params, setParams] = useSearchParams();
   const vaultAgents = useCommercialStore((s) => s.agents);
+  const agentsLoaded = useCommercialStore((s) => s.agentsLoaded);
+  const agentsError = useCommercialStore((s) => s.agentsError);
   const agents = useMemo(
     () => properAgentDirectory(vaultAgents),
     [vaultAgents],
@@ -520,13 +523,29 @@ export function AgentsPage() {
             unpaid
           </p>
 
-          {agents.length === 0 ? (
+          {agents.length === 0 && agentsError ? (
             <EmptyState
-              title="No agents yet"
-              description="Onboard a B2B agent in Super Admin."
+              title="Could not load agents"
+              description={`${agentsError} — your agents are safe; retry to reload the list.`}
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void hydratePartnersRemote()}>
+                  Retry
+                </Button>
+              }
+            />
+          ) : agents.length === 0 && !agentsLoaded ? (
+            <div className="grid gap-2" aria-busy="true" aria-label="Loading agents">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-14 animate-pulse rounded-2xl bg-[var(--hos-canvas-2)]" />
+              ))}
+            </div>
+          ) : agents.length === 0 ? (
+            <EmptyState
+              title="No travel agents at this hotel yet"
+              description="Pick agents from the national Partner Registry (900+ Bhutan, Jaigaon and India agencies) or add a new one there."
               action={
                 <Button size="sm" variant="secondary" asChild>
-                  <Link to="/superadmin">Super Admin</Link>
+                  <Link to="/registry">Open Partner Registry</Link>
                 </Button>
               }
             />

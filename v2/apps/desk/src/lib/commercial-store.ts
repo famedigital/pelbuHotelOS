@@ -168,6 +168,10 @@ type CommercialState = {
   partnerRows: PartnerRow[];
   ledger: Record<string, AgentLedgerRow>;
   agents: Agent[];
+  /** True once the server agent list for this property has arrived (even if empty). */
+  agentsLoaded: boolean;
+  agentsError: string | null;
+  setAgentsError: (error: string) => void;
   setEntryMode: (m: EntryMode) => void;
   setScOn: (v: boolean) => void;
   setScInclusive: (v: boolean) => void;
@@ -481,6 +485,9 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
     partnerRows: [],
     ledger: {},
     agents: [],
+    agentsLoaded: false,
+    agentsError: null,
+    setAgentsError: (error) => set({ agentsError: error }),
 
     setEntryMode: (m) => {
       if (m === "net") {
@@ -547,6 +554,8 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
         partnerRows: [],
         ledger: {},
         agents: [],
+        agentsLoaded: false,
+        agentsError: null,
       }),
 
     hydrateRateCards: async () => {
@@ -664,6 +673,8 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       set((s) => ({
         partnerRows: rows,
         agents: mapAgents(rows, s.agentLinks, s.ledger, s.rateCards),
+        agentsLoaded: true,
+        agentsError: null,
       })),
 
     quoteDisplay: (net) => {

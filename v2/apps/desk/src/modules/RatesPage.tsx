@@ -506,7 +506,7 @@ export function RatesPage() {
               </select>
               {agents.length === 0 ? (
                 <span className="text-[10px] text-[var(--hos-ink-3)]">
-                  No agents yet — add them under Agents first.
+                  No agents at this hotel yet — pick them in Partner Registry first.
                 </span>
               ) : null}
             </label>

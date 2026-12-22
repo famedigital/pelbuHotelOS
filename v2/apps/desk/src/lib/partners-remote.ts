@@ -48,7 +48,9 @@ export async function hydratePartnersRemote(): Promise<PartnersHydrateResult> {
       guides?: PartnersSnapshotGuide[];
     }>(`/v1/partners/snapshot?propertyId=${encodeURIComponent(propertyId)}`);
     if (!res.ok) {
-      return { ok: false, error: res.error ?? "Partners hydrate failed" };
+      const error = res.error ?? "Partners hydrate failed";
+      useCommercialStore.getState().setAgentsError(error);
+      return { ok: false, error };
     }
     const agents = res.agents ?? [];
     const guides = res.guides ?? [];
@@ -61,6 +63,7 @@ export async function hydratePartnersRemote(): Promise<PartnersHydrateResult> {
     const message =
       err instanceof Error ? err.message : "Partners hydrate failed";
     console.error("[partners-remote] hydrate failed", err);
+    useCommercialStore.getState().setAgentsError(message);
     return { ok: false, error: message };
   }
 }
