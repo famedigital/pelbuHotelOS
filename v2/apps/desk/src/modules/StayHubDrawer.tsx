@@ -62,6 +62,8 @@ import { verifyDeskManagerPin } from "../lib/desk-pin";
 import { deskCan } from "../lib/desk-auth";
 import { fnbOrdersByFolioLine, useStayFnb } from "../lib/stay-logistics-remote";
 import { StayTripPanel } from "./stayhub/StayTripPanel";
+import { NationalityCombobox } from "../components/NationalityCombobox";
+import { printRegistrationCardForStay } from "../lib/registration-card-stay";
 import { FnbOrderItems, StayFnbPanel } from "./stayhub/StayFnbPanel";
 
 const LUGGAGE_COLORS = ["black", "blue", "red", "grey", "mixed"] as const;
@@ -1316,10 +1318,13 @@ export function StayHubDrawer() {
                   size="sm"
                   variant="ghost"
                   className="!h-9 !min-w-9 !rounded-xl !px-2 text-[12px]"
-                  onClick={() =>
-                    navigate(`/print/fo?stay=${encodeURIComponent(stay.id)}`)
-                  }
+                  onClick={() => {
+                    if (!printRegistrationCardForStay(stay, groupMeta)) {
+                      toast.error("Pop-up blocked — allow pop-ups for the desk to print the registration card");
+                    }
+                  }}
                   aria-label="Registration card"
+                  data-testid="stayhub-reg-card"
                 >
                   Reg
                 </Button>
@@ -1358,12 +1363,11 @@ export function StayHubDrawer() {
                 </label>
                 <label className="mt-1.5 grid gap-1 text-[11px] font-medium text-[var(--hos-ink-2)]">
                   Nationality
-                  <input
+                  <NationalityCombobox
                     data-testid="stayhub-doc-nat"
                     value={natDraft}
-                    onChange={(e) => setNatDraft(e.target.value)}
-                    placeholder="e.g. Bhutanese"
-                    className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2 text-sm"
+                    onChange={setNatDraft}
+                    className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2 text-[16px] md:text-sm"
                   />
                 </label>
                 <div className="mt-2 flex gap-1.5">

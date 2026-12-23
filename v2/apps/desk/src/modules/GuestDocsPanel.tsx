@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Camera, CloudUpload, ImagePlus, Loader2, UserRound } from "lucide-react";
+import { NationalityCombobox } from "../components/NationalityCombobox";
 import { toast } from "sonner";
 import { Badge, Button, useIsPhone, useIsTablet } from "@hos-v2/ui";
 import type { Stay } from "../lib/front-office-store";
@@ -335,9 +336,9 @@ export function GuestDocsPanel({
             <li
               key={row.stayId}
               data-testid={`stayhub-guest-row-${row.stayId}`}
-              className="overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+              className="rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-primary)_6%,var(--hos-cell))] px-3 py-2">
+              <div className="flex items-center justify-between gap-2 rounded-t-2xl border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-primary)_6%,var(--hos-cell))] px-3 py-2">
                 <div className="flex min-w-0 items-baseline gap-2">
                   <span className="font-mono text-[13px] font-semibold tabular-nums text-[var(--hos-ink)]">
                     Rm {live?.roomNumber ?? "—"}
@@ -464,15 +465,10 @@ export function GuestDocsPanel({
                     </label>
                     <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
                       Nationality
-                      <input
+                      <NationalityCombobox
                         value={row.nationality}
-                        onChange={(e) =>
-                          patchRow(row.stayId, {
-                            nationality: e.target.value,
-                          })
-                        }
-                        className="hos-input !min-h-11 !rounded-xl !text-[14px]"
-                        autoComplete="country-name"
+                        onChange={(nationality) => patchRow(row.stayId, { nationality })}
+                        className="hos-input !min-h-11 !rounded-xl !text-[16px] md:!text-[14px]"
                       />
                     </label>
                   </div>
@@ -524,14 +520,13 @@ export function GuestDocsPanel({
                         </label>
                         <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
                           Nat.
-                          <input
+                          <NationalityCombobox
                             value={row.companionNationality}
-                            onChange={(e) =>
-                              patchRow(row.stayId, {
-                                companionNationality: e.target.value,
-                              })
+                            onChange={(companionNationality) =>
+                              patchRow(row.stayId, { companionNationality })
                             }
-                            className="hos-input !min-h-10 !rounded-xl !text-[13px]"
+                            placeholder="Search…"
+                            className="hos-input !min-h-10 !rounded-xl !text-[16px] md:!text-[13px]"
                           />
                         </label>
                       </div>
