@@ -353,15 +353,22 @@ export function FastBookModal() {
    * Preview = exactly what check-in posts: EP room band per room + meals for the
    * real adults/children (card meal costs, else hotel per-guest rate) + extra bed.
    */
-  const mealPerRoomNight = useMemo(
+  /* Per room line: a custom CP/MAP/AP card row for that room type replaces EP + meal costs. */
+  const mealAllRoomsPerNight = useMemo(
     () =>
-      stayMealNightNet({
-        plan: mealPlan,
-        adults,
-        children,
-        rateCardId: pickupCardId || null,
-      }),
-    [mealPlan, adults, children, pickupCardId, rateCards, agents, propertyMealRates],
+      roomLines.slice(0, roomsCount).reduce(
+        (sum, line) =>
+          sum +
+          stayMealNightNet({
+            plan: mealPlan,
+            adults,
+            children,
+            rateCardId: pickupCardId || null,
+            typeCode: line.typeCode,
+          }),
+        0,
+      ),
+    [mealPlan, adults, children, pickupCardId, rateCards, agents, propertyMealRates, roomLines, roomsCount, cells, season],
   );
   const extraBedCharge = extraBed ? EXTRA_BED_NIGHTLY_NET * nights * roomsCount : 0;
 
@@ -394,7 +401,7 @@ export function FastBookModal() {
         }).room * nights;
       }
     }
-    const mealNet = mealPerRoomNight * nights * roomsCount;
+    const mealNet = mealAllRoomsPerNight * nights;
     const totalNet = baseRoomNet + mealNet + extraBedCharge;
     const tax = taxBreakdown(totalNet);
     return {
@@ -418,7 +425,7 @@ export function FastBookModal() {
     adults,
     nights,
     roomsCount,
-    mealPerRoomNight,
+    mealAllRoomsPerNight,
     extraBedCharge,
     propertyMealRates,
     typeMeta.nightlyNet,

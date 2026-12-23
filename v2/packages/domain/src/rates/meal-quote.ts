@@ -90,6 +90,39 @@ export function mealNetPerNight(input: {
   return { plan, source: "property", components: [], total };
 }
 
+/** One rate-card row: room nets per occupancy band. */
+export type CardBandNets = {
+  doubleNet: number;
+  singleNet: number;
+  extraNet: number;
+  childNet: number;
+};
+
+/** Card net for real pax: 1 adult = single, 2+ = double plus extra band per adult beyond 2, child band per child. */
+export function occupancyNet(bands: CardBandNets, adults: number, children = 0): number {
+  const a = clampCount(adults);
+  const c = clampCount(children);
+  const base = a >= 2 ? bands.doubleNet : a === 1 ? bands.singleNet : 0;
+  const extras = Math.max(0, a - 2) * bands.extraNet;
+  return round2(Math.max(0, base) + Math.max(0, extras) + c * Math.max(0, bands.childNet));
+}
+
+/**
+ * Meal portion of a custom CP/MAP/AP card row (agent contracts that are not EP + meals):
+ * the folio keeps the EP room line, so meals = plan row − EP row for the same pax. Never negative.
+ */
+export function customPlanMealNet(input: {
+  plan: CardBandNets;
+  ep: CardBandNets;
+  adults: number;
+  children?: number;
+}): number {
+  const diff =
+    occupancyNet(input.plan, input.adults, input.children) -
+    occupancyNet(input.ep, input.adults, input.children);
+  return round2(Math.max(0, diff));
+}
+
 export type RoomNightQuote = {
   room: number;
   extraBeds: number;

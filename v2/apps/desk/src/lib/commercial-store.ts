@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   cleanAgentDisplayName,
+  customPlanMealNet,
   mealNetPerNight,
   type MealComponentCosts,
   type PropertyMealPlanRates,
@@ -65,8 +66,10 @@ export type RateCell = {
   extraNet: number;
   /** Child sharing (child meals on the plan) */
   childNet: number;
-  /** True for CP/MAP/AP: EP room net + meal costs (read-only in the grid). */
+  /** True for CP/MAP/AP computed as EP room net + meal costs. */
   derived: boolean;
+  /** True for a CP/MAP/AP row typed on the card (agent contract rate), overriding EP + meals. */
+  custom: boolean;
 };
 
 export type RoomTypeOption = { id: string; code: RoomTypeCode; name: string };
@@ -190,6 +193,8 @@ type CommercialState = {
     band: OccupancyBand,
     net: number,
   ) => Promise<Result>;
+  /** Remove the custom CP/MAP/AP row for the current season/plan → back to EP + meal costs. */
+  clearPlanRate: (rateCardId: string, typeCode: RoomTypeCode) => Promise<Result>;
   setMealCosts: (rateCardId: string, patch: Partial<MealCosts>) => Promise<Result>;
   createRateCard: (input: {
     code: string;
@@ -330,6 +335,8 @@ export function stayMealNightNet(input: {
   agencyName?: string | null;
   agentId?: string | null;
   rateCardId?: string | null;
+  /** Room type on the stay — needed to honour a custom CP/MAP/AP row on the card. */
+  typeCode?: string | null;
 }): number {
   if (input.plan === "EP") return 0;
   const s = useCommercialStore.getState();
@@ -345,6 +352,13 @@ export function stayMealNightNet(input: {
   const hasChildren = input.children != null && Number.isFinite(Number(input.children));
   const adults = hasAdults ? Math.max(0, Math.floor(Number(input.adults))) : hasChildren ? 0 : 1;
   const children = hasChildren ? Math.max(0, Math.floor(Number(input.children))) : 0;
+  if (input.typeCode) {
+    const planRow = findRateCell(s.cells, cardId, input.typeCode, s.season, input.plan);
+    const epRow = findRateCell(s.cells, cardId, input.typeCode, s.season, "EP");
+    if (planRow?.custom && epRow) {
+      return customPlanMealNet({ plan: planRow, ep: epRow, adults, children });
+    }
+  }
   return mealNetPerNight({
     plan: input.plan,
     adults,
@@ -354,7 +368,10 @@ export function stayMealNightNet(input: {
   }).total;
 }
 
-/** EP server cells → full grid (EP editable + CP/MAP/AP derived from meal costs). */
+const cellKey = (cardId: string, typeCode: string, season: Season, plan: MealPlan) =>
+  `${cardId}|${typeCode}|${season}|${plan}`;
+
+/** Server cells → full grid: EP rows, custom CP/MAP/AP rows as typed, other plans = EP + meal costs. */
 function buildCells(
   cards: RateCard[],
   serverCells: ServerCell[],
@@ -362,10 +379,32 @@ function buildCells(
 ): RateCell[] {
   const out: RateCell[] = [];
   const cardById = new Map(cards.map((c) => [c.id, c]));
+  const customByKey = new Map<string, ServerCell>();
+  for (const c of serverCells) {
+    if (c.mealPlan !== "EP") customByKey.set(cellKey(c.rateCardId, c.typeCode, c.season, c.mealPlan), c);
+  }
   for (const c of serverCells) {
     if (c.mealPlan !== "EP") continue;
     const card = cardById.get(c.rateCardId);
     for (const plan of MEAL_PLANS) {
+      const custom = plan === "EP" ? undefined : customByKey.get(cellKey(c.rateCardId, c.typeCode, c.season, plan));
+      if (custom) {
+        out.push({
+          rateCardId: c.rateCardId,
+          roomTypeId: c.roomTypeId,
+          typeCode: c.typeCode,
+          season: c.season,
+          mealPlan: plan,
+          netAmount: custom.doubleNet,
+          doubleNet: custom.doubleNet,
+          singleNet: custom.singleNet,
+          extraNet: custom.extraNet,
+          childNet: custom.childNet,
+          derived: false,
+          custom: true,
+        });
+        continue;
+      }
       const add = (band: OccupancyBand) =>
         plan === "EP"
           ? 0
@@ -383,6 +422,7 @@ function buildCells(
         extraNet: Math.round(c.extraNet + add("extra")),
         childNet: Math.round(c.childNet + add("child")),
         derived: plan !== "EP",
+        custom: false,
       });
     }
   }
@@ -593,26 +633,24 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
 
     setOccupancyRate: async (rateCardId, typeCode, band, net) => {
       const { season, mealPlan, cells, roomTypes } = get();
-      if (mealPlan !== "EP") {
-        return {
-          ok: false,
-          error: "Edit room rates on EP — CP / MAP / AP add the card's meal costs automatically",
-        };
-      }
       const value = Math.max(0, Math.round(net));
+      /* CP/MAP/AP: the first edit pins the whole row, seeding untouched bands with what the grid showed. */
       const existing = cells.find(
         (c) =>
           c.rateCardId === rateCardId &&
           c.typeCode === typeCode &&
           c.season === season &&
-          c.mealPlan === "EP",
+          c.mealPlan === mealPlan,
       );
+      if (mealPlan !== "EP" && !existing) {
+        return { ok: false, error: `Set the EP room rate for ${typeCode} first` };
+      }
       const roomTypeId = existing?.roomTypeId ?? roomTypes.find((t) => t.code === typeCode)?.id;
       if (!roomTypeId) return { ok: false, error: `Room type ${typeCode} is not on the server yet` };
       const cell = {
         roomTypeId,
         season,
-        mealPlan: "EP" as const,
+        mealPlan,
         doubleNet: existing?.doubleNet ?? 0,
         singleNet: existing?.singleNet ?? 0,
         extraNet: existing?.extraNet ?? 0,
@@ -623,6 +661,26 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       else if (band === "extra") cell.extraNet = value;
       else cell.childNet = value;
       const res = await runCardCommand("rates.cardSetCells", { rateCardId, cells: [cell] });
+      return res.ok ? { ok: true } : res;
+    },
+
+    clearPlanRate: async (rateCardId, typeCode) => {
+      const { season, mealPlan, cells } = get();
+      if (mealPlan === "EP") return { ok: false, error: "EP is the base room rate — edit it instead" };
+      const row = cells.find(
+        (c) =>
+          c.rateCardId === rateCardId &&
+          c.typeCode === typeCode &&
+          c.season === season &&
+          c.mealPlan === mealPlan,
+      );
+      if (!row?.custom) return { ok: true };
+      const res = await runCardCommand("rates.cardClearPlanCell", {
+        rateCardId,
+        roomTypeId: row.roomTypeId,
+        season,
+        mealPlan,
+      });
       return res.ok ? { ok: true } : res;
     },
 

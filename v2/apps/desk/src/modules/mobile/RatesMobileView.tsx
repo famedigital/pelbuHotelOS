@@ -96,6 +96,8 @@ export function RatesMobileView() {
   const setGstInclusive = useCommercialStore((s) => s.setGstInclusive);
   const selectRateCard = useCommercialStore((s) => s.selectRateCard);
   const setOccupancyRate = useCommercialStore((s) => s.setOccupancyRate);
+  const clearPlanRate = useCommercialStore((s) => s.clearPlanRate);
+  const [resetting, setResetting] = useState(false);
   const createRateCard = useCommercialStore((s) => s.createRateCard);
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
   const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
@@ -693,12 +695,33 @@ export function RatesMobileView() {
               quoteDisplay={quoteDisplay}
               scOn={scOn}
               gstOn={gstOn}
-              disabled={!selected || mealPlan !== "EP"}
+              disabled={!selected || (mealPlan !== "EP" && !editingCell)}
             />
             {mealPlan !== "EP" ? (
-              <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
-                {mealPlan} = room rate + this card&apos;s meal costs. Edit room rates on EP.
-              </p>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--hos-ink-3)]">
+                <p className="m-0">
+                  {editingCell?.custom
+                    ? `Custom ${mealPlan} rate for this card.`
+                    : `${mealPlan} = room rate + this card's meal costs. Type to set a custom ${mealPlan} rate.`}
+                </p>
+                {editingCell?.custom && selected ? (
+                  <button
+                    type="button"
+                    disabled={resetting}
+                    className="shrink-0 font-medium underline underline-offset-2 disabled:opacity-50"
+                    onClick={() => {
+                      setResetting(true);
+                      void clearPlanRate(selected.id, editType).then((res) => {
+                        setResetting(false);
+                        if (!res.ok) toast.error("Reset failed", { description: res.error });
+                        else toast.success(`${mealPlan} back to EP + meal costs`);
+                      });
+                    }}
+                  >
+                    {resetting ? "Resetting…" : "Reset"}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
             {selected ? <RateCardMealCosts card={selected} /> : null}
             <Button

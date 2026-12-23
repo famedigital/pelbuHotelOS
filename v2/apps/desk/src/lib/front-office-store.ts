@@ -911,7 +911,7 @@ function paymentLine(
 
 /** Meal net for one night of this stay (rate card meal costs × real pax). */
 export function stayMealNet(
-  stay: Partial<Pick<Stay, "adults" | "children" | "agencyName">>,
+  stay: Partial<Pick<Stay, "adults" | "children" | "agencyName" | "typeCode">>,
   plan: MealPlan,
 ): number {
   return stayMealNightNet({
@@ -919,6 +919,7 @@ export function stayMealNet(
     adults: stay.adults,
     children: stay.children,
     agencyName: stay.agencyName,
+    typeCode: stay.typeCode,
   });
 }
 

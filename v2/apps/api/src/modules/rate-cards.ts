@@ -514,6 +514,37 @@ registerCommand("rates.cardSetCells", async (raw, ctx) => {
   });
 });
 
+/** Drop a custom CP/MAP/AP row so that plan goes back to EP room + card meal costs. EP rows are never cleared. */
+registerCommand("rates.cardClearPlanCell", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      rateCardId: z.string().uuid(),
+      roomTypeId: z.string().uuid(),
+      season: z.enum(SEASONS),
+      mealPlan: z.enum(["CP", "MAP", "AP"]),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("rates", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  return execute("rates.cardClearPlanCell", ctx, input.propertyId, input.idempotencyKey, async (tx) => {
+    const card = await tx<{ id: string }>(
+      `SELECT id::text FROM v2.rate_cards WHERE id = $1::uuid AND property_id = $2::uuid FOR UPDATE`,
+      [input.rateCardId, input.propertyId],
+    );
+    if (!card[0]) throw new RateCardError("Rate card not found", "NOT_FOUND");
+    await tx(
+      `DELETE FROM v2.rate_card_cells
+        WHERE property_id = $1::uuid AND rate_card_id = $2::uuid AND room_type_id = $3::uuid
+          AND season = $4 AND meal_plan = $5 AND meal_plan <> 'EP'`,
+      [input.propertyId, input.rateCardId, input.roomTypeId, input.season, input.mealPlan],
+    );
+  });
+});
+
 registerCommand("rates.cardAssignAgent", async (raw, ctx) => {
   const input = z
     .object({

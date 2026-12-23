@@ -136,6 +136,8 @@ export function RatesPage() {
   const setGstInclusive = useCommercialStore((s) => s.setGstInclusive);
   const selectRateCard = useCommercialStore((s) => s.selectRateCard);
   const setOccupancyRate = useCommercialStore((s) => s.setOccupancyRate);
+  const clearPlanRate = useCommercialStore((s) => s.clearPlanRate);
+  const [resettingType, setResettingType] = useState<string | null>(null);
   const createRateCard = useCommercialStore((s) => s.createRateCard);
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
   const setMealCosts = useCommercialStore((s) => s.setMealCosts);
@@ -346,6 +348,15 @@ export function RatesPage() {
   const saveRate = async (cardId: string, typeCode: RoomTypeCode, band: OccupancyBand, net: number) => {
     const res = await setOccupancyRate(cardId, typeCode, band, net);
     if (!res.ok) toast.error("Rate not saved", { description: res.error });
+  };
+
+  const resetPlanRow = async (cardId: string, typeCode: RoomTypeCode) => {
+    if (resettingType) return;
+    setResettingType(typeCode);
+    const res = await clearPlanRate(cardId, typeCode);
+    setResettingType(null);
+    if (!res.ok) toast.error("Reset failed", { description: res.error });
+    else toast.success(`${typeCode} ${mealPlan} back to EP + meal costs`);
   };
 
   if (isPhone) return <RatesMobileView />;
@@ -843,7 +854,11 @@ export function RatesPage() {
               <p className="m-0 text-[11px] font-medium text-[var(--hos-ink-3)]">
                 Matrix · {season} · {mealPlan} · {fieldModeLabel}
               </p>
-              <span className="text-[10px] text-[var(--hos-ink-3)]">Enter / blur saves</span>
+              <span className="text-[10px] text-[var(--hos-ink-3)]">
+                {mealPlan === "EP"
+                  ? "Enter / blur saves"
+                  : `Blank rows = EP + meal costs · type a ${mealPlan} rate to override`}
+              </span>
             </div>
             <div className="hos-scrollbar-slim overflow-x-auto">
             <table className="w-full min-w-[720px] border-collapse text-left text-xs">
@@ -883,6 +898,25 @@ export function RatesPage() {
                           {t.code}
                         </strong>
                         <div className="text-[10px] text-[var(--hos-ink-3)]">{t.name}</div>
+                        {mealPlan !== "EP" && cell ? (
+                          cell.custom ? (
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <span className="rounded-full bg-[color-mix(in_srgb,var(--hos-primary)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--hos-primary)]">
+                                Custom {mealPlan}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!selected || resettingType !== null}
+                                onClick={() => selected && void resetPlanRow(selected.id, t.code)}
+                                className="text-[9px] font-medium text-[var(--hos-ink-3)] underline underline-offset-2 hover:text-[var(--hos-ink)] disabled:opacity-50"
+                              >
+                                {resettingType === t.code ? "Resetting…" : "Reset"}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-1 text-[9px] text-[var(--hos-ink-3)]">EP + meals</div>
+                          )
+                        ) : null}
                       </td>
                       {OCC_BANDS.map((b) => {
                         const key = draftKey(t.code, b.id);
@@ -902,11 +936,13 @@ export function RatesPage() {
                               inputMode="numeric"
                               aria-label={`${t.code} ${b.label}`}
                               value={editing ? draft : String(display)}
-                              disabled={!selected || mealPlan !== "EP"}
+                              disabled={!selected || (mealPlan !== "EP" && !cell)}
                               title={
-                                mealPlan !== "EP"
-                                  ? "Room rate + this card's meal costs — edit room rates on EP"
-                                  : undefined
+                                mealPlan !== "EP" && !cell
+                                  ? "Set the EP room rate first"
+                                  : mealPlan !== "EP" && !cell?.custom
+                                    ? `EP + meal costs — type to set a custom ${mealPlan} rate`
+                                    : undefined
                               }
                               onChange={(e) => {
                                 const raw = e.target.value.replace(/[^\d.]/g, "");

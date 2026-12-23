@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_MEAL_COSTS, mealNetPerNight, mealsForPlan, quoteRoomNight } from "./meal-quote.js";
+import {
+  customPlanMealNet,
+  EMPTY_MEAL_COSTS,
+  mealNetPerNight,
+  mealsForPlan,
+  occupancyNet,
+  quoteRoomNight,
+} from "./meal-quote.js";
+
+const epRow = { doubleNet: 1800, singleNet: 1600, extraNet: 800, childNet: 0 };
+const mapRow = { doubleNet: 3000, singleNet: 2300, extraNet: 1300, childNet: 400 };
+
+test("occupancyNet picks single/double and adds extra + child bands", () => {
+  assert.equal(occupancyNet(epRow, 1), 1600);
+  assert.equal(occupancyNet(epRow, 2), 1800);
+  assert.equal(occupancyNet(epRow, 3), 2600);
+  assert.equal(occupancyNet(mapRow, 2, 1), 3400);
+  assert.equal(occupancyNet(epRow, 0), 0);
+});
+
+test("custom MAP row: meal line = plan row − EP row for real pax", () => {
+  assert.equal(customPlanMealNet({ plan: mapRow, ep: epRow, adults: 2 }), 1200);
+  assert.equal(customPlanMealNet({ plan: mapRow, ep: epRow, adults: 1 }), 700);
+  assert.equal(customPlanMealNet({ plan: mapRow, ep: epRow, adults: 3, children: 1 }), 2100);
+});
+
+test("custom plan row below EP never posts a negative meal line", () => {
+  const cheap = { doubleNet: 1500, singleNet: 1500, extraNet: 500, childNet: 0 };
+  assert.equal(customPlanMealNet({ plan: cheap, ep: epRow, adults: 2 }), 0);
+});
 
 const property = { cp: 450, map: 950, ap: 1450 };
 const card = {
