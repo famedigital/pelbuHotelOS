@@ -192,7 +192,6 @@ export function FastBookModal() {
     () => properAgentDirectory(agents.filter((a) => a.active)),
     [agents],
   );
-  const [agentQuery, setAgentQuery] = useState("");
   const rateCards = useCommercialStore((s) => s.rateCards);
   const cells = useCommercialStore((s) => s.cells);
   const propertyMealRates = useCommercialStore((s) => s.propertyMealRates);
@@ -722,6 +721,37 @@ export function FastBookModal() {
                 );
               })}
             </div>
+            {profile === "agent" ? (
+              bookingAgents.length === 0 ? (
+                <span className="rounded-full border border-dashed border-[var(--hos-line)] px-3 py-1.5 text-[11px] text-[var(--hos-ink-3)]">
+                  No agents loaded — PIN into the live hotel
+                </span>
+              ) : (
+                <select
+                  value={selectedAgentId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedAgentId(id);
+                    const ag = bookingAgents.find((a) => a.id === id);
+                    if (ag) setRateCardId(ag.rateCardId);
+                  }}
+                  aria-label="Tour operator"
+                  data-testid="fast-book-agent"
+                  className={`min-h-9 min-w-0 flex-1 rounded-full border px-3.5 text-[12px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:max-w-sm ${
+                    selectedAgentId
+                      ? "border-[rgba(245,158,11,0.45)] bg-[rgba(245,158,11,0.08)]"
+                      : "border-[var(--hos-ruby)] bg-[var(--hos-cell)]"
+                  }`}
+                >
+                  <option value="">Select tour operator…</option>
+                  {bookingAgents.map((ag) => (
+                    <option key={ag.id} value={ag.id}>
+                      {formatAgentPickerLabel(ag)}
+                    </option>
+                  ))}
+                </select>
+              )
+            ) : null}
             <Badge
               tone={asHold ? "danger" : "success"}
               className="ml-auto border border-[var(--hos-line)]"
@@ -1098,61 +1128,6 @@ export function FastBookModal() {
 
               {profile === "agent" ? (
                 <div className="space-y-2 rounded-2xl border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.06)] p-3">
-                  <label className="grid gap-1.5">
-                    <span className="text-[11px] font-semibold text-[var(--hos-ink)]">
-                      Tour operator
-                    </span>
-                    {bookingAgents.length === 0 ? (
-                      <p className="m-0 rounded-xl border border-dashed border-[var(--hos-line)] px-3 py-2 text-[12px] text-[var(--hos-ink-3)]">
-                        No agents hydrated — PIN into the live hotel so the partners
-                        vault can load from Postgres.
-                      </p>
-                    ) : (
-                      <div className="grid gap-1.5">
-                        <input
-                          type="search"
-                          value={agentQuery}
-                          onChange={(e) => setAgentQuery(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              e.currentTarget.blur();
-                              setAgentQuery("");
-                            }
-                          }}
-                          placeholder="Search tour operator…"
-                          className={fieldClass}
-                          autoComplete="off"
-                        />
-                        <select
-                          value={selectedAgentId}
-                          onChange={(e) => {
-                            const id = e.target.value;
-                            setSelectedAgentId(id);
-                            const ag = bookingAgents.find((a) => a.id === id);
-                            if (ag) setRateCardId(ag.rateCardId);
-                          }}
-                          className={fieldClass}
-                          aria-label="Tour operator"
-                        >
-                          <option value="">Select tour operator…</option>
-                          {bookingAgents
-                            .filter((ag) => {
-                              const q = agentQuery.trim().toLowerCase();
-                              if (!q || ag.id === selectedAgentId) return true;
-                              return (
-                                ag.name.toLowerCase().includes(q) ||
-                                ag.code.toLowerCase().includes(q)
-                              );
-                            })
-                            .map((ag) => (
-                              <option key={ag.id} value={ag.id}>
-                                {formatAgentPickerLabel(ag)}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    )}
-                  </label>
                   <input
                     placeholder="Voucher / MoU ref"
                     value={voucherNo}
