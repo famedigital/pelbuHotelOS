@@ -1490,6 +1490,7 @@ export function StayHubDrawer() {
                 <button
                   key={t.id}
                   type="button"
+                  data-testid={`stayhub-tab-${t.id}`}
                   onClick={() => setTab(t.id)}
                   className={[
                     "relative whitespace-nowrap px-2.5 py-2 text-[12.5px] font-semibold transition-colors",

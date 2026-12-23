@@ -15,7 +15,9 @@ export function RegistryPickField({
   disabled,
   onText,
   onPick,
+  testId,
 }: {
+  testId?: string;
   kind: Kind;
   label: string;
   value: string;
@@ -77,6 +79,7 @@ export function RegistryPickField({
       </span>
       <input
         ref={inputRef}
+        data-testid={testId}
         type="text"
         value={value}
         disabled={disabled}

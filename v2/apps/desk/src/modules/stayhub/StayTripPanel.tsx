@@ -222,6 +222,7 @@ export function StayTripPanel({ stay, party, canEdit }: { stay: Stay; party: Sta
           <RegistryPickField
             kind="guide"
             label="Guide"
+            testId="stayhub-trip-guide"
             value={draft.guideName}
             linked={Boolean(draft.guideRegistryId)}
             disabled={disabled}
@@ -285,7 +286,7 @@ export function StayTripPanel({ stay, party, canEdit }: { stay: Stay; party: Sta
       <Section title="Arrival · departure">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           <Field label="Arrive (HH:MM)">
-            <input className={FIELD_CLASS} value={draft.arrivalTime} disabled={disabled} placeholder="14:30" inputMode="numeric" onChange={(e) => set("arrivalTime", e.target.value.replace(/[^\d:.]/g, "").slice(0, 5))} />
+            <input data-testid="stayhub-trip-arrival-time" className={FIELD_CLASS} value={draft.arrivalTime} disabled={disabled} placeholder="14:30" inputMode="numeric" onChange={(e) => set("arrivalTime", e.target.value.replace(/[^\d:.]/g, "").slice(0, 5))} />
           </Field>
           <Field label="Arrival flight">
             <input className={FIELD_CLASS} value={draft.arrivalFlight} disabled={disabled} placeholder="KB 540" onChange={(e) => set("arrivalFlight", e.target.value.toUpperCase())} />
@@ -335,7 +336,7 @@ export function StayTripPanel({ stay, party, canEdit }: { stay: Stay; party: Sta
       <Section title="This room · guests & diet" hint={`Room ${stay.roomNumber ?? "unassigned"}`}>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Field label="Adults">
-            <input className={FIELD_CLASS} value={draft.adults} disabled={disabled} inputMode="numeric" placeholder="2" onChange={(e) => set("adults", digits(e.target.value))} />
+            <input data-testid="stayhub-trip-adults" className={FIELD_CLASS} value={draft.adults} disabled={disabled} inputMode="numeric" placeholder="2" onChange={(e) => set("adults", digits(e.target.value))} />
           </Field>
           <Field label="Children">
             <input className={FIELD_CLASS} value={draft.children} disabled={disabled} inputMode="numeric" placeholder="0" onChange={(e) => set("children", digits(e.target.value))} />
