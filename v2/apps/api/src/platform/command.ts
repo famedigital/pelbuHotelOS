@@ -72,8 +72,20 @@ type OutboxListener = (event: OutboxRecord) => void;
 export class MemoryOutbox {
   readonly events: OutboxRecord[] = [];
   readonly receipts = new Set<string>();
+  /** Changes on every API boot — seq restarts at 0, so client cursors from an older epoch are void. */
+  readonly epoch = crypto.randomUUID();
   private seq = 0;
   private readonly listeners = new Set<OutboxListener>();
+
+  get headSeq(): number {
+    return this.seq;
+  }
+
+  /** A cursor ahead of head belongs to a previous boot — resume from head instead of dropping events. */
+  clampCursor(since: number): number {
+    if (!Number.isFinite(since) || since < 0) return 0;
+    return since > this.seq ? this.seq : since;
+  }
 
   push(propertyId: string, event: OutboxEvent): string {
     const id = crypto.randomUUID();

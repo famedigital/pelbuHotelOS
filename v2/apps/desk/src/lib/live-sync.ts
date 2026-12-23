@@ -2,11 +2,21 @@
  * Desk live sync — SSE outbox stream with poll fallback, multi-tab BroadcastChannel,
  * and visibility-aware backoff. Keeps FO boards fresh without thrashing renders.
  */
-import { apiAbsoluteUrl, sessionBearer, sessionPropertyId } from "./api";
+import {
+  HOS_PROPERTY_CHANGED_EVENT,
+  apiAbsoluteUrl,
+  sessionBearer,
+  sessionPropertyId,
+} from "./api";
 import { getQueryClient } from "./query";
 
 const TAB_CHANNEL = "hos-v2-desk-live";
 const STORAGE_CURSOR = "hos_v2_live_cursor";
+const STORAGE_EPOCH = "hos_v2_live_epoch";
+/** Safety net for changes that never reach the outbox (other API process, DB-side ops). */
+const RESYNC_INTERVAL_MS = 45_000;
+const RESYNC_MIN_GAP_MS = 15_000;
+export const LIVE_RESYNC_EVENT_TYPE = "live.resync";
 
 export type LiveStatus = "idle" | "connecting" | "live" | "poll" | "offline";
 
@@ -47,6 +57,10 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let tabChannel: BroadcastChannel | null = null;
 let visible = typeof document === "undefined" ? true : document.visibilityState === "visible";
+let serverEpoch: string | null = null;
+let resyncTimer: ReturnType<typeof setInterval> | null = null;
+let lastResyncAt = 0;
+let hadDisconnect = false;
 
 const listeners = new Set<Listener>();
 const eventHandlers = new Set<EventHandler>();
@@ -78,11 +92,66 @@ function setStatus(next: LiveStatus): void {
 function rememberCursor(seq: number): void {
   if (seq <= cursor) return;
   cursor = seq;
+  persistCursor();
+}
+
+function persistCursor(): void {
   try {
     localStorage.setItem(STORAGE_CURSOR, String(cursor));
+    if (serverEpoch) localStorage.setItem(STORAGE_EPOCH, serverEpoch);
   } catch {
     /* private mode */
   }
+}
+
+/**
+ * The API outbox lives in memory: every deploy/restart starts seq at 0 under a new
+ * epoch. Adopt the server cursor (even if lower) so new events are not dropped as
+ * "already seen", and refresh once to cover anything missed while it was down.
+ */
+function adoptServerCursor(epoch: unknown, serverCursor: unknown): void {
+  if (typeof epoch !== "string" || !epoch) return;
+  const next = typeof serverCursor === "number" && serverCursor >= 0 ? serverCursor : 0;
+  if (serverEpoch === epoch) return;
+  const firstContact = serverEpoch === null;
+  serverEpoch = epoch;
+  cursor = next;
+  persistCursor();
+  if (!firstContact || hadDisconnect) requestLiveResync("api-restarted");
+}
+
+function emitToHandlers(ev: LiveOutboxEvent, source: "sse" | "poll" | "tab"): void {
+  for (const fn of eventHandlers) {
+    try {
+      fn(ev, source);
+    } catch (err) {
+      console.error("[live-sync] handler failed", err);
+    }
+  }
+}
+
+/** Ask every subscriber to re-pull server truth (debounced by RESYNC_MIN_GAP_MS unless forced). */
+export function requestLiveResync(reason: string, force = false): void {
+  const now = Date.now();
+  if (!force && now - lastResyncAt < RESYNC_MIN_GAP_MS) return;
+  lastResyncAt = now;
+  const qc = getQueryClient();
+  for (const key of ["reservations", "finance", "till", "housekeeping", "rates", "settings"]) {
+    void qc.invalidateQueries({ queryKey: [key] });
+  }
+  emitToHandlers(
+    {
+      id: `resync-${now}`,
+      type: LIVE_RESYNC_EVENT_TYPE,
+      aggregateType: "desk",
+      aggregateId: sessionPropertyId(),
+      propertyId: sessionPropertyId(),
+      seq: cursor,
+      at: new Date(now).toISOString(),
+      payload: { reason },
+    },
+    "poll",
+  );
 }
 
 function markSeen(id: string): boolean {
@@ -122,13 +191,7 @@ function ingest(ev: LiveOutboxEvent, source: "sse" | "poll" | "tab"): void {
   eventsReceived += 1;
   notify();
   invalidateForEvent(ev);
-  for (const fn of eventHandlers) {
-    try {
-      fn(ev, source);
-    } catch (err) {
-      console.error("[live-sync] handler failed", err);
-    }
-  }
+  emitToHandlers(ev, source);
   if (source !== "tab" && tabChannel) {
     try {
       tabChannel.postMessage({ kind: "outbox", event: ev });
@@ -147,14 +210,18 @@ async function pollOnce(): Promise<void> {
     url.searchParams.set("limit", "80");
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 8_000);
-    const res = await fetch(url.toString(), { signal: controller.signal }).finally(
-      () => clearTimeout(timer),
-    );
+    const tok = sessionBearer();
+    const res = await fetch(url.toString(), {
+      signal: controller.signal,
+      headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+    }).finally(() => clearTimeout(timer));
     if (!res.ok) throw new Error(`outbox ${res.status}`);
     const body = (await res.json()) as {
       events: LiveOutboxEvent[];
       cursor?: number;
+      epoch?: string;
     };
+    adoptServerCursor(body.epoch, body.cursor);
     mode = "poll";
     setStatus("poll");
     lastError = null;
@@ -210,7 +277,7 @@ function startSse(): void {
   const source = new EventSource(url.toString());
   es = source;
 
-  source.addEventListener("hello", () => {
+  source.addEventListener("hello", (msg) => {
     mode = "sse";
     setStatus("live");
     lastError = null;
@@ -218,6 +285,16 @@ function startSse(): void {
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
+    }
+    try {
+      const hello = JSON.parse((msg as MessageEvent).data) as { epoch?: string; cursor?: number };
+      adoptServerCursor(hello.epoch, hello.cursor);
+    } catch (err) {
+      console.error("[live-sync] bad hello payload", err);
+    }
+    if (hadDisconnect) {
+      hadDisconnect = false;
+      requestLiveResync("reconnected", true);
     }
   });
 
@@ -237,6 +314,7 @@ function startSse(): void {
 
   source.onerror = () => {
     stopSse();
+    hadDisconnect = true;
     lastError = "SSE disconnected";
     setStatus("offline");
     const delay = Math.min(20_000, 1_200 * 2 ** Math.min(reconnectAttempt++, 4));
@@ -253,6 +331,7 @@ function startSse(): void {
 function onVisibility(): void {
   visible = document.visibilityState === "visible";
   if (visible) {
+    requestLiveResync("visible");
     if (mode === "sse" || status === "offline" || status === "idle") {
       startSse();
     } else {
@@ -335,25 +414,50 @@ export function publishFoTabPatch(revision: number): void {
   }
 }
 
+function onOnline(): void {
+  hadDisconnect = true;
+  setStatus("connecting");
+  startSse();
+}
+
+function onOffline(): void {
+  stopSse();
+  setStatus("offline");
+}
+
+function onFocus(): void {
+  requestLiveResync("focus");
+}
+
+/** Hotel switch: the stream is property-scoped, so reconnect under the new property. */
+function onPropertyChanged(): void {
+  if (!started) return;
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  startSse();
+}
+
 export function startLiveSync(): () => void {
   if (started) return () => undefined;
   started = true;
   try {
     const saved = Number(localStorage.getItem(STORAGE_CURSOR) ?? "0");
     if (Number.isFinite(saved) && saved > 0) cursor = saved;
+    serverEpoch = localStorage.getItem(STORAGE_EPOCH);
   } catch {
     /* ignore */
   }
   ensureTabChannel();
   document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("online", () => {
-    setStatus("connecting");
-    startSse();
-  });
-  window.addEventListener("offline", () => {
-    stopSse();
-    setStatus("offline");
-  });
+  window.addEventListener("online", onOnline);
+  window.addEventListener("offline", onOffline);
+  window.addEventListener("focus", onFocus);
+  window.addEventListener(HOS_PROPERTY_CHANGED_EVENT, onPropertyChanged);
+  resyncTimer = setInterval(() => {
+    if (visible && navigator.onLine) requestLiveResync("interval");
+  }, RESYNC_INTERVAL_MS);
   if (navigator.onLine) startSse();
   else setStatus("offline");
 
@@ -361,7 +465,13 @@ export function startLiveSync(): () => void {
     started = false;
     stopSse();
     if (pollTimer) clearTimeout(pollTimer);
+    if (resyncTimer) clearInterval(resyncTimer);
+    resyncTimer = null;
     document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("online", onOnline);
+    window.removeEventListener("offline", onOffline);
+    window.removeEventListener("focus", onFocus);
+    window.removeEventListener(HOS_PROPERTY_CHANGED_EVENT, onPropertyChanged);
     tabChannel?.close();
     tabChannel = null;
     setStatus("idle");

@@ -231,7 +231,27 @@ export async function apiGet<T>(
   return promise;
 }
 
+let commandsInFlight = 0;
+
+/** Live refresh waits while a save is in flight so polls never starve or clobber a commit. */
+export function commandsInFlightCount(): number {
+  return commandsInFlight;
+}
+
 export async function runCommandRaw<T>(
+  command: string,
+  input: Record<string, unknown>,
+  opts?: { signal?: AbortSignal },
+): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  commandsInFlight += 1;
+  try {
+    return await runCommandRawInner<T>(command, input, opts);
+  } finally {
+    commandsInFlight -= 1;
+  }
+}
+
+async function runCommandRawInner<T>(
   command: string,
   input: Record<string, unknown>,
   opts?: { signal?: AbortSignal },

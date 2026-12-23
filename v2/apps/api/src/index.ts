@@ -597,7 +597,7 @@ app.post<{
 app.get<{
   Querystring: { propertyId?: string; since?: string; limit?: string };
 }>("/v1/outbox", async (req, reply) => {
-  const since = Number(req.query.since ?? "0");
+  const since = globalOutbox.clampCursor(Number(req.query.since ?? "0"));
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? "50") || 50));
   const propertyId = req.query.propertyId;
   if (!propertyId) {
@@ -621,6 +621,7 @@ app.get<{
     receipts: globalOutbox.receipts.size,
     audit: auditBuffer.filter((a) => a.actor.propertyId === propertyId).slice(-50),
     cursor: events.length ? events[events.length - 1]!.seq : since || 0,
+    epoch: globalOutbox.epoch,
     serverTime: new Date().toISOString(),
   };
 });
@@ -633,8 +634,7 @@ app.get<{ Querystring: { propertyId?: string; since?: string; token?: string } }
     if (!propertyId) {
       return reply.code(400).send({ ok: false, error: "propertyId required" });
     }
-    let cursor = Number(req.query.since ?? "0");
-    if (!Number.isFinite(cursor) || cursor < 0) cursor = 0;
+    let cursor = globalOutbox.clampCursor(Number(req.query.since ?? "0"));
 
     const reqOrigin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (reqOrigin && !isAllowedOrigin(reqOrigin)) {
@@ -665,6 +665,7 @@ app.get<{ Querystring: { propertyId?: string; since?: string; token?: string } }
       ok: true,
       propertyId,
       cursor,
+      epoch: globalOutbox.epoch,
       serverTime: new Date().toISOString(),
     });
 

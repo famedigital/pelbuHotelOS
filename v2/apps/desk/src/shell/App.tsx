@@ -111,7 +111,13 @@ import {
 } from "../lib/dept-sop";
 import { readPlatformToken } from "../lib/registry-remote";
 import { SwitchHotelPanel } from "./SwitchHotelPanel";
-import { apiGet, HOS_PROPERTY_CHANGED_EVENT, runCommandRaw, sessionPropertyId } from "../lib/api";
+import {
+  apiGet,
+  commandsInFlightCount,
+  HOS_PROPERTY_CHANGED_EVENT,
+  runCommandRaw,
+  sessionPropertyId,
+} from "../lib/api";
 import { hydratePartnersRemote } from "../lib/partners-remote";
 import { useCommercialStore } from "../lib/commercial-store";
 import { hydrateMaidsRemote, resetDeskTenantState } from "../lib/property-reset";
@@ -122,6 +128,7 @@ import {
   type OfflineBufferSnapshot,
 } from "../lib/offline-buffer";
 import {
+  LIVE_RESYNC_EVENT_TYPE,
   onLiveEvent,
   startLiveSync,
   subscribeLiveSync,
@@ -837,29 +844,52 @@ export function App() {
     const stop = startLiveSync();
     const unsubSnap = subscribeLiveSync(setLiveSnap);
     let folioHydrateTimer: ReturnType<typeof setTimeout> | null = null;
-    const unsubEvents = onLiveEvent((ev, source) => {
-      /* Tab broadcasts included — same pattern as Tumble Jumble broadcastLive(self). */
-      const t = ev.type.toLowerCase();
-      const moneyOrStay =
-        t.includes("folio") ||
-        t.includes("payment") ||
-        t.includes("charge") ||
-        t.includes("void") ||
-        t.includes("check") ||
-        t.includes("booking") ||
-        t.includes("settle") ||
-        t.includes("desk.fo") ||
-        t.includes("patched");
-      if (moneyOrStay) {
-        /* Fast debounce — optimistic store already moved; hydrate confirms. */
-        if (folioHydrateTimer) clearTimeout(folioHydrateTimer);
-        folioHydrateTimer = setTimeout(() => {
-          void hydrateFromApi().then((res) => {
-            if (!res.ok) {
-              console.warn("[shell] live folio hydrate failed", res.error);
-            }
+    let commercialTimer: ReturnType<typeof setTimeout> | null = null;
+    let hydrating = false;
+    const scheduleFoHydrate = (delayMs: number) => {
+      if (folioHydrateTimer) clearTimeout(folioHydrateTimer);
+      folioHydrateTimer = setTimeout(() => {
+        folioHydrateTimer = null;
+        /* Quiet while a save/settle is in flight — the commit wins, then we re-pull. */
+        if (hydrating || commandsInFlightCount() > 0) {
+          scheduleFoHydrate(800);
+          return;
+        }
+        hydrating = true;
+        void hydrateFromApi()
+          .then((res) => {
+            if (!res.ok) console.warn("[shell] live FO hydrate failed", res.error);
+          })
+          .finally(() => {
+            hydrating = false;
           });
-        }, source === "tab" ? 200 : 400);
+      }, delayMs);
+    };
+    const scheduleCommercialHydrate = () => {
+      if (commercialTimer) clearTimeout(commercialTimer);
+      commercialTimer = setTimeout(() => {
+        commercialTimer = null;
+        const commercial = useCommercialStore.getState();
+        void Promise.all([commercial.hydrateRateCards(), commercial.hydrateAgentLedger()]).then(
+          ([cards, ledger]) => {
+            if (!cards.ok) console.warn("[shell] live rate cards hydrate failed", cards.error);
+            if (!ledger.ok) console.warn("[shell] live agent ledger hydrate failed", ledger.error);
+          },
+        );
+      }, 600);
+    };
+    const unsubEvents = onLiveEvent((ev, source) => {
+      /* Every server event for this property can change what the desk shows (stays,
+         folios, rooms/HK, business date, rates) — re-pull FO truth, debounced. */
+      scheduleFoHydrate(source === "tab" ? 200 : 400);
+      const t = ev.type.toLowerCase();
+      if (
+        t === LIVE_RESYNC_EVENT_TYPE ||
+        t.includes("rate") ||
+        t.includes("agent") ||
+        t.includes("partner")
+      ) {
+        scheduleCommercialHydrate();
       }
     });
     return () => {
@@ -867,6 +897,7 @@ export function App() {
       unsubSnap();
       unsubEvents();
       if (folioHydrateTimer) clearTimeout(folioHydrateTimer);
+      if (commercialTimer) clearTimeout(commercialTimer);
     };
   }, [hydrateFromApi]);
 
