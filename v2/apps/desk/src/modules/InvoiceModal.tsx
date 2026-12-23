@@ -27,6 +27,7 @@ import {
 import { useExtrasStore } from "../lib/extras-store";
 import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
 import { resolveLogoSrc } from "../lib/rate-share-remote";
+import { stayModalPortalTarget } from "../lib/stay-modal-root";
 import {
   displayHotelDocNo,
   peekNextFolioNo,
@@ -396,15 +397,19 @@ export function InvoiceModal({
 
   if (typeof document === "undefined") return null;
 
-  /* Always body — StaySheet modal host is pointer-events-none and broke scroll/clicks. */
+  const host = stayModalPortalTarget(isPhone);
+  /* In the phone StaySheet: fill the sheet (absolute + h-full), never viewport h-dvh —
+   * a viewport-tall child overflows the shorter sheet and its footer/scroll fall off-screen. */
+  const inSheet = host !== document.body;
   return createPortal(
     <div
-      className={`pointer-events-auto fixed inset-0 z-[200] flex items-stretch justify-center bg-[rgba(15,23,42,0.55)] backdrop-blur-sm ${
-        isPhone ? "p-0" : "p-3 sm:p-5"
+      className={`pointer-events-auto ${inSheet ? "absolute" : "fixed"} inset-0 z-[200] flex items-stretch justify-center bg-[rgba(15,23,42,0.55)] ${
+        isPhone ? "p-0" : "p-3 backdrop-blur-sm sm:p-5"
       }`}
       role="dialog"
       aria-modal="true"
       aria-label="Fiscal paper"
+      data-vaul-no-drag=""
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -414,7 +419,9 @@ export function InvoiceModal({
       <div
         className={`flex w-full flex-col overflow-hidden ${
           isPhone
-            ? "hos-liquid-shell h-dvh max-h-dvh max-w-none rounded-none border-0"
+            ? `hos-liquid-shell max-w-none border-0 ${
+                inSheet ? "h-full max-h-full rounded-t-[20px]" : "h-dvh max-h-dvh rounded-none"
+              }`
             : "hos-surface-glass h-[min(96vh,920px)] max-h-[96vh] max-w-[1180px] rounded-xl border border-[color-mix(in_srgb,var(--hos-ink)_10%,transparent)] shadow-[0_40px_100px_-40px_rgba(15,23,42,0.55)]"
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -424,7 +431,7 @@ export function InvoiceModal({
           ref={chromeRef}
           className={`hos-invoice-chrome-hide hos-liquid-metal shrink-0 ${
             isPhone
-              ? "rounded-b-[1.35rem] pt-[max(0.65rem,env(safe-area-inset-top))]"
+              ? `rounded-b-[1.35rem] ${inSheet ? "pt-2.5" : "pt-[max(0.65rem,env(safe-area-inset-top))]"}`
               : "border-b border-[color-mix(in_srgb,var(--hos-ink)_8%,transparent)]"
           }`}
           onPointerMove={onLiquidPointer}
@@ -491,7 +498,7 @@ export function InvoiceModal({
           </div>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[300px_minmax(0,1fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[300px_minmax(0,1fr)]">
           <aside className="hos-invoice-chrome-hide hos-scrollbar-slim hidden min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain border-r border-[color-mix(in_srgb,var(--hos-ink)_8%,transparent)] p-4 lg:flex">
             <section>
               <p className="mb-2 text-[10px] font-semibold tracking-[0.16em] text-[var(--hos-ink-3)] uppercase">
@@ -1080,7 +1087,7 @@ export function InvoiceModal({
         </div>
       </div>
     </div>,
-    document.body,
+    host,
   );
 }
 

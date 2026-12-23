@@ -5,7 +5,7 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { TAX_POLICY_LINE_PREFIX, summarizeAgencyBill } from "@hos-v2/domain";
-import { Button } from "@hos-v2/ui";
+import { Button, useIsPhone } from "@hos-v2/ui";
 import { Lock, Printer, X } from "lucide-react";
 import { toast } from "sonner";
 import { amountInWordsNu } from "../lib/amount-in-words";
@@ -29,6 +29,7 @@ import {
 import { useSettingsStore } from "../lib/settings-store";
 import { peekGaplessDocNoExternal } from "../lib/extras-store";
 import { displayHotelDocNo } from "../lib/doc-numbers";
+import { stayModalPortalTarget } from "../lib/stay-modal-root";
 
 function moneyPlain(n: number) {
   return n.toLocaleString("en-BT", { maximumFractionDigits: 0 });
@@ -87,6 +88,7 @@ export function GroupInvoiceModal({
   agencyName: string | null;
   onClose: () => void;
 }) {
+  const isPhone = useIsPhone();
   const hotelName = useSettingsStore((s) => s.hotelName);
   const dzongkhag = useSettingsStore((s) => s.dzongkhag);
   const tpn = useSettingsStore((s) => s.tpn);
@@ -330,19 +332,24 @@ export function GroupInvoiceModal({
   if (!open) return null;
   if (typeof document === "undefined") return null;
 
+  const host = stayModalPortalTarget(isPhone);
+  const inSheet = host !== document.body;
   return createPortal(
     <div
-      className="pointer-events-auto fixed inset-0 z-[200] flex items-end justify-center bg-[rgba(15,23,42,0.55)] p-0 sm:items-center sm:p-4"
+      className={`pointer-events-auto ${inSheet ? "absolute" : "fixed"} inset-0 z-[200] flex items-end justify-center bg-[rgba(15,23,42,0.55)] p-0 sm:items-center sm:p-4`}
       role="dialog"
       aria-modal="true"
       aria-label="Group agency bill"
+      data-vaul-no-drag=""
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div
-        className="relative flex max-h-[96vh] w-full max-w-[920px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[0_24px_64px_-20px_rgba(15,23,42,0.55)] sm:rounded-2xl"
+        className={`relative flex w-full max-w-[920px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[0_24px_64px_-20px_rgba(15,23,42,0.55)] sm:rounded-2xl ${
+          inSheet ? "h-full max-h-full" : "max-h-[96dvh]"
+        }`}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -862,7 +869,7 @@ export function GroupInvoiceModal({
         </div>
       </div>
     </div>,
-    document.body,
+    host,
   );
 }
 

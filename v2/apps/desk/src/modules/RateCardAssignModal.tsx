@@ -33,7 +33,7 @@ export function RateCardAssignModal({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    if (window.matchMedia("(pointer: fine)").matches) inputRef.current?.focus();
   }, []);
 
   useEffect(() => {
@@ -99,9 +99,9 @@ export function RateCardAssignModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-start justify-center bg-black/40 p-4 pt-[8vh]" data-testid="ratecard-assign-modal">
+    <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/40 p-0 sm:items-start sm:p-4 sm:pt-[8vh]" data-testid="ratecard-assign-modal">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={() => !saving && onClose()} />
-      <div className="relative flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-canvas)] shadow-2xl">
+      <div className="relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-canvas)] shadow-2xl sm:max-h-[80vh] sm:rounded-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--hos-line)] px-4 py-3">
           <div className="min-w-0">
             <strong className="text-sm text-[var(--hos-ink)]">Assign agents · {card.code}</strong>
@@ -144,10 +144,11 @@ export function RateCardAssignModal({
                     }
                   }}
                   placeholder="Search agent name or code…"
-                  className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2 pl-8 pr-2 text-sm outline-none focus:border-[var(--hos-primary)]"
+                  className="min-h-11 w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2 pl-8 pr-2 text-[16px] outline-none focus:border-[var(--hos-primary)] sm:min-h-0 sm:text-sm"
+                  enterKeyHint="search"
                 />
               </div>
-              <Button size="sm" variant="ghost" onClick={onAddAgent} disabled={saving}>
+              <Button size="sm" variant="ghost" className="!min-h-11 sm:!min-h-0" onClick={onAddAgent} disabled={saving} data-testid="ratecard-assign-new-agent">
                 <UserPlus className="size-4" aria-hidden />
                 New
               </Button>
@@ -165,7 +166,7 @@ export function RateCardAssignModal({
                         type="button"
                         onClick={() => toggle(a)}
                         aria-pressed={on}
-                        className="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left hover:bg-[var(--hos-cell)]"
+                        className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left hover:bg-[var(--hos-cell)]"
                         data-testid="ratecard-assign-row"
                       >
                         <span
@@ -188,16 +189,16 @@ export function RateCardAssignModal({
                 })
               )}
             </ul>
-            <div className="flex items-center justify-between gap-2 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 py-3">
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <span className="text-[11px] text-[var(--hos-ink-3)]">
                 {picked.size} selected
                 {dirty ? ` · ${toAdd.length} to add · ${toRemove.length} to PUBLIC` : ""}
               </span>
               <div className="flex gap-2">
-                <Button size="sm" variant="secondary" onClick={onClose} disabled={saving}>
+                <Button size="sm" variant="secondary" className="!min-h-11 sm:!min-h-0" onClick={onClose} disabled={saving}>
                   Cancel
                 </Button>
-                <Button size="sm" className="hos-btn-ink" disabled={!dirty || saving} onClick={() => void save()} data-testid="ratecard-assign-save">
+                <Button size="sm" className="hos-btn-ink !min-h-11 sm:!min-h-0" disabled={!dirty || saving} onClick={() => void save()} data-testid="ratecard-assign-save">
                   {saving ? "Saving…" : "Save"}
                 </Button>
               </div>

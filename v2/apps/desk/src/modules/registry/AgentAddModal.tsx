@@ -30,7 +30,7 @@ export function AgentAddModal({ onClose }: { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    if (window.matchMedia("(pointer: fine)").matches) inputRef.current?.focus();
   }, []);
 
   useEffect(() => {
@@ -98,9 +98,9 @@ export function AgentAddModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-start justify-center bg-black/40 p-4 pt-[8vh]" data-testid="agent-add-modal">
+    <div className="fixed inset-0 z-[125] flex items-end justify-center bg-black/40 p-0 sm:items-start sm:p-4 sm:pt-[8vh]" data-testid="agent-add-modal">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="relative flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-canvas)] shadow-2xl">
+      <div className="relative flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-canvas)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[80vh] sm:rounded-2xl sm:pb-0">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--hos-line)] px-4 py-3">
           <div>
             <strong className="text-sm text-[var(--hos-ink)]">Add travel agent</strong>
@@ -128,7 +128,8 @@ export function AgentAddModal({ onClose }: { onClose: () => void }) {
                 }
               }}
               placeholder="Agency name, licence or phone…"
-              className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2.5 pl-8 pr-2 text-sm outline-none focus:border-[var(--hos-primary)]"
+              className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2.5 pl-8 pr-2 text-[16px] outline-none focus:border-[var(--hos-primary)] sm:text-sm"
+              enterKeyHint="search"
               data-testid="agent-add-search"
             />
           </div>

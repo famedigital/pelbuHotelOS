@@ -251,7 +251,9 @@
   [aria-label="Fiscal paper"] > div,
   [aria-label="Fiscal paper"] .hos-fiscal-stage,
   [aria-label="Group agency bill"],
-  [aria-label="Group agency bill"] > div {
+  [aria-label="Group agency bill"] > div,
+  .hos-stay-sheet:has([aria-label="Fiscal paper"], [aria-label="Group agency bill"]),
+  #hos-stay-sheet-modals:has([aria-label="Fiscal paper"], [aria-label="Group agency bill"]) {
     position: static !important;
     inset: auto !important;
     display: block !important;

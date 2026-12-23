@@ -45,6 +45,8 @@ import { useRoomPhotosForRates } from "../../lib/room-photo-store";
 import { RateSheetPrintOverlay } from "../RateSheetPrintOverlay";
 import { RateSheetShareModal } from "../RateSheetShareModal";
 import { RateCardMealCosts } from "../RateCardMealCosts";
+import { RateCardAssignModal } from "../RateCardAssignModal";
+import { AgentAddModal } from "../registry/AgentAddModal";
 
 const OCC_BANDS: { id: OccupancyBand; label: string; hint: string }[] = [
   { id: "double", label: "Double", hint: "2 adults" },
@@ -100,7 +102,6 @@ export function RatesMobileView() {
   const [resetting, setResetting] = useState(false);
   const createRateCard = useCommercialStore((s) => s.createRateCard);
   const archiveRateCard = useCommercialStore((s) => s.archiveRateCard);
-  const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
   const TYPES = useCommercialStore((s) => s.roomTypes);
   const quoteDisplay = useCommercialStore((s) => s.quoteDisplay);
   const shownFromNet = useCommercialStore((s) => s.shownFromNet);
@@ -121,6 +122,7 @@ export function RatesMobileView() {
   const [printOpen, setPrintOpen] = useState(false);
   const [editType, setEditType] = useState<RoomTypeCode | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [addAgentOpen, setAddAgentOpen] = useState(false);
 
   const activeCards = rateCards.filter((c) => c.active);
   const selected =
@@ -481,9 +483,10 @@ export function RatesMobileView() {
             <button
               type="button"
               onClick={() => setAssignOpen(true)}
-              className="hos-btn-tactile shrink-0 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2 text-[11px] font-bold text-[var(--hos-primary)]"
+              data-testid="ratecard-assign-open"
+              className="hos-btn-tactile min-h-10 shrink-0 rounded-xl border border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,var(--hos-cell))] px-3 py-2 text-[12px] font-bold text-[var(--hos-primary)]"
             >
-              Assign
+              + Operator
             </button>
             {selected.kind !== "public" ? (
               <button
@@ -735,50 +738,24 @@ export function RatesMobileView() {
         ) : null}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {assignOpen && selected ? (
-          <SheetShell
-            title={`Assign · ${selected.code}`}
-            subtitle="Tap operator to attach or detach this card"
-            onClose={() => setAssignOpen(false)}
-            reduce={Boolean(reduce)}
-          >
-            <div className="flex flex-wrap gap-2">
-              {agents
-                .filter((a) => a.active)
-                .map((a) => {
-                  const on = a.rateCardId === selected.id;
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => {
-                        void assignAgentRateCard(a.id, on ? null : selected.id).then((res) => {
-                          if (!res.ok) toast.error("Assign failed", { description: res.error });
-                          else toast.success(on ? `${a.code} → PUBLIC` : `${a.code} → ${selected.code}`);
-                        });
-                      }}
-                      className={`min-h-11 rounded-full border px-3 text-[12px] font-semibold ${
-                        on
-                          ? "border-[var(--hos-primary)] bg-[var(--hos-primary)] text-white"
-                          : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
-                      }`}
-                    >
-                      {a.code}
-                    </button>
-                  );
-                })}
-            </div>
-            <Button
-              size="sm"
-              className="hos-btn-ink !min-h-11 w-full !rounded-xl"
-              onClick={() => setAssignOpen(false)}
-            >
-              Done
-            </Button>
-          </SheetShell>
-        ) : null}
-      </AnimatePresence>
+      {assignOpen && selected ? (
+        <RateCardAssignModal
+          card={{ id: selected.id, code: selected.code, name: selected.name }}
+          onClose={() => setAssignOpen(false)}
+          onAddAgent={() => {
+            setAssignOpen(false);
+            setAddAgentOpen(true);
+          }}
+        />
+      ) : null}
+      {addAgentOpen ? (
+        <AgentAddModal
+          onClose={() => {
+            setAddAgentOpen(false);
+            if (selected) setAssignOpen(true);
+          }}
+        />
+      ) : null}
 
       <RateSheetShareModal
         open={shareOpen}
