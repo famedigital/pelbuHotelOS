@@ -4,7 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Badge, Button, useIsPhone } from "@hos-v2/ui";
-import { Sparkles, Zap } from "lucide-react";
+import { ChevronDown, Sparkles, Zap } from "lucide-react";
 import {
   ROOM_TYPE_OPTIONS,
   EXTRA_BED_NIGHTLY_NET,
@@ -54,7 +54,7 @@ const PROFILES: { id: ProfileId; label: string; source: BookingSource }[] = [
 const TENDERS = ["Cash", "RMA mBoB QR", "Credit Card", "Bank Wire"] as const;
 
 const fieldClass =
-  "hos-input w-full !rounded-xl !border-[var(--hos-line)] !bg-[var(--hos-cell)] !px-3 !py-2.5 !text-[14px] text-[var(--hos-ink)] outline-none focus:!border-[var(--hos-primary)] md:!py-2 md:!text-[13px]";
+  "hos-input w-full !min-h-11 !rounded-xl !border-[var(--hos-line)] !bg-[var(--hos-cell)] !px-3 !py-2.5 !text-[16px] text-[var(--hos-ink)] outline-none focus:!border-[var(--hos-primary)] md:!min-h-0 md:!py-2 md:!text-[13px]";
 
 /** Prefer a rate-sheet type that still has clean/inspected free inventory. */
 function defaultSellableTypeCode(
@@ -139,14 +139,11 @@ function FastBookShell({
 
   if (isPhone) {
     return (
-      <Drawer.Root open={open} onOpenChange={onOpenChange}>
+      <Drawer.Root open={open} onOpenChange={onOpenChange} handleOnly>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-[80] bg-[rgba(9,13,22,0.55)]" />
-          <Drawer.Content className="hos-cell fixed inset-x-0 bottom-0 z-[90] flex h-[min(94dvh,100%)] max-h-[94dvh] flex-col rounded-t-[22px] border border-[var(--hos-line)] shadow-[var(--hos-elevated-shadow)] outline-none [transform:translateZ(0)] [backdrop-filter:none]">
-            <div
-              className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-[rgba(60,60,67,0.28)]"
-              aria-hidden
-            />
+          <Drawer.Content className="hos-cell fixed inset-x-0 bottom-0 z-[90] flex h-[96dvh] max-h-[96dvh] flex-col overflow-hidden rounded-t-[20px] border border-[var(--hos-line)] shadow-[var(--hos-elevated-shadow)] outline-none [transform:translateZ(0)] [backdrop-filter:none]">
+            <Drawer.Handle className="!mx-auto !mt-1.5 !mb-0.5 !h-1.5 !w-11 shrink-0 !rounded-full !bg-[rgba(60,60,67,0.3)]" />
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {children}
             </div>
@@ -228,6 +225,7 @@ export function FastBookModal() {
   const [depositAmount, setDepositAmount] = useState(0);
   const [depositTender, setDepositTender] = useState<(typeof TENDERS)[number]>("Cash");
   const [showMore, setShowMore] = useState(false);
+  const [quoteOpen, setQuoteOpen] = useState(false);
   /** Same EP room net on every peer despite type — agents + multi-room parties. */
   const [uniformRate, setUniformRate] = useState(false);
   const [uniformNightlyNet, setUniformNightlyNet] = useState(0);
@@ -657,11 +655,11 @@ export function FastBookModal() {
       }}
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="hos-module-chrome relative shrink-0 overflow-hidden rounded-none border-x-0 border-t-0 px-3.5 py-2.5 md:px-5 md:py-3">
+        <div className="hos-module-chrome relative shrink-0 overflow-hidden rounded-none border-x-0 border-t-0 px-3.5 pb-2.5 pt-1.5 md:px-5 md:py-3">
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[rgba(17,17,17,0.04)] via-transparent to-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]" />
           <div className="relative flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#111] text-white shadow-[0_8px_18px_-10px_#111] md:size-9">
+              <span className="hidden size-8 shrink-0 items-center justify-center rounded-xl bg-[#111] text-white shadow-[0_8px_18px_-10px_#111] sm:flex md:size-9">
                 <Zap className="size-3.5" strokeWidth={2.25} />
               </span>
               <div className="min-w-0">
@@ -681,7 +679,7 @@ export function FastBookModal() {
               <CloseTag asChild>
                 <button
                   type="button"
-                  className="hos-btn-tactile flex size-9 items-center justify-center rounded-xl text-sm font-bold text-[var(--hos-ink-3)] hover:bg-[rgba(17,17,17,0.06)] hover:text-[var(--hos-ink)]"
+                  className="hos-btn-tactile flex size-11 items-center justify-center rounded-xl text-sm font-bold text-[var(--hos-ink-3)] hover:bg-[rgba(17,17,17,0.06)] hover:text-[var(--hos-ink)] md:size-9"
                   aria-label="Close"
                 >
                   ✕
@@ -690,8 +688,8 @@ export function FastBookModal() {
             </div>
           </div>
 
-          <div className="relative mt-2.5 flex flex-wrap items-center gap-2">
-            <div className="hos-mobile-segment-rail !mx-0 flex !gap-1 !overflow-visible !px-0">
+          <div className="relative mt-2 flex flex-wrap items-center gap-2 md:mt-2.5">
+            <div className="hos-mobile-segment-rail !mx-0 flex flex-nowrap !gap-1 !overflow-visible !px-0">
               {PROFILES.map((p) => {
                 const active = profile === p.id;
                 return (
@@ -714,7 +712,7 @@ export function FastBookModal() {
                         setUniformRate(false);
                       }
                     }}
-                    className="hos-mobile-segment !min-h-9 !rounded-full !px-3.5 !text-[12px]"
+                    className="hos-mobile-segment !min-h-10 !rounded-full !px-3.5 !text-[13px] md:!min-h-9 md:!text-[12px]"
                   >
                     {p.label}
                   </button>
@@ -737,7 +735,7 @@ export function FastBookModal() {
                   }}
                   aria-label="Tour operator"
                   data-testid="fast-book-agent"
-                  className={`min-h-9 min-w-0 flex-1 rounded-full border px-3.5 text-[12px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:max-w-sm ${
+                  className={`order-last min-h-11 min-w-0 basis-full rounded-full border px-3.5 text-[16px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:order-none sm:min-h-9 sm:max-w-sm sm:flex-1 sm:basis-auto sm:text-[12px] ${
                     selectedAgentId
                       ? "border-[rgba(245,158,11,0.45)] bg-[rgba(245,158,11,0.08)]"
                       : "border-[var(--hos-ruby)] bg-[var(--hos-cell)]"
@@ -761,7 +759,15 @@ export function FastBookModal() {
           </div>
         </div>
 
-        <div className="hos-scrollbar-slim grid min-h-0 flex-1 grid-cols-1 content-start gap-2.5 overflow-y-auto overscroll-contain p-3.5 text-xs md:grid-cols-2 md:gap-3 md:p-5">
+        <div
+          className="hos-scrollbar-slim grid min-h-0 flex-1 touch-pan-y grid-cols-1 content-start gap-2.5 overflow-y-auto overscroll-contain scroll-py-4 p-3 text-xs [-webkit-overflow-scrolling:touch] md:grid-cols-2 md:gap-3 md:p-5"
+          onFocusCapture={(e) => {
+            if (!isPhone) return;
+            const el = e.target as HTMLElement;
+            if (!/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return;
+            window.setTimeout(() => el.scrollIntoView({ block: "center", behavior: "smooth" }), 280);
+          }}
+        >
           <div className="flex flex-col gap-2.5">
             <div className="hos-luxury-card space-y-2.5 p-3">
               <h3 className="m-0 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-[var(--hos-primary)]">
@@ -777,6 +783,9 @@ export function FastBookModal() {
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Guest full name"
+                  autoComplete="name"
+                  autoCapitalize="words"
+                  enterKeyHint="next"
                   className={fieldClass}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") submit();
@@ -791,6 +800,9 @@ export function FastBookModal() {
                   value={guestPhone}
                   onChange={(e) => setGuestPhone(e.target.value)}
                   placeholder="+975-17…"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   className={fieldClass}
                 />
               </label>
@@ -998,7 +1010,7 @@ export function FastBookModal() {
                                 ),
                               );
                             }}
-                            className="hos-input !min-h-8 !rounded-lg !px-2 !py-1 !text-[11px]"
+                            className="hos-input !min-h-10 !rounded-lg !px-2 !py-1 !text-[16px] md:!min-h-8 md:!text-[11px]"
                             aria-label={`Type for room ${idx + 1}`}
                           >
                             {typeOptions.map((t) => (
@@ -1047,7 +1059,7 @@ export function FastBookModal() {
                 <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
                   Meal plan
                 </span>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                <div className="grid grid-cols-4 gap-1.5">
                   {MEALS.map((m) => {
                     const isSel = mealPlan === m.id;
                     return (
@@ -1055,7 +1067,7 @@ export function FastBookModal() {
                         key={m.id}
                         type="button"
                         onClick={() => setMealPlan(m.id)}
-                        className={`hos-btn-tactile rounded-xl py-2 text-center ${
+                        className={`hos-btn-tactile min-h-12 rounded-xl px-1 py-1.5 text-center md:min-h-0 md:py-2 ${
                           isSel
                             ? "hos-btn-ink shadow-[0_8px_18px_-10px_#111]"
                             : "border border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
@@ -1111,6 +1123,7 @@ export function FastBookModal() {
                       </span>
                       <input
                         type="number"
+                        inputMode="numeric"
                         min={0}
                         step={50}
                         value={uniformNightlyNet || ""}
@@ -1162,6 +1175,9 @@ export function FastBookModal() {
                     value={guestEmail}
                     onChange={(e) => setGuestEmail(e.target.value)}
                     placeholder="guest@domain.com"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
                     className={fieldClass}
                   />
                 </label>
@@ -1188,6 +1204,7 @@ export function FastBookModal() {
                     </span>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min={0}
                       value={depositAmount || ""}
                       onChange={(e) => setDepositAmount(Number(e.target.value) || 0)}
@@ -1232,8 +1249,14 @@ export function FastBookModal() {
 
         {/* Docked quote + actions — never sticky-over-scroll (was clipping the live quote). */}
         <div className="shrink-0 border-t border-[var(--hos-line)] bg-[var(--hos-surface)]">
-          <div className="border-b border-[var(--hos-line)] px-3.5 py-2 md:px-5 md:py-2.5">
-            <div className="flex items-center justify-between gap-2">
+          <div className="border-b border-[var(--hos-line)] px-3.5 py-1.5 md:px-5 md:py-2.5">
+            <button
+              type="button"
+              onClick={() => setQuoteOpen((v) => !v)}
+              aria-expanded={quoteOpen}
+              className="flex w-full items-center justify-between gap-2 text-left md:pointer-events-none"
+              data-testid="fast-book-quote-toggle"
+            >
               <div className="min-w-0">
                 <strong className="flex items-center gap-1 text-[9px] font-black uppercase tracking-[0.14em] text-[var(--hos-primary)]">
                   <Sparkles className="size-2.5" strokeWidth={2} />
@@ -1251,12 +1274,19 @@ export function FastBookModal() {
                 <div className="font-mono text-[1.2rem] font-black tabular-nums leading-none tracking-tight text-[var(--hos-ink)] md:text-[1.35rem]">
                   {formatNu(quote.totalDue)}
                 </div>
-                <div className="mt-0.5 text-[9px] font-bold text-[var(--hos-emerald)]">
+                <div className="mt-0.5 flex items-center justify-end gap-1 text-[9px] font-bold text-[var(--hos-emerald)]">
                   All-in tax inclusive
+                  <ChevronDown
+                    className={`size-3 text-[var(--hos-ink-3)] transition-transform duration-200 motion-reduce:transition-none md:hidden ${
+                      quoteOpen ? "rotate-180" : ""
+                    }`}
+                    strokeWidth={2.25}
+                    aria-hidden
+                  />
                 </div>
               </div>
-            </div>
-            <div className="mt-2 hidden grid-cols-4 gap-1.5 md:grid">
+            </button>
+            <div className={`mt-2 grid-cols-2 gap-1.5 md:grid md:grid-cols-4 ${quoteOpen ? "grid" : "hidden"}`}>
               {(
                 [
                   { label: "Room net", value: quote.baseNet },
@@ -1280,9 +1310,9 @@ export function FastBookModal() {
             </div>
           </div>
 
-          <div className="sticky bottom-0 z-[2] flex shrink-0 items-center justify-between gap-2 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] px-3.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:static md:border-0 md:px-5 md:py-2.5 md:pb-2.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 bg-[var(--hos-cell)] px-3.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:px-5 md:py-2.5 md:pb-2.5">
             <CloseTag asChild>
-              <Button variant="ghost" size="sm" className="!min-h-11 !rounded-xl md:!min-h-9">
+              <Button variant="ghost" size="sm" className="!hidden !rounded-xl sm:!inline-flex sm:!min-h-11 md:!min-h-9">
                 Cancel
               </Button>
             </CloseTag>
@@ -1292,12 +1322,14 @@ export function FastBookModal() {
               data-testid="fast-book-submit"
               disabled={submitting || !guestName.trim() || nights < 1}
               onClick={submit}
-              className="hos-btn-ink hos-btn-spring !min-h-11 flex-1 gap-1.5 !rounded-xl px-4 text-[13px] font-bold md:!min-h-9 md:flex-none"
+              className="hos-btn-ink hos-btn-spring !min-h-12 flex-1 gap-1.5 !rounded-xl px-4 text-[15px] font-bold md:!min-h-9 md:flex-none md:text-[13px]"
             >
               <Zap className="size-3.5" strokeWidth={2.25} />
               {submitting
                 ? "Creating…"
-                : asHold
+                : isPhone && !guestName.trim()
+                  ? "Enter guest name"
+                  : asHold
                   ? "Create hold → Stay"
                   : isPhone
                     ? "Confirm Booking"
