@@ -182,6 +182,8 @@ export type PosOrderRow = {
   tender: string | null;
   invNo: string | null;
   folioPosted: boolean;
+  /** Room-charge folio line this order was posted to (StayHub expands it into items). */
+  folioLineId?: string | null;
   net: number;
   total: number;
   createdAt: string;

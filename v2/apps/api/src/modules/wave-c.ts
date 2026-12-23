@@ -41,7 +41,7 @@ function propertyQuoteRates(propertyId: string) {
   };
 }
 
-function quoteLineNet(propertyId: string, absNet: number) {
+export function quoteLineNet(propertyId: string, absNet: number) {
   return quoteNight(absNet, "net", propertyQuoteRates(propertyId));
 }
 

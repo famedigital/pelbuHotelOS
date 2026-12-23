@@ -80,6 +80,8 @@ import { registerGstRoutes } from "./modules/gst.js";
 import { registerSuperadminRoutes } from "./modules/superadmin.js";
 import { registerPartnerRegistryRoutes } from "./modules/partner-registry.js";
 import { registerRoomPhotoRoutes } from "./modules/room-photos.js";
+import { ensureLogisticsLoaded, logisticsFor } from "./modules/stay-logistics.js";
+import "./modules/stay-fnb.js";
 import {
   assertDeskJwtSecretConfigured,
   bearerToken,
@@ -848,6 +850,20 @@ app.get<{ Querystring: { propertyId?: string } }>(
   },
 );
 
+/** Bookings still render when logistics fail to load; the error is logged and returned so the desk can flag it. */
+async function loadLogisticsForRead(
+  propertyId: string,
+  log: { error: (obj: object, msg: string) => void },
+): Promise<string | null> {
+  try {
+    await ensureLogisticsLoaded(propertyId);
+    return null;
+  } catch (err) {
+    log.error({ err, propertyId }, "booking logistics load failed");
+    return err instanceof Error ? err.message : "logistics load failed";
+  }
+}
+
 function enrichBooking(b: (typeof store.bookings)[number]) {
   const guestFolio = store.folios.find((f) => f.bookingId === b.id && f.payerType === "guest");
   const agencyFolio = store.folios.find((f) => f.bookingId === b.id && f.payerType === "agent");
@@ -901,13 +917,18 @@ function enrichBooking(b: (typeof store.bookings)[number]) {
   const group = b.groupId
     ? store.groups.find((g) => g.id === b.groupId)
     : undefined;
-  const agencyName = b.agencyName?.trim() || group?.name?.trim() || null;
+  const logistics = logisticsFor(b.propertyId, b.id);
+  const agencyName =
+    logistics?.agencyName?.trim() || b.agencyName?.trim() || group?.name?.trim() || null;
   return {
     ...b,
     guestId: b.guestId,
     agencyName,
     passportOrCid: guest?.passportOrCid ?? null,
     nationality: guest?.nationality ?? null,
+    guestPhone: guest?.phone ?? null,
+    vip: guest?.vip ?? false,
+    logistics,
     roomNumbers: b.lines
       .map((l) => store.rooms.find((r) => r.id === l.roomId)?.number)
       .filter(Boolean),
@@ -924,6 +945,7 @@ app.get<{ Querystring: { propertyId?: string } }>("/v1/desk/day", async (req, re
   const propertyId = req.query.propertyId;
   if (!propertyId) return reply.code(400).send({ ok: false, error: "propertyId required" });
   const property = store.ensureDemoProperty(propertyId);
+  const logisticsError = await loadLogisticsForRead(propertyId, req.log);
   const day = property.currentBusinessDate;
   const [y, m, d] = day.split("-").map(Number);
   const tomorrow = new Date(Date.UTC(y!, (m ?? 1) - 1, (d ?? 1) + 1))
@@ -954,6 +976,7 @@ app.get<{ Querystring: { propertyId?: string } }>("/v1/desk/day", async (req, re
   return {
     ok: true,
     businessDate: day,
+    logisticsError,
     kpis: {
       occupancyPct: totalRooms ? Math.round((occupied / totalRooms) * 100) : null,
       arrivalsLeft: arrivals.length,
@@ -1004,8 +1027,10 @@ app.get<{ Querystring: { propertyId?: string } }>("/v1/stayview/blocks", async (
 app.get<{ Querystring: { propertyId?: string } }>("/v1/reservations", async (req, reply) => {
   const propertyId = req.query.propertyId;
   if (!propertyId) return reply.code(400).send({ ok: false, error: "propertyId required" });
+  const logisticsError = await loadLogisticsForRead(propertyId, req.log);
   return {
     ok: true,
+    logisticsError,
     bookings: store.bookings
       .filter((b) => b.propertyId === propertyId)
       .map(enrichBooking)
@@ -1025,6 +1050,7 @@ app.get<{ Params: { id: string }; Querystring: { propertyId?: string } }>(
       (b) => b.id === req.params.id && b.propertyId === propertyId,
     );
     if (!booking) return reply.code(404).send({ ok: false, error: "Not found" });
+    await loadLogisticsForRead(propertyId, req.log);
     const guest = store.guests.find((g) => g.id === booking.guestId);
     const guestFolio = store.folios.find(
       (f) => f.bookingId === booking.id && f.payerType === "guest",
@@ -1064,6 +1090,7 @@ app.get<{ Querystring: { propertyId?: string; from?: string; days?: string } }>(
         cur.setUTCDate(cur.getUTCDate() + 1);
       }
     }
+    await loadLogisticsForRead(propertyId, req.log);
     const rooms = store.rooms.filter((r) => r.propertyId === propertyId);
     const types = store.roomTypes.filter((t) => t.propertyId === propertyId);
     const unassigned = store.bookings

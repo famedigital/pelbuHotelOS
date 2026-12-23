@@ -18,7 +18,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { toast } from "sonner";
-import { PERSONAL_CHECKOUT_GATE_BTN } from "@hos-v2/domain";
+import { PERSONAL_CHECKOUT_GATE_BTN, dietSummary, hasAllergy, stayCoversOn } from "@hos-v2/domain";
 import { Badge, Button, Odometer } from "@hos-v2/ui";
 import {
   folioBalance,
@@ -49,7 +49,7 @@ import { useSettingsStore } from "../lib/settings-store";
 import { useExtrasStore } from "../lib/extras-store";
 import { stayPax } from "../lib/stay-pax";
 
-type StayLogistics = {
+type PrintLogistics = {
   nationality: string;
   agency: string;
   agencyContact: string;
@@ -57,27 +57,39 @@ type StayLogistics = {
   guideLicense: string;
   guidePhone: string;
   driver: string;
+  driverPhone: string;
   vehicle: string;
   driverDorm: string;
   groupName: string;
+  arrival: string;
+  departure: string;
 };
 
+function joinTrip(time: string | null | undefined, flight: string | null | undefined, extra?: string | null): string {
+  return [time?.trim(), flight?.trim(), extra?.trim()].filter(Boolean).join(" · ");
+}
+
+/** StayHub · Trip & Diet (server) first; legacy group meta only fills gaps. */
 function logisticsForStay(
   stay: Stay,
   groupMeta: Record<string, GroupMeta>,
-): StayLogistics {
+): PrintLogistics {
   const meta = stay.groupId ? groupMeta[stay.groupId] : undefined;
+  const lg = stay.logistics;
   return {
     nationality: stay.nationality?.trim() || "—",
-    agency: (stay.agencyName ?? meta?.agencyName)?.trim() || "Direct / walk-in",
+    agency: (lg?.agencyName || stay.agencyName || meta?.agencyName)?.trim() || "Direct / walk-in",
     agencyContact: meta?.agencyContact?.trim() || "",
-    guide: meta?.guideName?.trim() || "—",
-    guideLicense: meta?.guideLicense?.trim() || "",
-    guidePhone: meta?.guidePhone?.trim() || "",
-    driver: meta?.driverName?.trim() || "—",
-    vehicle: meta?.vehicleNo?.trim() || "—",
+    guide: (lg?.guideName || meta?.guideName)?.trim() || "—",
+    guideLicense: (lg?.guideLicense || meta?.guideLicense)?.trim() || "",
+    guidePhone: (lg?.guidePhone || meta?.guidePhone)?.trim() || "",
+    driver: (lg?.driverName || meta?.driverName)?.trim() || "—",
+    driverPhone: lg?.driverPhone?.trim() || "",
+    vehicle: (lg?.vehiclePlate || meta?.vehicleNo)?.trim() || "—",
     driverDorm: meta?.driverDormBed?.trim() || "",
     groupName: stay.groupName?.trim() || meta?.name?.trim() || "—",
+    arrival: joinTrip(lg?.arrivalTime, lg?.arrivalFlight, lg?.pickupPoint),
+    departure: joinTrip(lg?.departureTime, lg?.departureFlight),
   };
 }
 
@@ -142,7 +154,7 @@ const PASSES: {
   },
 ];
 
-type DietRow = { room: string; guest: string; diet: string };
+type DietRow = { room: string; guest: string; diet: string; allergy: boolean };
 
 const PRINT_JOBS_KEY = "hos-v2-dept-print-jobs";
 const LAST_PRINT_KEY = "hos-v2-dept-print-last";
@@ -178,6 +190,10 @@ function loadPrintJobs(): DeptPrintJob[] {
 }
 
 function dietForStay(stay: Stay): string | null {
+  const lg = stay.logistics;
+  if (lg && (lg.dietTags.length > 0 || lg.allergyNote?.trim())) {
+    return dietSummary(lg.dietTags, lg.allergyNote) || null;
+  }
   const flags = stay.stayFlags ?? [];
   const diets = flags
     .filter((f) => f.startsWith("diet_"))
@@ -202,6 +218,16 @@ function occupancyLabel(
   if (stay.status === "checked_in") return "Stayover";
   if (stay.checkIn === businessDate) return "Arriving";
   return "Assigned";
+}
+
+/** HK run order: departures, then arrivals to turn, dirty vacants, stayovers, ready, OOO. */
+function hkPriority(roomHk: string, stay: Stay | undefined, businessDate: string): number {
+  if (roomHk === "ooo") return 9;
+  if (stay?.status === "checked_in" && stay.checkOut === businessDate) return 0;
+  if (stay && stay.status !== "checked_in" && stay.checkIn === businessDate) return stay.vip ? 1 : 2;
+  if (!stay && roomHk === "dirty") return 3;
+  if (stay?.status === "checked_in") return stay.vip ? 4 : 5;
+  return 6;
 }
 
 function relativePrintTime(iso: string | null): string {
@@ -384,22 +410,40 @@ export function DepartmentPrintModal({
     [inHouse, groupMeta],
   );
 
+  /** Everyone the kitchen feeds today: in-house plus today's expected arrivals. */
+  const kitchenStays = useMemo(
+    () =>
+      stays.filter(
+        (s) =>
+          s.status === "checked_in" ||
+          ((s.status === "confirmed" || s.status === "held") && s.checkIn === businessDate),
+      ),
+    [stays, businessDate],
+  );
+
   const covers = useMemo(() => {
     let pax = 0;
     let breakfast = 0;
     let lunch = 0;
     let dinner = 0;
-    for (const s of inHouse) {
+    let estimated = 0;
+    for (const s of kitchenStays) {
       const n = stayPax(s);
+      if (s.adults == null && s.children == null) estimated += 1;
       pax += n;
-      if (["CP", "MAP", "AP"].includes(s.mealPlan)) breakfast += n;
-      if (["MAP", "AP"].includes(s.mealPlan)) {
-        lunch += n;
-        dinner += n;
-      }
+      const c = stayCoversOn({
+        date: businessDate,
+        checkIn: s.checkIn,
+        checkOut: s.checkOut,
+        pax: n,
+        planForNight: (night) => s.dailyPlans?.find((d) => d.date === night)?.mealPlan ?? s.mealPlan,
+      });
+      breakfast += c.breakfast;
+      lunch += c.lunch;
+      dinner += c.dinner;
     }
-    return { pax, breakfast, lunch, dinner };
-  }, [inHouse]);
+    return { pax, breakfast, lunch, dinner, estimated };
+  }, [kitchenStays, businessDate]);
 
   const groups = useMemo(() => {
     const map = new Map<
@@ -418,7 +462,7 @@ export function DepartmentPrintModal({
         nationalities: string[];
       }
     >();
-    for (const s of inHouse) {
+    for (const s of kitchenStays) {
       if (!s.groupName && !s.groupId) continue;
       const log = logisticsForStay(s, groupMeta);
       const key = s.groupId ?? s.groupName ?? s.id;
@@ -442,16 +486,25 @@ export function DepartmentPrintModal({
       if (log.nationality !== "—" && !cur.nationalities.includes(log.nationality)) {
         cur.nationalities.push(log.nationality);
       }
-      const note = s.notes?.trim();
-      if (note && cur.timing === "Standard service") cur.timing = note;
+      if (cur.timing === "Standard service") {
+        const trip = [
+          s.checkIn === businessDate && log.arrival ? `Arr ${log.arrival}` : "",
+          s.checkOut === businessDate && log.departure ? `Dep ${log.departure}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const note = s.notes?.trim();
+        if (trip) cur.timing = trip;
+        else if (note) cur.timing = note;
+      }
       map.set(key, cur);
     }
     return [...map.values()];
-  }, [inHouse, groupMeta]);
+  }, [kitchenStays, groupMeta, businessDate]);
 
   const diets: DietRow[] = useMemo(
     () =>
-      inHouse
+      kitchenStays
         .map((s) => {
           const diet = dietForStay(s);
           if (!diet) return null;
@@ -459,10 +512,12 @@ export function DepartmentPrintModal({
             room: s.roomNumber ?? "—",
             guest: s.guestName,
             diet,
+            allergy: s.logistics ? hasAllergy(s.logistics.dietTags, s.logistics.allergyNote) : false,
           };
         })
-        .filter((r): r is DietRow => r != null),
-    [inHouse],
+        .filter((r): r is DietRow => r != null)
+        .sort((a, b) => Number(b.allergy) - Number(a.allergy) || a.room.localeCompare(b.room)),
+    [kitchenStays],
   );
 
   const openShift = tillShifts.find((t) => !t.closedAt);
@@ -540,6 +595,20 @@ export function DepartmentPrintModal({
       return true;
     });
   }, [rooms, hkFloor, hkDirtyOnly]);
+
+  /** In-house occupant first, else today's assigned arrival — HK must see arrivals, not "vacant". */
+  const hkStayForRoom = useMemo(() => {
+    const m = new Map<string, Stay>();
+    for (const s of stays) {
+      if (!s.roomId) continue;
+      if (s.status === "checked_in") m.set(s.roomId, s);
+    }
+    for (const s of stays) {
+      if (!s.roomId || m.has(s.roomId)) continue;
+      if ((s.status === "confirmed" || s.status === "held") && s.checkIn === businessDate) m.set(s.roomId, s);
+    }
+    return m;
+  }, [stays, businessDate]);
 
   const hkStats = useMemo(
     () => ({
@@ -1293,15 +1362,22 @@ export function DepartmentPrintModal({
                     </thead>
                     <tbody>
                       <tr>
-                        <td>Total in-house pax</td>
+                        <td>
+                          Pax today (in-house + arrivals)
+                          {covers.estimated > 0 ? (
+                            <div className="text-[9px]">
+                              {covers.estimated} room{covers.estimated === 1 ? "" : "s"} without pax count — counted as 1
+                            </div>
+                          ) : null}
+                        </td>
                         <td className="font-mono font-bold">{covers.pax}</td>
                       </tr>
                       <tr>
-                        <td>Breakfast (CP / MAP / AP)</td>
+                        <td>Breakfast (after a CP / MAP / AP night)</td>
                         <td className="font-mono font-bold">{covers.breakfast}</td>
                       </tr>
                       <tr>
-                        <td>Lunch (MAP / AP)</td>
+                        <td>Lunch (AP)</td>
                         <td className="font-mono font-bold">{covers.lunch}</td>
                       </tr>
                       <tr>
@@ -1367,7 +1443,7 @@ export function DepartmentPrintModal({
 
                 <div>
                   <h3 className="mb-2 border-b border-black pb-1 text-[11px] font-black uppercase">
-                    2b. In-house guest logistics
+                    2b. In-house & arriving guest logistics
                   </h3>
                   <table>
                     <thead>
@@ -1383,14 +1459,21 @@ export function DepartmentPrintModal({
                       </tr>
                     </thead>
                     <tbody>
-                      {inHouse.map((s) => {
+                      {kitchenStays.map((s) => {
                         const log = logisticsForStay(s, groupMeta);
+                        const arriving = s.status !== "checked_in";
                         return (
                           <tr key={s.id}>
                             <td className="font-mono font-bold">
                               {s.roomNumber ?? "—"}
                             </td>
-                            <td>{s.guestName}</td>
+                            <td>
+                              {s.vip ? <strong>VIP · </strong> : null}
+                              {s.guestName}
+                              {arriving ? (
+                                <div className="text-[9px]">Arriving{log.arrival ? ` · ${log.arrival}` : ""}</div>
+                              ) : null}
+                            </td>
                             <td>{log.nationality}</td>
                             <td className="font-mono">{stayPax(s)}</td>
                             <td>{s.mealPlan}</td>
@@ -1407,9 +1490,9 @@ export function DepartmentPrintModal({
                           </tr>
                         );
                       })}
-                      {inHouse.length === 0 ? (
+                      {kitchenStays.length === 0 ? (
                         <tr>
-                          <td colSpan={8}>No in-house guests</td>
+                          <td colSpan={8}>No in-house guests or arrivals today</td>
                         </tr>
                       ) : null}
                     </tbody>
@@ -1433,14 +1516,15 @@ export function DepartmentPrintModal({
                         <tr key={`${d.room}-${d.guest}`}>
                           <td className="font-mono font-bold">{d.room}</td>
                           <td>{d.guest}</td>
-                          <td className="font-semibold">{d.diet}</td>
+                          <td className="font-semibold">
+                            {d.allergy ? <span className="font-black">⚠ ALLERGY · </span> : null}
+                            {d.diet}
+                          </td>
                         </tr>
                       ))}
                       {diets.length === 0 ? (
                         <tr>
-                          <td colSpan={3}>
-                            No flagged dietary restrictions (set stayFlags diet_*)
-                          </td>
+                          <td colSpan={3}>No dietary restrictions recorded for today</td>
                         </tr>
                       ) : null}
                     </tbody>
@@ -1611,9 +1695,15 @@ export function DepartmentPrintModal({
                   </p>
                 </div>
                 {floors
-                  .filter((f) => f > 0)
                   .map((floor) => {
-                    const floorRooms = filteredHkRooms.filter((r) => r.floor === floor);
+                    const floorRooms = filteredHkRooms
+                      .filter((r) => r.floor === floor)
+                      .sort(
+                        (a, b) =>
+                          hkPriority(a.hkStatus, hkStayForRoom.get(a.id), businessDate) -
+                            hkPriority(b.hkStatus, hkStayForRoom.get(b.id), businessDate) ||
+                          a.number.localeCompare(b.number, undefined, { numeric: true }),
+                      );
                     if (floorRooms.length === 0) return null;
                     return (
                       <div key={floor}>
@@ -1627,16 +1717,25 @@ export function DepartmentPrintModal({
                               <th>Type</th>
                               <th>Occupancy</th>
                               <th>Linen ☐</th>
-                              <th>VIP Amen.</th>
+                              <th>VIP / timing</th>
                               <th>Maid</th>
                               <th>Sup. ☐</th>
                             </tr>
                           </thead>
                           <tbody>
                             {floorRooms.map((r) => {
-                              const stay = inHouse.find((s) => s.roomId === r.id);
+                              const stay = hkStayForRoom.get(r.id);
                               const maidId = assignments[r.id];
                               const maid = maids.find((m) => m.id === maidId);
+                              const lg = stay?.logistics;
+                              const timing =
+                                stay && stay.checkIn === businessDate && stay.status !== "checked_in"
+                                  ? lg?.arrivalTime
+                                    ? `Arr ${lg.arrivalTime}`
+                                    : "Arr today"
+                                  : stay && stay.checkOut === businessDate && lg?.departureTime
+                                    ? `Dep ${lg.departureTime}`
+                                    : "";
                               return (
                                 <tr key={r.id}>
                                   <td className="font-mono font-bold">{r.number}</td>
@@ -1645,7 +1744,9 @@ export function DepartmentPrintModal({
                                     {occupancyLabel(r.hkStatus, stay, businessDate)}
                                   </td>
                                   <td className="text-center">☐</td>
-                                  <td>{stay?.vip ? "VIP tray" : "—"}</td>
+                                  <td>
+                                    {[stay?.vip ? "VIP tray" : "", timing].filter(Boolean).join(" · ") || "—"}
+                                  </td>
                                   <td>{maid?.name ?? "—"}</td>
                                   <td className="text-center">☐</td>
                                 </tr>
@@ -1656,7 +1757,7 @@ export function DepartmentPrintModal({
                       </div>
                     );
                   })}
-                {filteredHkRooms.filter((r) => r.floor > 0).length === 0 ? (
+                {filteredHkRooms.length === 0 ? (
                   <p className="m-0 text-[11px]">No rooms match floor / dirty filters.</p>
                 ) : null}
               </section>
@@ -1701,7 +1802,9 @@ export function DepartmentPrintModal({
                             <tr>
                               <th>Arrival / Departure</th>
                               <td>
-                                {foRegStay.checkIn} → {foRegStay.checkOut}
+                                {foRegStay.checkIn}
+                                {log.arrival ? ` (${log.arrival})` : ""} → {foRegStay.checkOut}
+                                {log.departure ? ` (${log.departure})` : ""}
                               </td>
                             </tr>
                             <tr>
@@ -1804,6 +1907,9 @@ export function DepartmentPrintModal({
                             </td>
                             <td>
                               {log.driver}
+                              {log.driverPhone ? (
+                                <div className="font-mono text-[9px]">{log.driverPhone}</div>
+                              ) : null}
                               <div className="font-mono text-[9px]">{log.vehicle}</div>
                             </td>
                           </tr>
@@ -1947,7 +2053,7 @@ export function DepartmentPrintModal({
                       <tr>
                         <th>Opening till cash</th>
                         <td className="font-mono">
-                          {formatNu(openShift?.openingFloat ?? 10000)}
+                          {openShift ? formatNu(openShift.openingFloat) : "No open till shift"}
                         </td>
                       </tr>
                       <tr>

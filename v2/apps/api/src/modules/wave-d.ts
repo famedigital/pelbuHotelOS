@@ -13,8 +13,9 @@ import {
   assertProperty,
   idempotencyKeySchema,
 } from "../platform/command.js";
-import { store } from "../platform/memory-store.js";
-import { getDb, queryParams, withSqlTransaction } from "@hos-v2/db";
+import { store, type PosOrderRow } from "../platform/memory-store.js";
+import { getDb, queryParams, withSqlTransaction, type TxQueryFn } from "@hos-v2/db";
+import { quoteLineNet } from "./wave-c.js";
 import { hydratePosMenuFromPublicDb } from "../platform/pos-menu-hydrate.js";
 import { verifyManagerPinForProperty } from "./auth-pin.js";
 import { commandHandlers, registerCommand } from "./registry.js";
@@ -369,6 +370,183 @@ registerCommand("pos.voidLine", async (raw, ctx) => {
   return { ok: true, data: { orderId: order.id, lineId: line.id } };
 });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Settled order header + item lines. Refuses to touch an order id that belongs to another property. */
+async function persistSettledOrderTx(
+  tx: TxQueryFn,
+  p: {
+    order: PosOrderRow;
+    propertyId: string;
+    bookingId: string | null;
+    businessDate: string;
+    invNo: string | null;
+    staffUuid: string | null;
+    idempotencyKey: string;
+  },
+): Promise<void> {
+  const { order } = p;
+  const taxBreakdown = posCheckTotalFromNet(order.net);
+  const saved = await tx<{ id: string }>(
+    `INSERT INTO v2.pos_orders
+       (id, property_id, status, booking_id, business_date, sale_path, table_label, covers,
+        invoice_no, net_amount, sc_amount, gst_amount, total_amount, settled_by_staff_id, settled_at, idempotency_key)
+     VALUES ($1::uuid, $2::uuid, 'settled', $3::uuid, $4::date, $5, $6, $7,
+             $8, $9, $10, $11, $12, $13::uuid, now(), $14)
+     ON CONFLICT (id) DO UPDATE SET
+       status = 'settled',
+       booking_id = COALESCE(EXCLUDED.booking_id, v2.pos_orders.booking_id),
+       invoice_no = COALESCE(v2.pos_orders.invoice_no, EXCLUDED.invoice_no),
+       net_amount = EXCLUDED.net_amount,
+       sc_amount = EXCLUDED.sc_amount,
+       gst_amount = EXCLUDED.gst_amount,
+       total_amount = EXCLUDED.total_amount,
+       settled_by_staff_id = EXCLUDED.settled_by_staff_id,
+       settled_at = now()
+     WHERE v2.pos_orders.property_id = EXCLUDED.property_id
+     RETURNING id::text`,
+    [
+      order.id,
+      p.propertyId,
+      p.bookingId,
+      p.businessDate,
+      order.tableLabel === "Counter" ? "counter" : "table",
+      order.tableLabel,
+      order.coverCount,
+      p.invNo,
+      order.net,
+      taxBreakdown.sc,
+      taxBreakdown.bst,
+      order.total,
+      p.staffUuid,
+      p.idempotencyKey,
+    ],
+  );
+  if (saved.length === 0) throw new Error("POS order id belongs to another property");
+  for (const l of order.lines) {
+    await tx(
+      `INSERT INTO v2.pos_order_lines
+         (id, property_id, order_id, menu_item_id, item_name, station, qty, net_unit, line_net, note, voided)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        l.id,
+        p.propertyId,
+        order.id,
+        UUID_RE.test(l.menuItemId) ? l.menuItemId : null,
+        l.name,
+        l.station,
+        l.qty,
+        l.netUnit,
+        l.netUnit * l.qty,
+        l.note ?? null,
+        l.voided,
+      ],
+    );
+  }
+}
+
+/**
+ * Room charge: folio line + settled order + item lines + room_charge payment commit together,
+ * under a folio row lock. A retry with the same idempotency key returns the original folio line.
+ */
+async function settleRoomChargeAtomic(p: {
+  order: PosOrderRow;
+  folio: (typeof store.folios)[number];
+  bookingId: string;
+  description: string;
+  propertyId: string;
+  businessDate: string;
+  staffId: string;
+  idempotencyKey: string;
+}): Promise<
+  | { ok: true; lineId: string; totalAmount: number; replay: boolean }
+  | { ok: false; error: string; code: string }
+> {
+  const tax = quoteLineNet(p.propertyId, Math.abs(p.order.net));
+  const sign = p.order.net < 0 ? -1 : 1;
+  const leg = {
+    net: sign * tax.amountBtn,
+    sc: sign * tax.serviceChargeBtn,
+    gst: sign * tax.gstBtn,
+    total: sign * tax.totalBtn,
+  };
+  const staffUuid = UUID_RE.test(p.staffId) ? p.staffId : null;
+  const newLineId = crypto.randomUUID();
+  type TxOutcome =
+    | { ok: true; lineId: string; totalAmount: number; replay: boolean }
+    | { ok: false; error: string; code: string };
+  let outcome: TxOutcome;
+  try {
+    outcome = await withSqlTransaction<TxOutcome>(async (tx) => {
+      const folioRow = await tx<{ status: string; booking_id: string | null }>(
+        `SELECT status, booking_id::text FROM v2.folios
+         WHERE id = $1::uuid AND property_id = $2::uuid FOR UPDATE`,
+        [p.folio.id, p.propertyId],
+      );
+      if (!folioRow[0]) return { ok: false, error: "Guest folio not found", code: "FOLIO" };
+      if (folioRow[0].status !== "open") {
+        return { ok: false, error: `Folio is ${folioRow[0].status}`, code: "STATE" };
+      }
+      if (folioRow[0].booking_id && folioRow[0].booking_id !== p.bookingId) {
+        return { ok: false, error: "Folio belongs to another booking", code: "FOLIO" };
+      }
+      const prior = await tx<{ id: string; total_amount: string }>(
+        `SELECT id::text, total_amount::text FROM v2.folio_lines
+         WHERE property_id = $1::uuid AND idempotency_key = $2::uuid`,
+        [p.propertyId, p.idempotencyKey],
+      );
+      if (prior[0]) {
+        return { ok: true, lineId: prior[0].id, totalAmount: Number(prior[0].total_amount), replay: true };
+      }
+      await tx(
+        `INSERT INTO v2.folio_lines
+           (id, property_id, folio_id, kind, description, net_amount, sc_amount, gst_amount, total_amount, idempotency_key)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'fb', $4, $5, $6, $7, $8, $9::uuid)`,
+        [newLineId, p.propertyId, p.folio.id, p.description, leg.net, leg.sc, leg.gst, leg.total, p.idempotencyKey],
+      );
+      await persistSettledOrderTx(tx, {
+        order: p.order,
+        propertyId: p.propertyId,
+        bookingId: p.bookingId,
+        businessDate: p.businessDate,
+        invNo: null,
+        staffUuid,
+        idempotencyKey: p.idempotencyKey,
+      });
+      await tx(
+        `INSERT INTO v2.pos_payments
+           (property_id, order_id, tender, amount, folio_id, folio_line_id, idempotency_key, created_by_staff_id)
+         VALUES ($1::uuid, $2::uuid, 'room_charge', $3, $4::uuid, $5::uuid, $6, $7::uuid)`,
+        [p.propertyId, p.order.id, leg.total, p.folio.id, newLineId, p.idempotencyKey, staffUuid],
+      );
+      return { ok: true, lineId: newLineId, totalAmount: leg.total, replay: false };
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[pos.settle] room charge persist failed", { orderId: p.order.id, err: msg });
+    return { ok: false, error: `POS_ROOM_CHARGE_FAILED: ${msg}`, code: "PERSIST" };
+  }
+  if (!outcome.ok) return outcome;
+  if (!outcome.replay) {
+    store.folioLines.push({
+      id: outcome.lineId,
+      folioId: p.folio.id,
+      propertyId: p.propertyId,
+      description: p.description,
+      net: leg.net,
+      scAmount: leg.sc,
+      gstAmount: leg.gst,
+      totalAmount: leg.total,
+      sourceType: "fb",
+      sourceId: outcome.lineId,
+      stream: "personal",
+    });
+    p.folio.balance = Math.round((p.folio.balance + leg.total) * 100) / 100;
+  }
+  return outcome;
+}
+
 registerCommand("pos.settle", async (raw, ctx) => {
   const input = z
     .object({
@@ -445,25 +623,56 @@ registerCommand("pos.settle", async (raw, ctx) => {
         code: "FOLIO",
       };
     }
-    const financeFn = commandHandlers.get("finance.postCharge");
-    if (!financeFn) {
-      return { ok: false, error: "finance.postCharge unavailable", code: "INTERNAL" };
-    }
-    const charged = await financeFn(
-      {
+    const description = `POS ${order.tableLabel} · #${order.id.slice(0, 8)}`;
+    let chargeData: { totalAmount?: number; id?: string };
+    const roomDb = getDb();
+    if (roomDb) {
+      const posted = await settleRoomChargeAtomic({
+        order,
+        folio,
+        bookingId,
+        description,
         propertyId: input.propertyId,
-        folioId: folio.id,
-        description: `POS ${order.tableLabel} · #${order.id.slice(0, 8)}`,
-        netAmount: order.net,
-        kind: "fb",
-        stream: "personal",
+        businessDate: store.ensureDemoProperty(input.propertyId).currentBusinessDate,
+        staffId: ctx.actor.staffId,
         idempotencyKey: input.idempotencyKey,
-      },
-      ctx,
-    );
-    if (!charged.ok) return charged;
-    const chargeData = charged.data as { totalAmount?: number; id?: string };
+      });
+      if (!posted.ok) return posted;
+      chargeData = { id: posted.lineId, totalAmount: posted.totalAmount };
+      ctx.audit({
+        action: "finance.postCharge",
+        entityType: "folio",
+        entityId: folio.id,
+        after: { lineId: posted.lineId, description, total: posted.totalAmount, posOrderId: order.id },
+      });
+      ctx.emit({
+        type: "folio.balance_changed",
+        aggregateType: "folio",
+        aggregateId: folio.id,
+        payload: { delta: posted.replay ? 0 : posted.totalAmount, balance: folio.balance },
+      });
+    } else {
+      const financeFn = commandHandlers.get("finance.postCharge");
+      if (!financeFn) {
+        return { ok: false, error: "finance.postCharge unavailable", code: "INTERNAL" };
+      }
+      const charged = await financeFn(
+        {
+          propertyId: input.propertyId,
+          folioId: folio.id,
+          description,
+          netAmount: order.net,
+          kind: "fb",
+          stream: "personal",
+          idempotencyKey: input.idempotencyKey,
+        },
+        ctx,
+      );
+      if (!charged.ok) return charged;
+      chargeData = charged.data as { totalAmount?: number; id?: string };
+    }
     order.folioPosted = true;
+    order.folioLineId = chargeData.id ?? null;
     order.bookingId = bookingId;
     order.tender = tender;
     order.status = "settled";
@@ -513,7 +722,6 @@ registerCommand("pos.settle", async (raw, ctx) => {
   const prop = store.ensureDemoProperty(input.propertyId);
   const year = new Date().getUTCFullYear();
   const staffUuid = /^[0-9a-f-]{36}$/i.test(ctx.actor.staffId) ? ctx.actor.staffId : null;
-  const taxBreakdown = posCheckTotalFromNet(order.net);
 
   if (db) {
     try {
@@ -529,59 +737,15 @@ registerCommand("pos.settle", async (raw, ctx) => {
           );
           invNo = `INV-POS-${year}-${String(Number(seq[0]?.last_value ?? 1)).padStart(4, "0")}`;
         }
-        await tx(
-          `INSERT INTO v2.pos_orders
-             (id, property_id, status, booking_id, business_date, sale_path, table_label, covers,
-              invoice_no, net_amount, sc_amount, gst_amount, total_amount, settled_by_staff_id, settled_at, idempotency_key)
-           VALUES ($1::uuid, $2::uuid, 'settled', $3::uuid, $4::date, $5, $6, $7,
-                   $8, $9, $10, $11, $12, $13::uuid, now(), $14)
-           ON CONFLICT (id) DO UPDATE SET
-             status = 'settled',
-             invoice_no = COALESCE(v2.pos_orders.invoice_no, EXCLUDED.invoice_no),
-             net_amount = EXCLUDED.net_amount,
-             sc_amount = EXCLUDED.sc_amount,
-             gst_amount = EXCLUDED.gst_amount,
-             total_amount = EXCLUDED.total_amount,
-             settled_by_staff_id = EXCLUDED.settled_by_staff_id,
-             settled_at = now()`,
-          [
-            order.id,
-            input.propertyId,
-            order.bookingId ?? null,
-            prop.currentBusinessDate,
-            order.tableLabel === "Counter" ? "counter" : "table",
-            order.tableLabel,
-            order.coverCount,
-            invNo,
-            order.net,
-            taxBreakdown.sc,
-            taxBreakdown.bst,
-            order.total,
-            staffUuid,
-            input.idempotencyKey,
-          ],
-        );
-        for (const l of order.lines) {
-          await tx(
-            `INSERT INTO v2.pos_order_lines
-               (id, property_id, order_id, menu_item_id, item_name, station, qty, net_unit, line_net, note, voided)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10, $11)
-             ON CONFLICT (id) DO NOTHING`,
-            [
-              l.id,
-              input.propertyId,
-              order.id,
-              /^[0-9a-f-]{36}$/i.test(l.menuItemId) ? l.menuItemId : null,
-              l.name,
-              l.station,
-              l.qty,
-              l.netUnit,
-              l.netUnit * l.qty,
-              l.note ?? null,
-              l.voided,
-            ],
-          );
-        }
+        await persistSettledOrderTx(tx, {
+          order,
+          propertyId: input.propertyId,
+          bookingId: order.bookingId ?? null,
+          businessDate: prop.currentBusinessDate,
+          invNo,
+          staffUuid,
+          idempotencyKey: input.idempotencyKey,
+        });
         await tx(
           `INSERT INTO v2.pos_payments
              (property_id, order_id, tender, amount, cash_given, change_given, idempotency_key, created_by_staff_id)

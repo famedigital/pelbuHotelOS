@@ -11,6 +11,7 @@ import {
   sessionPropertyId,
 } from "./api";
 import { billingModeFromNotes } from "./billing-mode";
+import type { StayLogistics } from "./stay-logistics-remote";
 import type {
   BookingSource,
   BookingStatus,
@@ -955,6 +956,9 @@ type ApiBooking = {
   groupId?: string | null;
   adults?: number | null;
   children?: number | null;
+  guestPhone?: string | null;
+  vip?: boolean;
+  logistics?: StayLogistics | null;
   lines: {
     id: string;
     roomTypeId: string;
@@ -1133,12 +1137,13 @@ export function mapApiBookingToStay(
     confirmationNo: b.confirmationNo,
     status: mapApiStatus(b.status),
     guestName: b.guestName,
-    guestPhone: "",
+    guestPhone: b.guestPhone?.trim() || "",
     guestEmail: "",
     nationality: b.nationality?.trim() || "International",
     /* Empty until desk captures ID — never seed "Pending" (blocks hover CI falsely). */
     passportOrCid: b.passportOrCid?.trim() || "",
-    vip: false,
+    vip: b.vip === true,
+    logistics: b.logistics ?? null,
     apiGuestId: b.guestId ?? undefined,
     roomId: room?.id ?? null,
     roomNumber: room?.number ?? null,

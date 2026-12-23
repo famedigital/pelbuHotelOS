@@ -49,6 +49,12 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
       agentId: z.string().uuid().optional(),
       /** Tour operator label for partner portal / hydrate (e.g. Yangphel Adventure Travel). */
       agencyName: z.string().min(1).max(120).optional(),
+      /** Group label for a new group row (StayView / Print Studio header). */
+      groupName: z.string().trim().max(160).optional(),
+      nationality: z.string().trim().max(80).optional(),
+      guestPhone: z.string().trim().max(40).optional(),
+      adults: z.number().int().min(0).max(20).optional(),
+      children: z.number().int().min(0).max(20).optional(),
       source: z.enum(["desk", "agent_portal", "web", "ota", "channel"]).default("desk"),
       confirm: z.boolean().default(true),
       idempotencyKey: idempotencyKeySchema,
@@ -72,18 +78,23 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
 
   const prop = store.ensureDemoProperty(input.propertyId);
   let guestId = input.guestId ?? null;
+  let createdGuestId: string | null = null;
+  if (guestId && !store.guests.some((g) => g.id === guestId && g.propertyId === input.propertyId)) {
+    return { ok: false, error: "Guest not found for this property", code: "NOT_FOUND" };
+  }
   if (!guestId) {
     const g = {
       id: crypto.randomUUID(),
       propertyId: input.propertyId,
       fullName: input.guestName,
-      nationality: null,
-      phone: null,
+      nationality: input.nationality || null,
+      phone: input.guestPhone || null,
       email: null,
       vip: false,
     };
     store.guests.push(g);
     guestId = g.id;
+    createdGuestId = g.id;
   }
 
   let netAmount: number | null =
@@ -114,11 +125,14 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
     status,
     guestId,
     guestName: input.guestName,
+    agentId: input.agentId ?? null,
     groupId: input.groupId ?? null,
     checkIn: input.checkIn,
     checkOut: input.checkOut,
     source: input.source,
     agencyName: input.agencyName?.trim() || null,
+    adults: input.adults ?? null,
+    children: input.children ?? null,
     billingMode: "standard" as const,
     lines: [
       {
@@ -181,12 +195,24 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
       netAmount,
       roomTypeCode: rt?.code,
       roomTypeName: rt?.name,
+      groupName: input.groupName || null,
+      guestNationality: input.nationality || null,
+      guestPhone: input.guestPhone || null,
+      adults: input.adults ?? null,
+      children: input.children ?? null,
+      agentId: input.agentId ?? null,
+      agencyName: input.agencyName?.trim() || null,
+      actor: ctx.actor.staffId,
     });
     if (!persisted.ok) {
       store.bookings = store.bookings.filter((b) => b.id !== bookingId);
       store.folios = store.folios.filter((f) => f.bookingId !== bookingId);
-      store.guests = store.guests.filter((g) => g.id !== guestId);
-      return { ok: false, error: persisted.error, code: "PERSIST" };
+      if (createdGuestId) store.guests = store.guests.filter((g) => g.id !== createdGuestId);
+      return {
+        ok: false,
+        error: persisted.error === "AGENT_NOT_IN_PROPERTY" ? "Agent not found for this property" : persisted.error,
+        code: persisted.error === "AGENT_NOT_IN_PROPERTY" ? "VALIDATION" : "PERSIST",
+      };
     }
   }
 

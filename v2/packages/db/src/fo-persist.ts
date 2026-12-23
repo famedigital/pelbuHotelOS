@@ -93,10 +93,27 @@ export async function createReservationPersist(
     netAmount: number | null;
     roomTypeCode?: string;
     roomTypeName?: string;
+    /** Group label when the group row does not exist yet — never the lead guest name. */
+    groupName?: string | null;
+    guestNationality?: string | null;
+    guestPhone?: string | null;
+    adults?: number | null;
+    children?: number | null;
+    agentId?: string | null;
+    agencyName?: string | null;
+    actor?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     await ensureProperty(db, input.propertyId);
+    if (input.agentId) {
+      const agent = await db
+        .select({ id: agents.id })
+        .from(agents)
+        .where(and(eq(agents.id, input.agentId), eq(agents.propertyId, input.propertyId)))
+        .limit(1);
+      if (!agent[0]) return { ok: false, error: "AGENT_NOT_IN_PROPERTY" };
+    }
     await db.transaction(async (tx) => {
       await tx
         .insert(roomTypes)
@@ -114,6 +131,8 @@ export async function createReservationPersist(
           id: input.guestId,
           propertyId: input.propertyId,
           fullName: input.guestName,
+          nationality: input.guestNationality ?? null,
+          phone: input.guestPhone ?? null,
         })
         .onConflictDoNothing();
       if (input.groupId) {
@@ -122,7 +141,8 @@ export async function createReservationPersist(
           .values({
             id: input.groupId,
             propertyId: input.propertyId,
-            name: input.guestName,
+            name: input.groupName?.trim() || input.agencyName?.trim() || `Group ${input.confirmationNo}`,
+            agentId: input.agentId ?? null,
           })
           .onConflictDoNothing();
       }
@@ -133,10 +153,20 @@ export async function createReservationPersist(
         status: input.status,
         guestId: input.guestId,
         groupId: input.groupId,
+        agentId: input.agentId ?? null,
         checkIn: input.checkIn,
         checkOut: input.checkOut,
         source: input.source,
+        adults: input.adults ?? null,
+        children: input.children ?? null,
       });
+      if (input.agentId || input.agencyName?.trim()) {
+        await tx.execute(sql`
+          INSERT INTO v2.booking_logistics (booking_id, property_id, agent_id, agency_name, updated_by)
+          VALUES (${input.bookingId}::uuid, ${input.propertyId}::uuid, ${input.agentId ?? null}::uuid,
+                  ${input.agencyName?.trim() || null}, ${input.actor ?? "system"})
+          ON CONFLICT (booking_id) DO NOTHING`);
+      }
       await tx.insert(bookingLines).values({
         id: input.lineId,
         propertyId: input.propertyId,

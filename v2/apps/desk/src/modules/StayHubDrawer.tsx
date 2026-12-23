@@ -50,6 +50,10 @@ import {
   PERSONAL_CHECKOUT_GATE_BTN,
 } from "@hos-v2/domain";
 import { verifyDeskManagerPin } from "../lib/desk-pin";
+import { deskCan } from "../lib/desk-auth";
+import { fnbOrdersByFolioLine, useStayFnb } from "../lib/stay-logistics-remote";
+import { StayTripPanel } from "./stayhub/StayTripPanel";
+import { FnbOrderItems, StayFnbPanel } from "./stayhub/StayFnbPanel";
 
 const LUGGAGE_COLORS = ["black", "blue", "red", "grey", "mixed"] as const;
 
@@ -68,10 +72,11 @@ const BILLING_MODES: StayBillingMode[] = [
   "no_bill",
 ];
 
-type TabId = "streams" | "group" | "guests" | "controls" | "notes" | "audit";
+type TabId = "streams" | "group" | "guests" | "trip" | "controls" | "notes" | "audit";
 
 const FIT_TABS: { id: TabId; label: string }[] = [
   { id: "guests", label: "Guests & Docs" },
+  { id: "trip", label: "Trip & Diet" },
   { id: "streams", label: "Folio" },
   { id: "controls", label: "Room" },
   { id: "notes", label: "Notes" },
@@ -82,6 +87,7 @@ const FIT_TABS: { id: TabId; label: string }[] = [
 const GROUP_TABS: { id: TabId; label: string }[] = [
   { id: "group", label: "Rooms" },
   { id: "guests", label: "Guests & Docs" },
+  { id: "trip", label: "Trip & Diet" },
   { id: "streams", label: "Folio" },
   { id: "controls", label: "This room" },
   { id: "notes", label: "Notes" },
@@ -507,6 +513,13 @@ export function StayHubDrawer() {
       .filter((l) => l.stream === streamFocus)
       .filter((l) => showVoided || !l.voided);
   }, [stay, streamFocus, showVoided]);
+
+  const fnb = useStayFnb(
+    tab === "streams" ? stay?.apiBookingId : null,
+    stay?.folioLines.length ?? 0,
+  );
+  const fnbByLine = useMemo(() => fnbOrdersByFolioLine(fnb.data), [fnb.data]);
+  const [fnbLineOpen, setFnbLineOpen] = useState<string | null>(null);
 
   const otherStreamHasLines = useMemo(() => {
     if (!stay) return false;
@@ -2359,9 +2372,37 @@ export function StayHubDrawer() {
                                 }`}
                               >
                                 <td className="px-3 py-2">
-                                  <div className="font-medium text-[var(--hos-ink)]">
-                                    {l.description}
-                                  </div>
+                                  {(() => {
+                                    const fnbOrder = fnbByLine.get(l.id);
+                                    if (!fnbOrder) {
+                                      return (
+                                        <div className="font-medium text-[var(--hos-ink)]">
+                                          {l.description}
+                                        </div>
+                                      );
+                                    }
+                                    const open = fnbLineOpen === l.id;
+                                    return (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="text-left font-medium text-[var(--hos-ink)]"
+                                          aria-expanded={open}
+                                          onClick={() => setFnbLineOpen(open ? null : l.id)}
+                                        >
+                                          {open ? "▾" : "▸"} {l.description}
+                                          <span className="ml-1 text-[10px] font-normal text-[var(--hos-primary)]">
+                                            {fnbOrder.items.filter((i) => !i.voided).length} items
+                                          </span>
+                                        </button>
+                                        {open ? (
+                                          <div className="mt-1 rounded-md bg-[var(--hos-canvas-2)] px-2 py-1">
+                                            <FnbOrderItems order={fnbOrder} />
+                                          </div>
+                                        ) : null}
+                                      </>
+                                    );
+                                  })()}
                                   <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
                                     {l.kind}
                                     <span className="mx-1 opacity-40">·</span>
@@ -2639,7 +2680,23 @@ export function StayHubDrawer() {
                         ) : null}
                       </div>
                     </div>
+                    {stay.apiBookingId ? (
+                      <StayFnbPanel
+                        data={fnb.data}
+                        status={fnb.status}
+                        error={fnb.error}
+                        onReload={() => void fnb.reload()}
+                      />
+                    ) : null}
                   </>
+                ) : null}
+
+                {tab === "trip" ? (
+                  <StayTripPanel
+                    stay={stay}
+                    party={peers.length > 0 ? peers : [stay]}
+                    canEdit={deskCan("stayview", "write")}
+                  />
                 ) : null}
 
                 {tab === "controls" ? (

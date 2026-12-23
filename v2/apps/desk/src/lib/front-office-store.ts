@@ -38,6 +38,8 @@ import {
   syncVoidLineRemote,
 } from "./fo-remote";
 import { allocateFolioNo, allocateReceiptNo } from "./doc-numbers";
+import type { StayLogistics, UpdateStayLogisticsInput } from "./stay-logistics-remote";
+import { updateStayLogisticsRemote } from "./stay-logistics-remote";
 import { propertyTaxBreakdown } from "./property-tax-policy";
 import { deskCan } from "./desk-auth";
 import { stayMealNightNet } from "./commercial-store";
@@ -174,6 +176,8 @@ export type Stay = {
   luggage?: StayLuggage;
   /** Kitchen / HK alerts — prefer over guest-name heuristics in print passes. */
   stayFlags?: string[];
+  /** Server logistics (guide, driver, arrival, diet, agency) captured in StayHub · Trip & Diet. */
+  logistics?: StayLogistics | null;
   /** Desk / partner operational note shown on StayView ribbon + hover. */
   notes?: string;
   /** Fastify booking id after create sync (memory or Postgres). */
@@ -402,6 +406,12 @@ type FrontOfficeState = UiState & {
     stayId: string,
     notes: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Trip & Diet (guide, driver, arrival, diet, agency, pax, VIP, phone) — one stay or a whole party. */
+  updateStayLogistics: (
+    stayIds: string[],
+    input: Omit<UpdateStayLogisticsInput, "bookingIds">,
+    idempotencyKey: string,
+  ) => Promise<{ ok: true; count: number } | { ok: false; error: string }>;
   /** Capture passport / CID before check-in (FIT document scan gate). */
   updateGuestIdentity: (
     stayId: string,
@@ -1680,10 +1690,10 @@ export function listTourGroups(
       name,
       agencyName,
       agencyContact: meta?.agencyContact ?? "",
-      guideName: meta?.guideName ?? "TBD",
-      guideLicense: meta?.guideLicense ?? "TCR-PENDING",
+      guideName: meta?.guideName ?? "",
+      guideLicense: meta?.guideLicense ?? "",
       guidePhone: meta?.guidePhone ?? "",
-      driverName: meta?.driverName ?? "TBD",
+      driverName: meta?.driverName ?? "",
       vehicleNo: meta?.vehicleNo ?? "",
       driverDormBed: meta?.driverDormBed ?? "",
       mealPlan: meta?.mealPlan ?? members[0]?.mealPlan ?? "MAP",
@@ -1819,10 +1829,10 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
                 folioLines:
                   apiStay.folioLines.length > 0 ? apiStay.folioLines : prev.folioLines,
                 audit: prev.audit,
-                guestPhone: prev.guestPhone || apiStay.guestPhone,
+                guestPhone: apiStay.guestPhone || prev.guestPhone,
                 guestEmail: prev.guestEmail || apiStay.guestEmail,
                 notes: apiStay.notes ?? prev.notes,
-                vip: prev.vip || apiStay.vip,
+                vip: apiStay.vip,
                 groupId: apiStay.groupId ?? prev.groupId,
                 groupName: apiStay.groupName ?? prev.groupName,
                 agencyName: apiStay.agencyName ?? prev.agencyName,
@@ -1840,7 +1850,10 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
                   if (prevId && !/^pending$/i.test(prevId)) return prevId;
                   return "";
                 })(),
-                nationality: prev.nationality || apiStay.nationality,
+                nationality:
+                  apiStay.nationality && apiStay.nationality !== "International"
+                    ? apiStay.nationality
+                    : prev.nationality || apiStay.nationality,
                 guestName: apiStay.guestName || prev.guestName,
                 apiFolioId: apiStay.apiFolioId ?? prev.apiFolioId,
                 apiAgencyFolioId: apiStay.apiAgencyFolioId ?? prev.apiAgencyFolioId,
@@ -2074,6 +2087,42 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       liveRevision: s.liveRevision + 1,
     }));
     return { ok: true };
+  },
+
+  updateStayLogistics: async (stayIds, input, idempotencyKey) => {
+    const targets = get().stays.filter((s) => stayIds.includes(s.id));
+    if (targets.length === 0) return { ok: false, error: "Stay not found" };
+    const unsynced = targets.filter((s) => !isApiUuid(s.apiBookingId));
+    if (unsynced.length > 0) {
+      return {
+        ok: false,
+        error: `${unsynced.length} room${unsynced.length === 1 ? " is" : "s are"} not synced to the server yet`,
+      };
+    }
+    const remote = await updateStayLogisticsRemote(
+      { ...input, bookingIds: targets.map((s) => s.apiBookingId!) },
+      idempotencyKey,
+    );
+    if (!remote.ok) return { ok: false, error: remote.error };
+    const byBooking = remote.data.logistics;
+    set((s) => ({
+      stays: s.stays.map((x) => {
+        if (!x.apiBookingId || !stayIds.includes(x.id)) return x;
+        const lg = byBooking[x.apiBookingId];
+        return {
+          ...x,
+          logistics: lg ?? x.logistics ?? null,
+          agencyName: lg?.agencyName?.trim() || x.agencyName,
+          adults: input.adults !== undefined ? (input.adults ?? undefined) : x.adults,
+          children: input.children !== undefined ? (input.children ?? undefined) : x.children,
+          guestPhone: input.guestPhone !== undefined ? (input.guestPhone?.trim() ?? "") : x.guestPhone,
+          vip: input.vip ?? x.vip,
+          audit: [audit("Trip & diet updated"), ...x.audit],
+        };
+      }),
+      liveRevision: s.liveRevision + 1,
+    }));
+    return { ok: true, count: targets.length };
   },
 
   updateGuestIdentity: async (stayId, input, actor = ACTOR_DEFAULT) => {
@@ -2561,8 +2610,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
                   name: groupName,
                   agencyName: input.agencyName ?? "Direct",
                   agencyContact: "",
-                  guideName: "TBD",
-                  guideLicense: "TCR-PENDING",
+                  guideName: "",
+                  guideLicense: "",
                   guidePhone: "",
                   driverName: "",
                   vehicleNo: "",
