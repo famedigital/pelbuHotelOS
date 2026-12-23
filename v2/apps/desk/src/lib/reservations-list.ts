@@ -8,6 +8,7 @@ export type ResStayLike = {
   roomNumber: string | null;
   roomId: string | null;
   groupName: string | null;
+  groupId?: string | null;
   guestPhone: string;
   agencyName: string | null;
   source: string;
@@ -123,6 +124,75 @@ export function filterReservations(input: {
     );
   });
   return list;
+}
+
+export type ResListEntry<T extends ResStayLike> =
+  | { kind: "stay"; stay: T }
+  | {
+      kind: "group";
+      groupId: string;
+      name: string;
+      agencyName: string | null;
+      members: T[];
+      checkIn: string;
+      checkOut: string;
+      statusCounts: Record<string, number>;
+      roomsAssigned: number;
+    };
+
+/** Human label for a group — never the raw id. */
+export function groupDisplayName(
+  members: Pick<ResStayLike, "groupName" | "agencyName">[],
+  groupId: string,
+): string {
+  const named = members.find((m) => m.groupName?.trim())?.groupName?.trim();
+  if (named) return named;
+  const agency = members.find((m) => m.agencyName?.trim())?.agencyName?.trim();
+  if (agency) return agency;
+  return `GRP-${groupId.replace(/[^a-z0-9]/gi, "").slice(0, 6).toUpperCase()}`;
+}
+
+/**
+ * Collapse rooms of the same group into one entry at the position of its first
+ * member in the (already filtered + sorted) list. A group with a single visible
+ * room stays a plain row.
+ */
+export function groupReservationEntries<T extends ResStayLike>(list: T[]): ResListEntry<T>[] {
+  const byGroup = new Map<string, T[]>();
+  for (const s of list) {
+    if (!s.groupId) continue;
+    const arr = byGroup.get(s.groupId) ?? [];
+    arr.push(s);
+    byGroup.set(s.groupId, arr);
+  }
+  const out: ResListEntry<T>[] = [];
+  const emitted = new Set<string>();
+  for (const s of list) {
+    const members = s.groupId ? byGroup.get(s.groupId) : undefined;
+    if (!s.groupId || !members || members.length < 2) {
+      out.push({ kind: "stay", stay: s });
+      continue;
+    }
+    if (emitted.has(s.groupId)) continue;
+    emitted.add(s.groupId);
+    const statusCounts: Record<string, number> = {};
+    for (const m of members) statusCounts[m.status] = (statusCounts[m.status] ?? 0) + 1;
+    out.push({
+      kind: "group",
+      groupId: s.groupId,
+      name: groupDisplayName(members, s.groupId),
+      agencyName: members.find((m) => m.agencyName?.trim())?.agencyName?.trim() ?? null,
+      members,
+      checkIn: members.reduce((min, m) => (m.checkIn < min ? m.checkIn : min), members[0]!.checkIn),
+      checkOut: members.reduce(
+        (max, m) => (m.checkOut > max ? m.checkOut : max),
+        members[0]!.checkOut,
+      ),
+      statusCounts,
+      roomsAssigned: members.filter((m) => Boolean(m.roomId || m.roomNumber)).length,
+    });
+  }
+  return out;
 }
 
 export function sumUnpaidNow(

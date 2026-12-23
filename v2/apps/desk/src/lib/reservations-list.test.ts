@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   countFollowUp,
   filterReservations,
+  groupDisplayName,
+  groupReservationEntries,
   isCheckoutUnpaid,
   reservationsToCsv,
   sumUnpaidNow,
@@ -25,6 +27,42 @@ function stay(partial: Partial<ResStayLike> & Pick<ResStayLike, "id">): ResStayL
     ...partial,
   };
 }
+
+describe("reservations-list grouping", () => {
+  const G = "9feac017-e21d-416b-b328-3ff7f58470f6";
+
+  it("collapses a group into one entry at its first member's position", () => {
+    const list = [
+      stay({ id: "solo1", checkIn: "2026-12-20" }),
+      stay({ id: "g1", groupId: G, groupName: "bhutan travel club", status: "confirmed", roomId: null, roomNumber: null }),
+      stay({ id: "solo2" }),
+      stay({ id: "g2", groupId: G, groupName: "bhutan travel club", status: "checked_in", checkOut: "2026-12-25" }),
+    ];
+    const out = groupReservationEntries(list);
+    assert.deepEqual(
+      out.map((e) => (e.kind === "stay" ? e.stay.id : `group:${e.members.length}`)),
+      ["solo1", "group:2", "solo2"],
+    );
+    const g = out[1]!;
+    assert.equal(g.kind, "group");
+    if (g.kind === "group") {
+      assert.equal(g.name, "bhutan travel club");
+      assert.equal(g.checkOut, "2026-12-25");
+      assert.deepEqual(g.statusCounts, { confirmed: 1, checked_in: 1 });
+      assert.equal(g.roomsAssigned, 1);
+    }
+  });
+
+  it("keeps a group with one visible room as a plain row", () => {
+    const out = groupReservationEntries([stay({ id: "g1", groupId: G })]);
+    assert.equal(out[0]!.kind, "stay");
+  });
+
+  it("never labels a group with its raw id", () => {
+    assert.equal(groupDisplayName([{ groupName: null, agencyName: "Atlas" }], G), "Atlas");
+    assert.equal(groupDisplayName([{ groupName: " ", agencyName: null }], G), "GRP-9FEAC0");
+  });
+});
 
 describe("reservations-list", () => {
   it("flags checkout unpaid and counts follow-up", () => {

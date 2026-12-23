@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
-import { ChevronDown, Download, SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, Download, SlidersHorizontal, Users, X } from "lucide-react";
 import {
   Badge,
   Button,
@@ -31,10 +32,12 @@ import {
   agencyOptions,
   countFollowUp,
   filterReservations,
+  groupReservationEntries,
   isCheckoutUnpaid,
   isUnassignedLive,
   reservationsToCsv,
   sumUnpaidNow,
+  type ResListEntry,
   type ResMoneyChip,
   type ResSortKey,
   type ResStatusTab,
@@ -257,6 +260,10 @@ export function ReservationsPage() {
       sort,
     ],
   );
+
+  const entries = useMemo(() => groupReservationEntries(filtered), [filtered]);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const reduceMotion = useReducedMotion() ?? false;
 
   const unpaidNow = useMemo(() => sumUnpaidNow(stays, balances), [stays, balances]);
   const followUpCount = useMemo(
@@ -593,6 +600,417 @@ export function ReservationsPage() {
     else void exportManifest();
   };
 
+  type GroupEntry = Extract<ResListEntry<Stay>, { kind: "group" }>;
+
+  const toggleGroup = (groupId: string) =>
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+
+  const memberRowMotion = (nestedIndex?: number) => {
+    if (nestedIndex === undefined) return {};
+    const style = { boxShadow: "inset 4px 0 0 color-mix(in srgb, var(--hos-brass) 45%, transparent)" };
+    if (reduceMotion) return { style };
+    return {
+      style,
+      initial: { opacity: 0, y: -8 },
+      animate: { opacity: 1, y: 0 },
+      exit: { opacity: 0, y: -6 },
+      transition: { duration: 0.18, delay: Math.min(nestedIndex, 8) * 0.03 },
+    };
+  };
+
+  const groupStatusText = (g: GroupEntry) =>
+    Object.entries(g.statusCounts)
+      .map(([st, n]) => `${n} ${st === "checked_in" ? "in-house" : st.replace("_", " ")}`)
+      .join(" · ");
+
+  const groupMoney = (g: GroupEntry) => {
+    if (g.members.every((m) => stayShowsQuote(m))) {
+      return { quoted: true, amount: g.members.reduce((n, m) => n + stayQuotedTotal(rooms, m), 0) };
+    }
+    return { quoted: false, amount: g.members.reduce((n, m) => n + Math.max(0, balances[m.id] ?? 0), 0) };
+  };
+
+  const groupHeaderBody = (g: GroupEntry, open: boolean) => (
+    <>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-brass)_14%,var(--hos-cell))] text-[var(--hos-brass-ink)]">
+        <Users className="size-4" strokeWidth={2} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--hos-ink)]">
+          <span className="truncate">{g.name}</span>
+          <Badge tone="vip">
+            {g.members.length} rooms
+          </Badge>
+        </span>
+        <span className="block truncate text-[11px] text-[var(--hos-ink-3)]">
+          {g.agencyName && g.agencyName !== g.name ? `${g.agencyName} · ` : ""}
+          {groupStatusText(g)} · {g.roomsAssigned}/{g.members.length} assigned
+        </span>
+      </span>
+      <ChevronDown
+        className={`size-4 shrink-0 text-[var(--hos-ink-3)] transition-transform duration-200 motion-reduce:transition-none ${
+          open ? "rotate-180" : ""
+        }`}
+        strokeWidth={2}
+        aria-hidden
+      />
+    </>
+  );
+
+  const renderGroupMobile = (g: GroupEntry) => {
+    const open = expandedGroups.has(g.groupId);
+    const money = groupMoney(g);
+    return (
+      <li key={`grp-${g.groupId}`}>
+        <div className="hos-cell flex w-full flex-col rounded-xl border-l-4 border-l-[var(--hos-brass)] p-3">
+          <button
+            type="button"
+            onClick={() => toggleGroup(g.groupId)}
+            aria-expanded={open}
+            className="flex w-full min-h-11 items-center gap-2 text-left"
+            data-testid="res-group-toggle"
+          >
+            {groupHeaderBody(g, open)}
+          </button>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--hos-ink-3)]">
+            <span className="tabular-nums">
+              {g.checkIn} → {g.checkOut}
+            </span>
+            <span className="tabular-nums font-semibold text-[var(--hos-ink)]">
+              {money.quoted ? <QuotedNu amount={money.amount} /> : <>Due {formatNu(money.amount)}</>}
+            </span>
+            <Button size="sm" variant="ghost" className="!min-h-9" onClick={() => navigate(`/groups?id=${g.groupId}`)}>
+              Open group
+            </Button>
+          </div>
+          <AnimatePresence initial={false}>
+            {open ? (
+              <motion.ul
+                key="members"
+                className="m-0 mt-2 grid list-none gap-2 overflow-hidden p-0"
+                initial={reduceMotion ? false : { height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
+              >
+                {g.members.map((m) => renderMobileStay(m))}
+              </motion.ul>
+            ) : null}
+          </AnimatePresence>
+        </div>
+      </li>
+    );
+  };
+
+  const renderGroupDesktop = (g: GroupEntry) => {
+    const open = expandedGroups.has(g.groupId);
+    const money = groupMoney(g);
+    return (
+      <Fragment key={`grp-${g.groupId}`}>
+        <tr
+          className="cursor-pointer bg-[color-mix(in_srgb,var(--hos-brass)_6%,var(--hos-cell))] hover:bg-[color-mix(in_srgb,var(--hos-brass)_11%,var(--hos-cell))]"
+          onClick={() => toggleGroup(g.groupId)}
+          data-testid="res-group-row"
+        >
+          <td className="border-l-4 border-l-[var(--hos-brass)] px-3 py-2.5" colSpan={3}>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleGroup(g.groupId);
+              }}
+              className="flex w-full items-center gap-2.5 text-left"
+              data-testid="res-group-toggle"
+            >
+              {groupHeaderBody(g, open)}
+            </button>
+          </td>
+          <td className="px-3 py-2.5 tabular-nums text-[var(--hos-ink-2)]">
+            {g.checkIn} → {g.checkOut}
+          </td>
+          <td className="px-3 py-2.5 font-mono text-[var(--hos-ink-2)]">
+            {g.roomsAssigned}/{g.members.length}
+          </td>
+          <td className="px-3 py-2.5 text-[11px] text-[var(--hos-teal)]">{g.agencyName ?? "—"}</td>
+          <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
+            {money.quoted ? (
+              <QuotedNu amount={money.amount} />
+            ) : (
+              <span className={money.amount > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"}>
+                {formatNu(money.amount)}
+              </span>
+            )}
+          </td>
+          <td className="px-3 py-2.5 text-right">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate(`/groups?id=${g.groupId}`);
+              }}
+            >
+              Open group
+            </Button>
+          </td>
+        </tr>
+        <AnimatePresence initial={false}>
+          {open ? g.members.map((m, i) => renderDesktopStay(m, i)) : null}
+        </AnimatePresence>
+      </Fragment>
+    );
+  };
+
+  const renderMobileStay = (s: Stay) => {
+                  const bal = balances[s.id] ?? 0;
+                  const paid = paidById[s.id] ?? 0;
+                  const flag = FLAG[s.nationality] ?? "🏳️";
+                  return (
+                    <li key={s.id}>
+                      <div className="hos-cell flex min-h-12 w-full flex-col gap-2 rounded-xl p-3">
+                        <button
+                          type="button"
+                          onClick={() => openStay(s.id)}
+                          className="flex w-full flex-col gap-2 text-left"
+                        >
+                          <div className="flex items-center gap-2">
+                            <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
+                              {initials(s.guestName)}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1 font-semibold text-[var(--hos-ink)]">
+                                <span className="truncate">{s.guestName}</span>
+                                <span>{flag}</span>
+                              </div>
+                              <div className="font-mono text-[10px] text-[var(--hos-primary)]">
+                                {s.confirmationNo}
+                              </div>
+                            </div>
+                            <Badge tone={statusTone(s.status, bal > 0.5)}>
+                              {s.status.replace("_", " ")}
+                            </Badge>
+                          </div>
+                          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--hos-ink-3)]">
+                            <span className="tabular-nums">
+                              {s.checkIn} → {s.checkOut}
+                            </span>
+                            <span>
+                              {s.roomNumber ? `Rm ${s.roomNumber}` : "unassigned"}
+                              {s.agencyName ? ` · ${s.agencyName}` : ""}
+                            </span>
+                            <span
+                              className={`tabular-nums font-semibold ${
+                                bal > 0 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
+                              }`}
+                            >
+                              {stayShowsQuote(s) ? (
+                                <QuotedNu amount={stayQuotedTotal(rooms, s)} />
+                              ) : (
+                                <>Due {formatNu(bal)}</>
+                              )}
+                            </span>
+                          </div>
+                          <PaidUnpaidBar paid={paid} unpaid={bal} showLabels={false} />
+                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          {["confirmed", "held"].includes(s.status) && s.roomId ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="!min-h-11 flex-1"
+                              onClick={() => {
+                                void (async () => {
+                                  const res = await checkIn(s.id);
+                                  if (!res.ok) toast.error(res.error);
+                                  else
+                                    toast.success(
+                                      `Checked in · Rm ${s.roomNumber}`,
+                                    );
+                                })();
+                              }}
+                            >
+                              Check-in
+                            </Button>
+                          ) : null}
+                          {s.status === "checked_in" ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="!min-h-11 flex-1"
+                              onClick={() => {
+                                void (async () => {
+                                  const res = await checkOut(s.id);
+                                  if (!res.ok) toast.error(res.error);
+                                  else toast.success("Checked out");
+                                })();
+                              }}
+                            >
+                              Check-out
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="!min-h-11 flex-1"
+                            onClick={() => openStay(s.id)}
+                          >
+                            Folio
+                          </Button>
+                          {s.source === "agent" && bal > 0.5 ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="!min-h-11"
+                              onClick={() =>
+                                navigate(
+                                  `/agents?filter=unpaid&agent=${encodeURIComponent(
+                                    s.agencyName ?? "",
+                                  )}&print=1`,
+                                )
+                              }
+                            >
+                              Statement
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </li>
+                  );
+  };
+
+  const renderDesktopStay = (s: Stay, nestedIndex?: number) => {
+                      const bal = balances[s.id] ?? 0;
+                      const paid = paidById[s.id] ?? 0;
+                      const flag = FLAG[s.nationality] ?? "🏳️";
+                      const follow = isCheckoutUnpaid(s, bal);
+                      return (
+                        <motion.tr
+                          key={s.id}
+                          {...memberRowMotion(nestedIndex)}
+                          className="group hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]"
+                        >
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
+                                {initials(s.guestName)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1 font-semibold text-[var(--hos-ink)]">
+                                  <span className="truncate">{s.guestName}</span>
+                                  <span title={s.nationality}>{flag}</span>
+                                  {s.vip ? <Badge tone="vip">VIP</Badge> : null}
+                                  {follow ? <Badge tone="danger">Follow-up</Badge> : null}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-[var(--hos-primary)]">
+                            {s.confirmationNo}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <Badge tone={statusTone(s.status, bal > 0.5)}>
+                              {s.status.replace("_", " ")}
+                            </Badge>
+                          </td>
+                          <td className="px-3 py-2.5 tabular-nums text-[var(--hos-ink-2)]">
+                            {s.checkIn} → {s.checkOut}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {s.roomNumber ? (
+                              <span className="rounded-md bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] px-2 py-0.5 font-mono font-bold text-[var(--hos-primary)]">
+                                {s.roomNumber}
+                              </span>
+                            ) : (
+                              <span className="text-[var(--hos-ruby)]">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-[var(--hos-ink-2)]">
+                            <div className="capitalize">{s.source.replace("_", " ")}</div>
+                            {s.agencyName ? (
+                              <div className="text-[10px] text-[var(--hos-teal)]">
+                                {s.agencyName}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">
+                            {stayShowsQuote(s) ? (
+                              <div className="font-semibold">
+                                <QuotedNu amount={stayQuotedTotal(rooms, s)} />
+                              </div>
+                            ) : (
+                              <div
+                                className={`font-semibold ${
+                                  bal > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"
+                                }`}
+                              >
+                                {formatNu(bal)}
+                              </div>
+                            )}
+                            {paid > 0.5 ? (
+                              <div className="text-[11px] text-[var(--hos-ink-3)]">
+                                paid {formatNu(paid)}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="flex justify-end gap-1 opacity-90">
+                              {["confirmed", "held"].includes(s.status) && s.roomId ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void (async () => {
+                                      const res = await checkIn(s.id);
+                                      if (!res.ok) toast.error(res.error);
+                                      else
+                                        toast.success(
+                                          `Checked in · Rm ${s.roomNumber}`,
+                                        );
+                                    })();
+                                  }}
+                                >
+                                  Check-in
+                                </Button>
+                              ) : null}
+                              {s.source === "agent" && bal > 0.5 ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(
+                                      `/agents?filter=unpaid&agent=${encodeURIComponent(
+                                        s.agencyName ?? "",
+                                      )}&print=1`,
+                                    );
+                                  }}
+                                >
+                                  Statement
+                                </Button>
+                              ) : null}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openStay(s.id);
+                                }}
+                              >
+                                Open
+                              </Button>
+                            </div>
+                          </td>
+                        </motion.tr>
+                      );
+  };
+
   return (
     <ModuleFrame
       title="Reservations"
@@ -846,122 +1264,9 @@ export function ReservationsPage() {
           ) : (
             <>
               <ul className="m-0 grid list-none gap-2 p-0 lg:hidden">
-                {filtered.map((s) => {
-                  const bal = balances[s.id] ?? 0;
-                  const paid = paidById[s.id] ?? 0;
-                  const flag = FLAG[s.nationality] ?? "🏳️";
-                  return (
-                    <li key={s.id}>
-                      <div className="hos-cell flex min-h-12 w-full flex-col gap-2 rounded-xl p-3">
-                        <button
-                          type="button"
-                          onClick={() => openStay(s.id)}
-                          className="flex w-full flex-col gap-2 text-left"
-                        >
-                          <div className="flex items-center gap-2">
-                            <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
-                              {initials(s.guestName)}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1 font-semibold text-[var(--hos-ink)]">
-                                <span className="truncate">{s.guestName}</span>
-                                <span>{flag}</span>
-                              </div>
-                              <div className="font-mono text-[10px] text-[var(--hos-primary)]">
-                                {s.confirmationNo}
-                              </div>
-                            </div>
-                            <Badge tone={statusTone(s.status, bal > 0.5)}>
-                              {s.status.replace("_", " ")}
-                            </Badge>
-                          </div>
-                          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--hos-ink-3)]">
-                            <span className="tabular-nums">
-                              {s.checkIn} → {s.checkOut}
-                            </span>
-                            <span>
-                              {s.roomNumber ? `Rm ${s.roomNumber}` : "unassigned"}
-                              {s.agencyName ? ` · ${s.agencyName}` : ""}
-                            </span>
-                            <span
-                              className={`tabular-nums font-semibold ${
-                                bal > 0 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
-                              }`}
-                            >
-                              {stayShowsQuote(s) ? (
-                                <QuotedNu amount={stayQuotedTotal(rooms, s)} />
-                              ) : (
-                                <>Due {formatNu(bal)}</>
-                              )}
-                            </span>
-                          </div>
-                          <PaidUnpaidBar paid={paid} unpaid={bal} showLabels={false} />
-                        </button>
-                        <div className="flex flex-wrap gap-2">
-                          {["confirmed", "held"].includes(s.status) && s.roomId ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="!min-h-11 flex-1"
-                              onClick={() => {
-                                void (async () => {
-                                  const res = await checkIn(s.id);
-                                  if (!res.ok) toast.error(res.error);
-                                  else
-                                    toast.success(
-                                      `Checked in · Rm ${s.roomNumber}`,
-                                    );
-                                })();
-                              }}
-                            >
-                              Check-in
-                            </Button>
-                          ) : null}
-                          {s.status === "checked_in" ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="!min-h-11 flex-1"
-                              onClick={() => {
-                                void (async () => {
-                                  const res = await checkOut(s.id);
-                                  if (!res.ok) toast.error(res.error);
-                                  else toast.success("Checked out");
-                                })();
-                              }}
-                            >
-                              Check-out
-                            </Button>
-                          ) : null}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="!min-h-11 flex-1"
-                            onClick={() => openStay(s.id)}
-                          >
-                            Folio
-                          </Button>
-                          {s.source === "agent" && bal > 0.5 ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="!min-h-11"
-                              onClick={() =>
-                                navigate(
-                                  `/agents?filter=unpaid&agent=${encodeURIComponent(
-                                    s.agencyName ?? "",
-                                  )}&print=1`,
-                                )
-                              }
-                            >
-                              Statement
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                    </li>
-                  );
-                })}
+                {entries.map((entry) =>
+                  entry.kind === "group" ? renderGroupMobile(entry) : renderMobileStay(entry.stay),
+                )}
               </ul>
 
               <div className="hidden overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] lg:block">
@@ -979,131 +1284,11 @@ export function ReservationsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--hos-line)]">
-                    {filtered.map((s) => {
-                      const bal = balances[s.id] ?? 0;
-                      const paid = paidById[s.id] ?? 0;
-                      const flag = FLAG[s.nationality] ?? "🏳️";
-                      const follow = isCheckoutUnpaid(s, bal);
-                      return (
-                        <tr
-                          key={s.id}
-                          className="group hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]"
-                        >
-                          <td className="px-3 py-2.5">
-                            <div className="flex items-center gap-2.5">
-                              <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
-                                {initials(s.guestName)}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1 font-semibold text-[var(--hos-ink)]">
-                                  <span className="truncate">{s.guestName}</span>
-                                  <span title={s.nationality}>{flag}</span>
-                                  {s.vip ? <Badge tone="vip">VIP</Badge> : null}
-                                  {follow ? <Badge tone="danger">Follow-up</Badge> : null}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold text-[var(--hos-primary)]">
-                            {s.confirmationNo}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <Badge tone={statusTone(s.status, bal > 0.5)}>
-                              {s.status.replace("_", " ")}
-                            </Badge>
-                          </td>
-                          <td className="px-3 py-2.5 tabular-nums text-[var(--hos-ink-2)]">
-                            {s.checkIn} → {s.checkOut}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            {s.roomNumber ? (
-                              <span className="rounded-md bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] px-2 py-0.5 font-mono font-bold text-[var(--hos-primary)]">
-                                {s.roomNumber}
-                              </span>
-                            ) : (
-                              <span className="text-[var(--hos-ruby)]">—</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5 text-[var(--hos-ink-2)]">
-                            <div className="capitalize">{s.source.replace("_", " ")}</div>
-                            {s.agencyName ? (
-                              <div className="text-[10px] text-[var(--hos-teal)]">
-                                {s.agencyName}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums">
-                            {stayShowsQuote(s) ? (
-                              <div className="font-semibold">
-                                <QuotedNu amount={stayQuotedTotal(rooms, s)} />
-                              </div>
-                            ) : (
-                              <div
-                                className={`font-semibold ${
-                                  bal > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"
-                                }`}
-                              >
-                                {formatNu(bal)}
-                              </div>
-                            )}
-                            {paid > 0.5 ? (
-                              <div className="text-[11px] text-[var(--hos-ink-3)]">
-                                paid {formatNu(paid)}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            <div className="flex justify-end gap-1 opacity-90">
-                              {["confirmed", "held"].includes(s.status) && s.roomId ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void (async () => {
-                                      const res = await checkIn(s.id);
-                                      if (!res.ok) toast.error(res.error);
-                                      else
-                                        toast.success(
-                                          `Checked in · Rm ${s.roomNumber}`,
-                                        );
-                                    })();
-                                  }}
-                                >
-                                  Check-in
-                                </Button>
-                              ) : null}
-                              {s.source === "agent" && bal > 0.5 ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    navigate(
-                                      `/agents?filter=unpaid&agent=${encodeURIComponent(
-                                        s.agencyName ?? "",
-                                      )}&print=1`,
-                                    );
-                                  }}
-                                >
-                                  Statement
-                                </Button>
-                              ) : null}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openStay(s.id);
-                                }}
-                              >
-                                Open
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {entries.map((entry) =>
+                      entry.kind === "group"
+                        ? renderGroupDesktop(entry)
+                        : renderDesktopStay(entry.stay),
+                    )}
                   </tbody>
                 </table>
               </div>

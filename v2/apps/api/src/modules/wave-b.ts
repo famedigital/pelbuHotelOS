@@ -219,6 +219,19 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
       };
     }
   }
+  /* The persist path inserts a new v2.groups row; mirror it in memory so /v1/reservations
+     returns the group name before the next boot hydrate (else the desk shows the raw id). */
+  if (
+    input.groupId &&
+    !store.groups.some((g) => g.id === input.groupId && g.propertyId === input.propertyId)
+  ) {
+    store.groups.push({
+      id: input.groupId,
+      propertyId: input.propertyId,
+      name: input.groupName?.trim() || input.agencyName?.trim() || `Group ${confirmationNo}`,
+      agentId: input.agentId ?? null,
+    });
+  }
 
   ctx.audit({
     action: "reservations.createReservation",
@@ -1580,6 +1593,81 @@ registerCommand("groups.create", async (raw, ctx) => {
     payload: { name: row.name },
   });
   return { ok: true, data: row };
+});
+
+registerCommand("groups.rename", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      groupId: z.string().uuid(),
+      name: z.string().trim().min(1).max(160),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("groups", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  let before: string | null =
+    store.groups.find((g) => g.id === input.groupId && g.propertyId === input.propertyId)?.name ??
+    null;
+  let agentId: string | null = null;
+  const db = getDb();
+  if (db) {
+    try {
+      const rows = await queryParams<{ before: string; agent_id: string | null }>(
+        `WITH prev AS (
+           SELECT id, name FROM v2.groups
+            WHERE id = $1::uuid AND property_id = $2::uuid
+            FOR UPDATE
+         )
+         UPDATE v2.groups g
+            SET name = $3, version = g.version + 1
+           FROM prev
+          WHERE g.id = prev.id
+         RETURNING prev.name AS before, g.agent_id::text AS agent_id`,
+        [input.groupId, input.propertyId, input.name],
+      );
+      const row = rows[0];
+      if (!row) return { ok: false, error: "Group not found for this property", code: "NOT_FOUND" };
+      before = row.before;
+      agentId = row.agent_id;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[groups.rename] persist failed", { groupId: input.groupId, err: msg });
+      return { ok: false, error: `GROUP_RENAME_FAILED: ${msg}`, code: "PERSIST" };
+    }
+  } else if (before === null) {
+    return { ok: false, error: "Group not found for this property", code: "NOT_FOUND" };
+  }
+
+  const idx = store.groups.findIndex(
+    (g) => g.id === input.groupId && g.propertyId === input.propertyId,
+  );
+  if (idx >= 0) store.groups[idx] = { ...store.groups[idx]!, name: input.name };
+  else
+    store.groups.push({
+      id: input.groupId,
+      propertyId: input.propertyId,
+      name: input.name,
+      agentId,
+    });
+
+  ctx.audit({
+    action: "groups.rename",
+    entityType: "group",
+    entityId: input.groupId,
+    before: { name: before },
+    after: { name: input.name },
+  });
+  ctx.emit({
+    type: "group.renamed",
+    aggregateType: "group",
+    aggregateId: input.groupId,
+    payload: { name: input.name },
+  });
+  return { ok: true, data: { groupId: input.groupId, name: input.name } };
 });
 
 registerCommand("night_audit.run", async (raw, ctx) => {

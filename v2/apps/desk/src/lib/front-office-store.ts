@@ -4,7 +4,13 @@
  */
 import { create } from "zustand";
 import { assertGuestIdDocument } from "@hos-v2/domain";
-import { API_BASE, newIdempotencyKey, sessionBearer, sessionPropertyId } from "./api";
+import {
+  API_BASE,
+  newIdempotencyKey,
+  runCommandRaw,
+  sessionBearer,
+  sessionPropertyId,
+} from "./api";
 import { verifyDeskManagerPin } from "./desk-pin";
 import { SC_GST_GROSS_FACTOR } from "./property-tax-policy";
 import {
@@ -558,6 +564,8 @@ type FrontOfficeState = UiState & {
     actor?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   upsertGroupMeta: (meta: GroupMeta) => void;
+  /** Rename a tour group on the server; local labels change only after the ACK. */
+  renameGroup: (groupId: string, name: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Append server-acked agency-folio lines (tax policy / settlement) to their stays. */
   applyAgencyLineAcks: (
     folios: {
@@ -1698,12 +1706,14 @@ export function listTourGroups(
   for (const id of ids) {
     const members = groupMembers(stays, id);
     const meta = groupMeta[id];
-    const name =
-      meta?.name ??
-      members[0]?.groupName ??
-      id;
     const agencyName =
       meta?.agencyName ?? members[0]?.agencyName ?? "Direct";
+    const shortCode = `GRP-${id.replace(/[^a-z0-9]/gi, "").slice(0, 6).toUpperCase()}`;
+    const name =
+      meta?.name?.trim() ||
+      members.find((m) => m.groupName?.trim())?.groupName?.trim() ||
+      (agencyName !== "Direct" ? agencyName : "") ||
+      shortCode;
     const checkIn =
       members.length > 0
         ? members.reduce((min, m) => (m.checkIn < min ? m.checkIn : min), members[0]!.checkIn)
@@ -1718,7 +1728,7 @@ export function listTourGroups(
     }, 0);
     out.push({
       id,
-      code: meta?.code ?? id.toUpperCase(),
+      code: meta?.code ?? shortCode,
       name,
       agencyName,
       agencyContact: meta?.agencyContact ?? "",
@@ -4125,6 +4135,26 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     set((s) => ({
       groupMeta: { ...s.groupMeta, [meta.id]: meta },
     }));
+  },
+
+  renameGroup: async (groupId, name) => {
+    const next = name.trim();
+    if (!next) return { ok: false, error: "Group name cannot be empty" };
+    if (next.length > 160) return { ok: false, error: "Group name is too long (max 160)" };
+    if (!isApiUuid(groupId)) return { ok: false, error: "Group is not saved on the server yet" };
+    const res = await runCommandRaw<{ groupId: string; name: string }>("groups.rename", {
+      groupId,
+      name: next,
+      idempotencyKey: newIdempotencyKey(),
+    });
+    if (!res.ok) return res;
+    set((s) => ({
+      stays: s.stays.map((st) => (st.groupId === groupId ? { ...st, groupName: res.data.name } : st)),
+      groupMeta: s.groupMeta[groupId]
+        ? { ...s.groupMeta, [groupId]: { ...s.groupMeta[groupId]!, name: res.data.name } }
+        : s.groupMeta,
+    }));
+    return { ok: true };
   },
 
   applyAgencyLineAcks: (folios, auditMessage, actor = ACTOR_DEFAULT) => {

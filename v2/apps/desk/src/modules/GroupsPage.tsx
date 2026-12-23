@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Check, Pencil, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   BHUTAN_TRAVEL_AGENTS_CATALOG,
@@ -44,6 +45,105 @@ import { departurePackFromStays, openDeparturePackPrint } from "../lib/departure
 import { useSettingsStore } from "../lib/settings-store";
 
 const MEALS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
+
+/** Inline rename — server ACK first, then the label changes (no optimistic rename). */
+function GroupNameEditor({ groupId, name }: { groupId: string; name: string }) {
+  const renameGroup = useFrontOfficeStore((s) => s.renameGroup);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (!editing) setDraft(name);
+  }, [name, editing]);
+
+  const save = () => {
+    const next = draft.trim();
+    if (!next) {
+      toast.error("Group name cannot be empty");
+      return;
+    }
+    if (next === name) {
+      setEditing(false);
+      return;
+    }
+    startTransition(async () => {
+      const res = await renameGroup(groupId, next);
+      if (!res.ok) {
+        toast.error("Rename failed", { description: res.error });
+        return;
+      }
+      toast.success("Group renamed", { description: next });
+      setEditing(false);
+    });
+  };
+
+  if (!editing) {
+    return (
+      <div className="flex min-w-0 items-center gap-1.5">
+        <h2 className="m-0 truncate text-[17px] font-medium text-[var(--hos-ink)]">{name}</h2>
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[var(--hos-ink-3)] hover:bg-[var(--hos-cell)] hover:text-[var(--hos-ink)]"
+          aria-label="Rename group"
+          title="Rename group"
+          data-testid="group-rename"
+        >
+          <Pencil className="size-3.5" strokeWidth={2} />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className="flex min-w-0 items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <input
+        autoFocus
+        value={draft}
+        maxLength={160}
+        disabled={pending}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            setDraft(name);
+            setEditing(false);
+          }
+        }}
+        className="min-w-0 flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-1 text-[16px] font-medium text-[var(--hos-ink)] sm:w-80 sm:flex-none"
+        aria-label="Group name"
+        data-testid="group-rename-input"
+      />
+      <button
+        type="submit"
+        disabled={pending}
+        className="inline-flex size-8 items-center justify-center rounded-lg bg-[var(--hos-primary)] text-white disabled:opacity-60"
+        aria-label="Save group name"
+      >
+        <Check className="size-4" strokeWidth={2.2} />
+      </button>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => {
+          setDraft(name);
+          setEditing(false);
+        }}
+        className="inline-flex size-8 items-center justify-center rounded-lg text-[var(--hos-ink-3)] hover:bg-[var(--hos-cell)]"
+        aria-label="Cancel rename"
+      >
+        <X className="size-4" strokeWidth={2.2} />
+      </button>
+    </form>
+  );
+}
 
 function shiftYmd(ymd: string, days: number): string {
   const [y, m, d] = ymd.split("-").map(Number);
@@ -586,9 +686,7 @@ export function GroupsPage() {
                     <span className="font-mono text-[11px] font-medium text-[var(--hos-primary)]">
                       {selectedGroup.code}
                     </span>
-                    <h2 className="m-0 text-[17px] font-medium text-[var(--hos-ink)]">
-                      {selectedGroup.name}
-                    </h2>
+                    <GroupNameEditor groupId={selectedGroup.id} name={selectedGroup.name} />
                   </div>
                   <p className="m-0 mt-1 text-[12px] text-[var(--hos-ink-3)]">
                     {selectedGroup.agencyName} · {selectedGroup.checkIn} →{" "}
