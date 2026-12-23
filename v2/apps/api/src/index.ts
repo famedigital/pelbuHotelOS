@@ -33,6 +33,7 @@ import { registerPartyLedgerRoutes } from "./modules/party-ledger.js";
 import "./modules/wave-hr-ops.js";
 import "./modules/wave-reports.js";
 import "./modules/hermes/wave-hermes.js";
+import "./modules/guest-docs.js";
 import {
   handleTelegramUpdate,
   type TelegramUpdate,
@@ -548,7 +549,7 @@ app.get<{ Params: { token: string } }>("/v1/agency/share/:token", async (req, re
 
 app.post<{
   Body: { command: string; input: unknown; actor: Actor };
-}>("/v1/command", async (req, reply) => {
+}>("/v1/command", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
   const { command, input, actor: bodyActor } = req.body ?? ({} as never);
   if (!command) {
     return reply.code(400).send({ ok: false, error: "command required" });

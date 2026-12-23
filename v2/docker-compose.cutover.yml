@@ -16,6 +16,9 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:-http://supabase-envoy:8000}
       SUPABASE_AUTH_URL: ${SUPABASE_AUTH_URL:-http://supabase-envoy:8000/auth/v1}
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       NODE_OPTIONS: "--max-old-space-size=512"
     networks:
       - supabase_default

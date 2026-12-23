@@ -2,12 +2,19 @@
  * Guests & Docs — mobile camera-first cards, desktop upload-first.
  * OCR fills name / passport / nationality; FO reviews thumbnail + Save.
  */
-import { useEffect, useState } from "react";
-import { Camera, ImagePlus, Loader2, UserRound } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Camera, CloudUpload, ImagePlus, Loader2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, useIsPhone, useIsTablet } from "@hos-v2/ui";
 import type { Stay } from "../lib/front-office-store";
-import { fileToBase64, hermesOcrDocument } from "../lib/hermes-remote";
+import { newIdempotencyKey } from "../lib/api";
+import {
+  attachGuestDocPhoto,
+  listGuestDocPhotos,
+  type GuestDocPhoto,
+} from "../lib/guest-docs-remote";
+import { hermesOcrDocument } from "../lib/hermes-remote";
+import { compressImageFile, formatBytes, type CompressedImage } from "../lib/image-compress";
 
 export type GuestDocsRowDraft = {
   stayId: string;
@@ -136,6 +143,73 @@ export function GuestDocsPanel({
   const [companionOpen, setCompanionOpen] = useState<Record<string, boolean>>(
     {},
   );
+  const [savedPhotos, setSavedPhotos] = useState<Record<string, GuestDocPhoto[]>>({});
+  const [uploading, setUploading] = useState<Record<string, boolean>>({});
+  const stayIdsKey = useMemo(
+    () => drafts.map((d) => d.stayId).sort().join(","),
+    [drafts],
+  );
+
+  useEffect(() => {
+    const ids = stayIdsKey ? stayIdsKey.split(",") : [];
+    if (ids.length === 0) return;
+    let cancelled = false;
+    void listGuestDocPhotos(ids).then((res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        console.error("[GuestDocs] list photos failed", res.error);
+        return;
+      }
+      const byStay: Record<string, GuestDocPhoto[]> = {};
+      for (const p of res.data.photos) (byStay[p.stayId] ??= []).push(p);
+      setSavedPhotos(byStay);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [stayIdsKey]);
+
+  const uploadPhoto = async (
+    stayId: string,
+    kind: "passport" | "sdf",
+    img: CompressedImage,
+    idempotencyKey: string,
+    sdfRef?: string,
+  ): Promise<void> => {
+    setUploading((u) => ({ ...u, [stayId]: true }));
+    try {
+      const res = await attachGuestDocPhoto({
+        stayId,
+        kind,
+        mime: img.mime,
+        dataBase64: img.dataBase64,
+        originalBytes: img.originalBytes,
+        sdfRef,
+        idempotencyKey,
+      });
+      if (!res.ok) {
+        console.error("[GuestDocs] photo upload failed", { stayId, kind, error: res.error });
+        toast.error(`${kind === "sdf" ? "SDF" : "ID"} photo not saved`, {
+          description: res.error,
+          action: {
+            label: "Retry",
+            onClick: () => void uploadPhoto(stayId, kind, img, idempotencyKey, sdfRef),
+          },
+        });
+        return;
+      }
+      const photo = res.data.photo;
+      setSavedPhotos((prev) => {
+        const list = (prev[stayId] ?? []).filter((p) => p.id !== photo.id);
+        return { ...prev, [stayId]: [photo, ...list] };
+      });
+      toast.success(
+        `${kind === "sdf" ? "SDF" : "ID"} photo saved · ${formatBytes(photo.bytes)}`,
+      );
+    } finally {
+      setUploading((u) => ({ ...u, [stayId]: false }));
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -165,11 +239,21 @@ export function GuestDocsPanel({
   ) => {
     setBusyId(row.stayId);
     setPreview(row.stayId, file);
+    let img: CompressedImage;
     try {
-      const { mime, dataBase64 } = await fileToBase64(file);
+      img = await compressImageFile(file);
+    } catch (err) {
+      console.error("[GuestDocs] compress", err);
+      toast.error(err instanceof Error ? err.message : "Could not read the photo");
+      setBusyId(null);
+      return;
+    }
+    const uploadKey = newIdempotencyKey();
+    let sdfRef: string | undefined;
+    try {
       const res = await hermesOcrDocument({
-        mime,
-        dataBase64,
+        mime: img.mime,
+        dataBase64: img.dataBase64,
         hintKind,
         createDraft: false,
       });
@@ -177,6 +261,7 @@ export function GuestDocsPanel({
         toast.error(res.error);
         return;
       }
+      sdfRef = hintKind === "sdf" ? res.data.ocr.sdfRef || undefined : undefined;
       patchRow(row.stayId, {
         guestName: res.data.ocr.fullName || row.guestName,
         passportOrCid: res.data.ocr.passportOrCid || row.passportOrCid,
@@ -196,6 +281,7 @@ export function GuestDocsPanel({
       toast.error(err instanceof Error ? err.message : "OCR failed");
     } finally {
       setBusyId(null);
+      void uploadPhoto(row.stayId, hintKind, img, uploadKey, sdfRef);
     }
   };
 
@@ -237,7 +323,9 @@ export function GuestDocsPanel({
             isDeferredPartyId: (id) => isDeferredPartyId(id),
           });
           const busy = busyId === row.stayId || saveAllBusy;
-          const preview = previews[row.stayId];
+          const stayPhotos = savedPhotos[row.stayId] ?? [];
+          const preview = previews[row.stayId] ?? stayPhotos[0]?.thumbUrl;
+          const isUploading = uploading[row.stayId] === true;
           const showCompanion =
             companionOpen[row.stayId] ||
             Boolean(row.companionName.trim()) ||
@@ -315,6 +403,36 @@ export function GuestDocsPanel({
                       onFile={(file) => void runOcr(row, file, "sdf")}
                     />
                   </div>
+
+                  {isUploading || stayPhotos.length > 0 ? (
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                      data-testid={`stayhub-doc-photos-${row.stayId}`}
+                    >
+                      {isUploading ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] px-2 py-0.5 text-[var(--hos-ink-3)]">
+                          <Loader2 className="size-3 animate-spin" strokeWidth={2} />
+                          Saving photo…
+                        </span>
+                      ) : null}
+                      {stayPhotos.slice(0, 4).map((p) => (
+                        <a
+                          key={p.id}
+                          href={p.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] px-2 py-0.5 font-medium text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
+                          title={`Saved ${new Date(p.createdAt).toLocaleString("en-GB")}${
+                            p.originalBytes ? ` · from ${formatBytes(p.originalBytes)}` : ""
+                          }`}
+                        >
+                          <CloudUpload className="size-3 text-[var(--hos-teal)]" strokeWidth={2} />
+                          {p.kind === "sdf" ? "SDF" : "ID"}
+                          {p.sdfRef ? ` ${p.sdfRef}` : ""} · {formatBytes(p.bytes)}
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
 
                   <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
                     Primary guest
