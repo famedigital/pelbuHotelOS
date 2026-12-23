@@ -43,6 +43,7 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
 
     await page.getByRole("button", { name: /Fast Book/i }).first().click();
     await expect(page.getByTestId("fast-book-guest-name")).toBeVisible();
+    await page.getByRole("button", { name: /^Walk-in$/ }).click();
     await page.getByTestId("fast-book-guest-name").fill(guest);
 
     /* Far-future dates avoid memory-store assignment clashes from prior e2e runs. */

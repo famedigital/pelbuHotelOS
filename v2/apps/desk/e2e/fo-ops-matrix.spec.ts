@@ -24,6 +24,14 @@ function farDates(offsetDays: number, nights = 1) {
   return { in: ymd(start), out: ymd(end) };
 }
 
+/** FastBook no longer auto-picks an agent — choose the first tour operator explicitly. */
+async function pickFirstAgent(page: Page) {
+  await page.getByTestId("fast-book-agent").click();
+  const first = page.getByTestId("fast-book-agent-option").first();
+  await expect(first).toBeVisible({ timeout: 10_000 });
+  await first.click();
+}
+
 async function dismissToasts(page: Page) {
   await page
     .locator("[data-sonner-toast]")
@@ -149,6 +157,7 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     await page.getByRole("button", { name: /Fast Book/i }).first().click();
     await expect(page.getByTestId("fast-book-guest-name")).toBeVisible();
     await page.getByRole("button", { name: /^Agent$/ }).click();
+    await pickFirstAgent(page);
     await page.getByTestId("fast-book-guest-name").fill(GROUP_GUEST);
     await page.getByLabel("Check-in", { exact: true }).fill(dates.in);
     await page.getByLabel("Check-out", { exact: true }).fill(dates.out);
@@ -216,6 +225,7 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
 
     await page.getByRole("button", { name: /Fast Book/i }).first().click();
     await page.getByRole("button", { name: /^Agent$/ }).click();
+    await pickFirstAgent(page);
     await page.getByTestId("fast-book-guest-name").fill(SINGLE_GUEST);
     await page.getByLabel("Check-in", { exact: true }).fill(dates.in);
     await page.getByLabel("Check-out", { exact: true }).fill(dates.out);

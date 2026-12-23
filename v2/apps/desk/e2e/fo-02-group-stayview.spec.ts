@@ -19,6 +19,7 @@ test.describe("StayView · Group StayHub smoke", () => {
 
     await page.getByRole("button", { name: /Fast Book/i }).first().click();
     await expect(page.getByTestId("fast-book-guest-name")).toBeVisible();
+    await page.getByRole("button", { name: /^Walk-in$/ }).click();
     await page.getByTestId("fast-book-guest-name").fill(guest);
 
     const start = new Date();

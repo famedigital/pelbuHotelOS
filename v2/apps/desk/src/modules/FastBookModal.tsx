@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Drawer } from "vaul";
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Badge, Button, useIsPhone } from "@hos-v2/ui";
 import { ChevronDown, Sparkles, Zap } from "lucide-react";
@@ -26,7 +26,7 @@ import {
   useCommercialStore,
 } from "../lib/commercial-store";
 import {
-  formatAgentPickerLabel,
+  agencyDirectoryKey,
   properAgentDirectory,
   quoteRoomNight,
 } from "@hos-v2/domain";
@@ -35,6 +35,9 @@ import {
   rateSheetTypeMeta,
   sellableTypeOptionsFromRooms,
 } from "../lib/rate-sheet-inventory";
+import { fastBookProfileFor, type FastBookProfileId } from "../lib/agent-picker";
+import { AgentCombobox, type AgentComboboxHandle } from "../components/AgentCombobox";
+import { FastBookAgentPanel, type FastBookAgentDone } from "./fastbook/FastBookAgentPanel";
 
 const MEALS: { id: MealPlan; label: string; desc: string }[] = [
   { id: "EP", label: "EP", desc: "Room only" },
@@ -43,11 +46,11 @@ const MEALS: { id: MealPlan; label: string; desc: string }[] = [
   { id: "AP", label: "AP", desc: "All meals" },
 ];
 
-type ProfileId = "walk_in" | "agent" | "corporate";
+type ProfileId = FastBookProfileId;
 
 const PROFILES: { id: ProfileId; label: string; source: BookingSource }[] = [
-  { id: "walk_in", label: "Walk-in", source: "walk_in" },
   { id: "agent", label: "Agent", source: "agent" },
+  { id: "walk_in", label: "Walk-in", source: "walk_in" },
   { id: "corporate", label: "Corporate", source: "direct" },
 ];
 
@@ -195,7 +198,7 @@ export function FastBookModal() {
   const season = useCommercialStore((s) => s.season);
   const [submitting, setSubmitting] = useState(false);
 
-  const [profile, setProfile] = useState<ProfileId>("walk_in");
+  const [profile, setProfile] = useState<ProfileId>("agent");
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
@@ -211,14 +214,48 @@ export function FastBookModal() {
     { key: string; typeCode: RoomTypeCode; roomId: string }[]
   >([{ key: "r0", typeCode: "deluxe_twin", roomId: "" }]);
   const [mealPlan, setMealPlan] = useState<MealPlan>("MAP");
-  const [selectedAgentId, setSelectedAgentId] = useState(
-    bookingAgents[0]?.id ?? "",
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [agentQuery, setAgentQuery] = useState("");
+  const [agentPanelOpen, setAgentPanelOpen] = useState(false);
+  /* Set before setState so a same-tick Esc / outside-dismiss sees the panel as open. */
+  const agentPanelOpenRef = useRef(false);
+  const agentPickerRef = useRef<AgentComboboxHandle>(null);
+  const cardCodeById = useMemo(
+    () => Object.fromEntries(rateCards.map((c) => [c.id, c.code])),
+    [rateCards],
   );
+
+  const openAgentPanel = (text: string) => {
+    agentPanelOpenRef.current = true;
+    setAgentQuery(text);
+    setAgentPanelOpen(true);
+  };
+  const closeAgentPanel = () => {
+    agentPanelOpenRef.current = false;
+    setAgentPanelOpen(false);
+  };
+  const onAgentAdded = ({ agentId, rateCardId: linked }: FastBookAgentDone) => {
+    const all = useCommercialStore.getState().agents;
+    const directory = properAgentDirectory(all.filter((a) => a.active));
+    const raw = all.find((a) => a.id === agentId);
+    const pick =
+      directory.find((a) => a.id === agentId) ??
+      (raw ? directory.find((a) => agencyDirectoryKey(a.name) === agencyDirectoryKey(raw.name)) : undefined);
+    if (!pick) {
+      toast.error("Agent saved but not loaded on this desk yet", {
+        description: "Close Fast Book and reopen, then pick them from the list",
+      });
+      closeAgentPanel();
+      return;
+    }
+    setSelectedAgentId(pick.id);
+    const publicId = useCommercialStore.getState().rateCards.find((c) => c.code === "PUBLIC")?.id ?? "";
+    setRateCardId(linked ?? publicId);
+    setUniformRate(true);
+    closeAgentPanel();
+  };
   const [rateCardId, setRateCardId] = useState(
-    () =>
-      bookingAgents[0]?.rateCardId ??
-      rateCards.find((c) => c.code === "PUBLIC")?.id ??
-      "",
+    () => rateCards.find((c) => c.code === "PUBLIC")?.id ?? "",
   );
   const [voucherNo, setVoucherNo] = useState("");
   const [asHold, setAsHold] = useState(false);
@@ -262,29 +299,23 @@ export function FastBookModal() {
     setExtraBed(false);
     setShowMore(false);
     setVoucherNo("");
-    const prefSource = prefill?.source;
-    if (prefSource === "agent") {
-      setProfile("agent");
-      setUniformRate(true);
-    } else if (prefSource === "direct" || prefSource === "ota") {
-      setProfile("corporate");
-      setUniformRate(false);
-      setUniformNightlyNet(0);
-    } else {
-      setProfile("walk_in");
-      setUniformRate(false);
-      setUniformNightlyNet(0);
-    }
+    const nextProfile = fastBookProfileFor(prefill?.source);
+    setProfile(nextProfile);
+    setSelectedAgentId("");
+    setAgentQuery("");
+    setAgentPanelOpen(false);
+    agentPanelOpenRef.current = false;
+    setRateCardId(useCommercialStore.getState().rateCards.find((c) => c.code === "PUBLIC")?.id ?? "");
+    setUniformRate(nextProfile === "agent");
+    if (nextProfile !== "agent") setUniformNightlyNet(0);
   }, [open, prefill, businessDate]);
 
+  /* Agent removed from the directory (suspended / property switch) → drop the stale pick. */
   useEffect(() => {
-    if (!open || profile !== "agent") return;
+    if (!selectedAgentId) return;
     if (bookingAgents.some((a) => a.id === selectedAgentId)) return;
-    const first = bookingAgents[0];
-    if (!first) return;
-    setSelectedAgentId(first.id);
-    setRateCardId(first.rateCardId);
-  }, [open, profile, bookingAgents, selectedAgentId]);
+    setSelectedAgentId("");
+  }, [bookingAgents, selectedAgentId]);
 
   /** Agent bookings always get the control; walk-in/corporate when 2+ rooms. */
   const showUniformRate = profile === "agent" || roomsCount >= 2;
@@ -489,7 +520,12 @@ export function FastBookModal() {
   }, [roomLines]);
 
   const submit = () => {
-    if (submitting) return;
+    if (submitting || agentPanelOpenRef.current) return;
+    if (profile === "agent" && !bookingAgents.some((a) => a.id === selectedAgentId)) {
+      toast.error("Select or add a tour operator");
+      agentPickerRef.current?.focus();
+      return;
+    }
     if (!guestName.trim()) {
       toast.error("Lead guest name is required");
       return;
@@ -516,8 +552,8 @@ export function FastBookModal() {
       try {
         const agent = bookingAgents.find((a) => a.id === selectedAgentId);
         if (profile === "agent" && !agent) {
-          toast.error("Select a tour operator");
-          setSubmitting(false);
+          toast.error("Select or add a tour operator");
+          agentPickerRef.current?.focus();
           return;
         }
         const created = await createBooking({
@@ -533,6 +569,7 @@ export function FastBookModal() {
           depositAmount: depositAmount > 0 ? depositAmount : undefined,
           roomId: roomLines[0]?.roomId || null,
           agencyName: profile === "agent" ? agent?.name ?? null : null,
+          agentId: profile === "agent" ? agent?.id ?? null : null,
           groupName:
             profile === "agent"
               ? guestName.trim() || undefined
@@ -651,11 +688,19 @@ export function FastBookModal() {
     <FastBookShell
       open={open}
       onOpenChange={(next) => {
-        if (!next) closeFastBook();
+        if (next) return;
+        if (agentPanelOpenRef.current) {
+          closeAgentPanel();
+          return;
+        }
+        closeFastBook();
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="hos-module-chrome relative shrink-0 overflow-hidden rounded-none border-x-0 border-t-0 px-3.5 pb-2.5 pt-1.5 md:px-5 md:py-3">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {agentPanelOpen ? (
+          <FastBookAgentPanel initialName={agentQuery} onClose={closeAgentPanel} onDone={onAgentAdded} />
+        ) : null}
+        <div className="hos-module-chrome relative z-20 shrink-0 rounded-none border-x-0 border-t-0 px-3.5 pb-2.5 pt-1.5 md:px-5 md:py-3">
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[rgba(17,17,17,0.04)] via-transparent to-[color-mix(in_srgb,var(--hos-primary)_6%,transparent)]" />
           <div className="relative flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -699,18 +744,7 @@ export function FastBookModal() {
                     data-active={active ? "true" : undefined}
                     onClick={() => {
                       setProfile(p.id);
-                      if (p.id === "agent") {
-                        setUniformRate(true);
-                        const ag =
-                          bookingAgents.find((a) => a.id === selectedAgentId) ??
-                          bookingAgents[0];
-                        if (ag) {
-                          setSelectedAgentId(ag.id);
-                          setRateCardId(ag.rateCardId);
-                        }
-                      } else {
-                        setUniformRate(false);
-                      }
+                      setUniformRate(p.id === "agent");
                     }}
                     className="hos-mobile-segment !min-h-10 !rounded-full !px-3.5 !text-[13px] md:!min-h-9 md:!text-[12px]"
                   >
@@ -720,35 +754,24 @@ export function FastBookModal() {
               })}
             </div>
             {profile === "agent" ? (
-              bookingAgents.length === 0 ? (
-                <span className="rounded-full border border-dashed border-[var(--hos-line)] px-3 py-1.5 text-[11px] text-[var(--hos-ink-3)]">
-                  No agents loaded — PIN into the live hotel
-                </span>
-              ) : (
-                <select
+              <div className="order-last min-w-0 basis-full sm:order-none sm:max-w-sm sm:flex-1 sm:basis-auto">
+                <AgentCombobox
+                  ref={agentPickerRef}
+                  agents={bookingAgents}
                   value={selectedAgentId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setSelectedAgentId(id);
-                    const ag = bookingAgents.find((a) => a.id === id);
-                    if (ag) setRateCardId(ag.rateCardId);
+                  cardCodeById={cardCodeById}
+                  invalid={!selectedAgentId}
+                  onPick={(ag) => {
+                    setSelectedAgentId(ag?.id ?? "");
+                    if (ag) {
+                      setRateCardId(ag.rateCardId);
+                      setUniformRate(true);
+                    }
                   }}
-                  aria-label="Tour operator"
-                  data-testid="fast-book-agent"
-                  className={`order-last min-h-11 min-w-0 basis-full rounded-full border px-3.5 text-[16px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:order-none sm:min-h-9 sm:max-w-sm sm:flex-1 sm:basis-auto sm:text-[12px] ${
-                    selectedAgentId
-                      ? "border-[rgba(245,158,11,0.45)] bg-[rgba(245,158,11,0.08)]"
-                      : "border-[var(--hos-ruby)] bg-[var(--hos-cell)]"
-                  }`}
-                >
-                  <option value="">Select tour operator…</option>
-                  {bookingAgents.map((ag) => (
-                    <option key={ag.id} value={ag.id}>
-                      {formatAgentPickerLabel(ag)}
-                    </option>
-                  ))}
-                </select>
-              )
+                  onAddNew={openAgentPanel}
+                  className="min-h-11 rounded-full border px-3.5 text-[16px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:min-h-9 sm:text-[12px]"
+                />
+              </div>
             ) : null}
             <Badge
               tone={asHold ? "danger" : "success"}

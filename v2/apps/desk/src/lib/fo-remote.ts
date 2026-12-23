@@ -179,6 +179,8 @@ export async function syncCreateReservationRemote(input: {
   groupId?: string | null;
   /** Tour operator label for partner portal hydrate. */
   agencyName?: string | null;
+  /** v2.agents id — wins over agencyName so same-name agencies cannot be mis-billed. */
+  agentId?: string | null;
 }): Promise<
   | {
       ok: true;
@@ -217,6 +219,7 @@ export async function syncCreateReservationRemote(input: {
       : {}),
     ...(input.groupId && isApiUuid(input.groupId) ? { groupId: input.groupId } : {}),
     ...(input.agencyName?.trim() ? { agencyName: input.agencyName.trim() } : {}),
+    ...(input.agentId && isApiUuid(input.agentId) ? { agentId: input.agentId } : {}),
   });
   if (!created.ok) return { ok: false, error: created.error };
   return {

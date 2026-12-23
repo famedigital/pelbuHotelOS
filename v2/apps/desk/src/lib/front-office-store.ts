@@ -263,6 +263,8 @@ type FastBookInput = {
   groupId?: string | null;
   groupName?: string | null;
   agencyName?: string | null;
+  /** Server agent id for the tour operator picked in FastBook. */
+  agentId?: string | null;
   vip?: boolean;
   roomsCount?: number;
   /** Mixed-type party — one entry per room. Overrides flat roomsCount×typeCode. */
@@ -2525,6 +2527,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         nightlyNet: lineNightly,
         groupId,
         agencyName: input.agencyName ?? null,
+        agentId: input.agentId ?? null,
       });
       if (!remote.ok) {
         if (remote.error === "API_UNREACHABLE" || remote.error === "ROOM_TYPE_SYNC_FAILED") {

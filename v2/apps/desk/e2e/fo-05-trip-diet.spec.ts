@@ -26,6 +26,7 @@ test("StayHub Trip & Diet persists to the booking and F&B consumed loads", async
   await unlockKarma(page);
 
   await page.getByRole("button", { name: /Fast Book/i }).first().click();
+  await page.getByRole("button", { name: /^Walk-in$/ }).click();
   await page.getByTestId("fast-book-guest-name").fill(guest);
   const start = new Date();
   start.setUTCDate(start.getUTCDate() + 60 + Math.floor(Math.random() * 40));
