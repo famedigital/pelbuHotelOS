@@ -12,6 +12,7 @@ import {
   sessionBearer,
   sessionPropertyId,
 } from "./api";
+import { stableUuid } from "./stable-key";
 import { billingModeFromNotes, isStayBillingMode, type StayBillingMode } from "./billing-mode";
 import type { StayLogistics } from "./stay-logistics-remote";
 import type {
@@ -549,13 +550,7 @@ export async function syncGuestIdentityRemote(input: {
 
 /** Hash string parts into a stable UUID (v4-shaped) for idempotency. */
 export function commandIdempotencyKey(...parts: string[]): string {
-  const raw = parts.join(":");
-  let hex = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    hex += raw.charCodeAt(i).toString(16).padStart(2, "0");
-  }
-  const dig = hex.replace(/[^0-9a-f]/gi, "").padEnd(12, "0").slice(0, 12);
-  return `50000000-0000-4000-8000-${dig}`;
+  return stableUuid(`cmd:${parts.join(":")}`);
 }
 
 /**
@@ -568,13 +563,7 @@ export function folioNightIdempotencyKey(
   stayDate: string,
   netCents = 0,
 ): string {
-  const raw = `${bookingId}:${kind}:${stayDate}:${netCents}`;
-  let hex = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    hex += raw.charCodeAt(i).toString(16).padStart(2, "0");
-  }
-  const dig = hex.replace(/[^0-9a-f]/gi, "").padEnd(12, "0").slice(0, 12);
-  return `40000000-0000-4000-8000-${dig}`;
+  return stableUuid(`night:${bookingId}:${kind}:${stayDate}:${netCents}`);
 }
 
 export async function syncChangeDatesRemote(input: {

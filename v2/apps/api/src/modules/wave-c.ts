@@ -347,8 +347,14 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
   if (original.sourceType === "payment" || original.sourceType === "reversal") {
     return { ok: false, error: "Cannot void this line kind", code: "STATE" };
   }
+  /* After DB hydrate reversals carry kind "adjustment" and no source link — match by text too. */
+  const reversalPrefix = `Reversal · ${original.description} · `;
   const already = store.folioLines.find(
-    (l) => l.sourceType === "reversal" && l.sourceId === original.id,
+    (l) =>
+      l.folioId === original.folioId &&
+      ((l.sourceType === "reversal" && l.sourceId === original.id) ||
+        (l.description.startsWith(reversalPrefix) &&
+          Math.abs(l.net + original.net) < 0.005)),
   );
   if (already) {
     return {

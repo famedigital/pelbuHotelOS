@@ -30,6 +30,11 @@ import {
 } from "../platform/command.js";
 import { store } from "../platform/memory-store.js";
 import { notifyStayLifecycleAlert } from "./hermes/hermes-notifier.js";
+import {
+  bookingLinesNeedingRoomNight,
+  nightAuditRoomIdempotencyKey,
+  roomNightNetForDate,
+} from "./night-audit-room.js";
 import { commandHandlers, registerCommand } from "./registry.js";
 
 registerCommand("reservations.createReservation", async (raw, ctx) => {
@@ -1736,26 +1741,22 @@ registerCommand("night_audit.run", async (raw, ctx) => {
       useMaster && agencyFolio ? agencyFolio : guestFolio ?? agencyFolio;
     if (!folio) continue;
     const stream = folio.payerType === "agent" ? "master" : "personal";
-    for (const line of booking.lines) {
-      const net = line.netAmount ?? 0;
-      if (net <= 0) continue;
-      const desc = `Night audit room · ${businessDate}`;
-      const already = store.folioLines.some(
-        (l) =>
-          l.folioId === folio.id &&
-          l.description === desc &&
-          l.sourceType !== "reversal",
-      );
-      if (already) continue;
+    /* Desk posts the whole package at check-in — count those nights on either folio. */
+    const bookingFolioIds = new Set(
+      store.folios.filter((f) => f.bookingId === booking.id).map((f) => f.id),
+    );
+    const alreadyNet = roomNightNetForDate(store.folioLines, bookingFolioIds, businessDate);
+    const desc = `Night audit room · ${businessDate}`;
+    for (const line of bookingLinesNeedingRoomNight(booking.lines, alreadyNet)) {
       const charged = await financeFn(
         {
           propertyId: input.propertyId,
           folioId: folio.id,
           description: desc,
-          netAmount: net,
+          netAmount: line.netAmount ?? 0,
           kind: "room",
           stream,
-          idempotencyKey: crypto.randomUUID(),
+          idempotencyKey: nightAuditRoomIdempotencyKey(line.id, businessDate),
         },
         ctx,
       );

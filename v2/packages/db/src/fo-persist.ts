@@ -26,6 +26,32 @@ function money(n: number): string {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+/**
+ * A unique hit on `(property_id, idempotency_key)` is only a replay when the stored
+ * row is the same posting; anything else is a key collision and must fail closed.
+ */
+async function folioLineReplayMatches(
+  db: Db,
+  input: { propertyId: string; idempotencyKey: string; folioId: string; totalAmount: number },
+): Promise<boolean> {
+  const rows = await db
+    .select({ folioId: folioLines.folioId, totalAmount: folioLines.totalAmount })
+    .from(folioLines)
+    .where(
+      and(
+        eq(folioLines.propertyId, input.propertyId),
+        eq(folioLines.idempotencyKey, input.idempotencyKey),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  return Boolean(
+    row &&
+      row.folioId === input.folioId &&
+      Math.abs(Number(row.totalAmount) - input.totalAmount) < 0.005,
+  );
+}
+
 export type BookingBillingMode = "standard" | "complementary" | "room_foc" | "no_bill";
 
 function normalizeBillingMode(
@@ -549,7 +575,14 @@ export async function postChargePersist(
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/unique|duplicate/i.test(msg)) return { ok: true };
+    if (/unique|duplicate/i.test(msg)) {
+      if (await folioLineReplayMatches(db, input)) return { ok: true };
+      console.error("[fo-persist] postChargePersist idempotency key collision", {
+        folioId: input.folioId,
+        description: input.description,
+      });
+      return { ok: false, error: "IDEMPOTENCY_KEY_CONFLICT" };
+    }
     console.error("[fo-persist] postChargePersist failed", { err: msg });
     return { ok: false, error: "FO_CHARGE_PERSIST_FAILED" };
   }
@@ -597,7 +630,20 @@ export async function postPaymentPersist(
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/unique|duplicate/i.test(msg)) return { ok: true };
+    if (/unique|duplicate/i.test(msg)) {
+      const replay = await folioLineReplayMatches(db, {
+        propertyId: input.propertyId,
+        idempotencyKey: input.idempotencyKey,
+        folioId: input.folioId,
+        totalAmount: -Math.round(input.amount * 100) / 100,
+      });
+      if (replay) return { ok: true };
+      console.error("[fo-persist] postPaymentPersist idempotency key collision", {
+        folioId: input.folioId,
+        amount: input.amount,
+      });
+      return { ok: false, error: "IDEMPOTENCY_KEY_CONFLICT" };
+    }
     console.error("[fo-persist] postPaymentPersist failed", { err: msg });
     return { ok: false, error: "FO_PAYMENT_PERSIST_FAILED" };
   }
@@ -860,7 +906,14 @@ export async function voidLineWithReversalPersist(
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/unique|duplicate/i.test(msg)) return { ok: true };
+    if (/unique|duplicate/i.test(msg)) {
+      if (await folioLineReplayMatches(db, input)) return { ok: true };
+      console.error("[fo-persist] voidLineWithReversalPersist idempotency key collision", {
+        folioId: input.folioId,
+        originalLineId: input.originalLineId,
+      });
+      return { ok: false, error: "IDEMPOTENCY_KEY_CONFLICT" };
+    }
     console.error("[fo-persist] voidLineWithReversalPersist failed", { err: msg });
     return { ok: false, error: "FO_VOID_PERSIST_FAILED" };
   }
