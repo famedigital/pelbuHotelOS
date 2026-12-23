@@ -176,8 +176,10 @@ export type ReplayFn = (
   input: Record<string, unknown>,
 ) => Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
 
+/** Replays only commands queued under `activePropertyId`; other hotels' rows stay queued for that hotel. */
 export async function flushOfflineBuffer(
   replay: ReplayFn,
+  activePropertyId: string,
 ): Promise<{ flushed: number; failed: number }> {
   if (syncing) return { flushed: 0, failed: 0 };
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -193,6 +195,8 @@ export async function flushOfflineBuffer(
   try {
     const rows = await listAll();
     for (const row of rows) {
+      const queuedFor = row.input.propertyId;
+      if (typeof queuedFor === "string" && queuedFor !== activePropertyId) continue;
       const res = await replay(row.command, row.input);
       if (res.ok) {
         await remove(row.id);

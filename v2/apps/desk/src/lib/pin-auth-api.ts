@@ -29,7 +29,7 @@ const LOCAL_DEMO_PINS: ReadonlyArray<{
     staffId: "dept-fo",
     pin: "1111",
     fullName: "Karma Dorji",
-    deskRole: "owner",
+    deskRole: "fo_manager",
     homeRoute: "/desk",
     employeeCode: "DEPT-FO",
   },

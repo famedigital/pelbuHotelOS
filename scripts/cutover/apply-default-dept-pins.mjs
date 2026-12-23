@@ -31,10 +31,10 @@ const DEPTS = [
   {
     code: "DEPT-FO",
     name: "Karma Dorji",
-    deskRole: "owner",
+    deskRole: "fo_manager",
     home: "/desk",
     pin: "1111",
-    role: "owner",
+    role: "fo_manager",
   },
   {
     code: "DEPT-FNB",
@@ -188,7 +188,7 @@ function buildSql() {
       "hk",
     ],
     [["kitchen", "chef", "cook"], "4444", "/kds", "kitchen"],
-    [["owner", "gm"], "0000", "/owner", null],
+    /* Named owners/GMs keep their personal PIN — resetting them to 0000 would expose the owner dashboard. */
     [["admin", "property_admin"], "8888", "/desk", "admin"],
   ];
 

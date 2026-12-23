@@ -742,7 +742,7 @@ export function App() {
   useEffect(() => {
     const unsub = subscribeOfflineBuffer(setOfflineSnap);
     const sync = () => {
-      void flushOfflineBuffer(runCommandRaw);
+      void flushOfflineBuffer(runCommandRaw, sessionPropertyId());
     };
     window.addEventListener("online", sync);
     if (navigator.onLine) sync();
@@ -1648,7 +1648,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      void flushOfflineBuffer(runCommandRaw).then((r) => {
+                      void flushOfflineBuffer(runCommandRaw, sessionPropertyId()).then((r) => {
                         toast.message(
                           r.flushed
                             ? `Flushed ${r.flushed}`

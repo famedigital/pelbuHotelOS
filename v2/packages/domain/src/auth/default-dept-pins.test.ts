@@ -20,8 +20,10 @@ describe("DEFAULT_DEPT_PINS", () => {
     assert.equal(byPin["8888"], "ADMIN");
     assert.equal(DEFAULT_DEPT_PINS.length, 8);
     const fo = DEFAULT_DEPT_PINS.find((d) => d.pin === "1111");
-    assert.equal(fo?.deskRole, "owner");
+    assert.equal(fo?.deskRole, "fo_manager");
     assert.equal(fo?.displayName, "Karma Dorji");
+    const owners = DEFAULT_DEPT_PINS.filter((d) => d.deskRole === "owner");
+    assert.deepEqual(owners.map((d) => d.pin), ["0000"]);
   });
 });
 
