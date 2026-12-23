@@ -43,6 +43,7 @@ import { GroupInvoiceModal } from "./GroupInvoiceModal";
 import { AgentSettlementSheet } from "./AgentSettlementSheet";
 import { departurePackFromStays, openDeparturePackPrint } from "../lib/departure-pack-print";
 import { useSettingsStore } from "../lib/settings-store";
+import { groupMainName } from "../lib/group-display-name";
 
 const MEALS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
 
@@ -243,7 +244,8 @@ export function GroupsPage() {
   const assignRoom = useFrontOfficeStore((s) => s.assignRoom);
 
   const groups = useMemo(
-    () => listTourGroups(stays, groupMeta),
+    () =>
+      listTourGroups(stays, groupMeta).map((g) => ({ ...g, name: groupMainName(g) })),
     [stays, groupMeta],
   );
 

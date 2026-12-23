@@ -535,7 +535,7 @@ export function FastBookModal() {
           agencyName: profile === "agent" ? agent?.name ?? null : null,
           groupName:
             profile === "agent"
-              ? agent?.name ?? null
+              ? guestName.trim() || undefined
               : profile === "corporate"
                 ? "Corporate"
                 : undefined,
