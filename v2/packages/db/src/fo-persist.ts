@@ -26,11 +26,13 @@ function money(n: number): string {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+export type BookingBillingMode = "standard" | "complementary" | "room_foc" | "no_bill";
+
 function normalizeBillingMode(
   raw: string | null | undefined,
   notes: string | null | undefined,
-): "standard" | "complementary" | "no_bill" {
-  if (raw === "complementary" || raw === "no_bill" || raw === "standard") {
+): BookingBillingMode {
+  if (raw === "complementary" || raw === "room_foc" || raw === "no_bill" || raw === "standard") {
     return raw;
   }
   const n = notes?.toLowerCase() ?? "";
@@ -71,6 +73,30 @@ async function ensureProperty(db: Db, propertyId: string): Promise<void> {
     .onConflictDoNothing();
 }
 
+/**
+ * Agency label → agent row in the same property. Case/space-insensitive exact name only;
+ * ambiguous or unknown names stay unlinked rather than guessing a payer.
+ */
+export async function resolveAgentIdByName(
+  db: Db,
+  propertyId: string,
+  agencyName: string,
+): Promise<string | null> {
+  const name = agencyName.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!name) return null;
+  const rows = await db
+    .select({ id: agents.id })
+    .from(agents)
+    .where(
+      and(
+        eq(agents.propertyId, propertyId),
+        sql`lower(regexp_replace(btrim(${agents.name}), '\s+', ' ', 'g')) = ${name}`,
+      ),
+    )
+    .limit(2);
+  return rows.length === 1 ? rows[0]!.id : null;
+}
+
 export async function createReservationPersist(
   db: Db,
   input: {
@@ -103,16 +129,19 @@ export async function createReservationPersist(
     agencyName?: string | null;
     actor?: string;
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; agentId: string | null } | { ok: false; error: string }> {
   try {
     await ensureProperty(db, input.propertyId);
-    if (input.agentId) {
+    let agentId: string | null = input.agentId ?? null;
+    if (agentId) {
       const agent = await db
         .select({ id: agents.id })
         .from(agents)
-        .where(and(eq(agents.id, input.agentId), eq(agents.propertyId, input.propertyId)))
+        .where(and(eq(agents.id, agentId), eq(agents.propertyId, input.propertyId)))
         .limit(1);
       if (!agent[0]) return { ok: false, error: "AGENT_NOT_IN_PROPERTY" };
+    } else if (input.agencyName?.trim()) {
+      agentId = await resolveAgentIdByName(db, input.propertyId, input.agencyName);
     }
     const typeOwner = await db
       .select({ propertyId: roomTypes.propertyId })
@@ -150,9 +179,21 @@ export async function createReservationPersist(
             id: input.groupId,
             propertyId: input.propertyId,
             name: input.groupName?.trim() || input.agencyName?.trim() || `Group ${input.confirmationNo}`,
-            agentId: input.agentId ?? null,
+            agentId,
           })
           .onConflictDoNothing();
+        if (agentId) {
+          await tx
+            .update(groups)
+            .set({ agentId })
+            .where(
+              and(
+                eq(groups.id, input.groupId),
+                eq(groups.propertyId, input.propertyId),
+                sql`${groups.agentId} IS NULL`,
+              ),
+            );
+        }
       }
       await tx.insert(bookings).values({
         id: input.bookingId,
@@ -161,17 +202,17 @@ export async function createReservationPersist(
         status: input.status,
         guestId: input.guestId,
         groupId: input.groupId,
-        agentId: input.agentId ?? null,
+        agentId,
         checkIn: input.checkIn,
         checkOut: input.checkOut,
         source: input.source,
         adults: input.adults ?? null,
         children: input.children ?? null,
       });
-      if (input.agentId || input.agencyName?.trim()) {
+      if (agentId || input.agencyName?.trim()) {
         await tx.execute(sql`
           INSERT INTO v2.booking_logistics (booking_id, property_id, agent_id, agency_name, updated_by)
-          VALUES (${input.bookingId}::uuid, ${input.propertyId}::uuid, ${input.agentId ?? null}::uuid,
+          VALUES (${input.bookingId}::uuid, ${input.propertyId}::uuid, ${agentId}::uuid,
                   ${input.agencyName?.trim() || null}, ${input.actor ?? "system"})
           ON CONFLICT (booking_id) DO NOTHING`);
       }
@@ -198,11 +239,12 @@ export async function createReservationPersist(
           propertyId: input.propertyId,
           bookingId: input.bookingId,
           payerType: "agent",
+          agentId,
           status: "open",
         });
       }
     });
-    return { ok: true };
+    return { ok: true, agentId };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     /* Unique collision is not success — caller must retry with a fresh confirmation. */
@@ -339,39 +381,43 @@ export async function updateBookingBillingModePersist(
   input: {
     propertyId: string;
     bookingId: string;
-    billingMode: "standard" | "complementary" | "no_bill";
-    /** When FOC, also zero package rate on booking_lines so hydrate keeps Nu 0. */
+    billingMode: BookingBillingMode;
+    /** Full FOC: zero room rate and drop the meal plan so hydrate keeps Nu 0. */
     zeroPackageRate?: boolean;
+    /** Room FOC: zero the room rate only; the meal plan keeps posting. */
+    zeroRoomRate?: boolean;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await db
-      .update(bookings)
-      .set({
-        billingMode: input.billingMode,
-        version: sql`${bookings.version} + 1`,
-      })
-      .where(
-        and(
-          eq(bookings.id, input.bookingId),
-          eq(bookings.propertyId, input.propertyId),
-        ),
-      );
-    if (input.zeroPackageRate) {
-      await db
-        .update(bookingLines)
+    await db.transaction(async (tx) => {
+      await tx
+        .update(bookings)
         .set({
-          netAmount: money(0),
-          mealPlan: "EP",
-          version: sql`${bookingLines.version} + 1`,
+          billingMode: input.billingMode,
+          version: sql`${bookings.version} + 1`,
         })
         .where(
           and(
-            eq(bookingLines.bookingId, input.bookingId),
-            eq(bookingLines.propertyId, input.propertyId),
+            eq(bookings.id, input.bookingId),
+            eq(bookings.propertyId, input.propertyId),
           ),
         );
-    }
+      if (input.zeroPackageRate || input.zeroRoomRate) {
+        await tx
+          .update(bookingLines)
+          .set({
+            netAmount: money(0),
+            ...(input.zeroPackageRate ? { mealPlan: "EP" } : {}),
+            version: sql`${bookingLines.version} + 1`,
+          })
+          .where(
+            and(
+              eq(bookingLines.bookingId, input.bookingId),
+              eq(bookingLines.propertyId, input.propertyId),
+            ),
+          );
+      }
+    });
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -903,6 +949,44 @@ export async function createRoomPersist(
   }
 }
 
+/**
+ * Rename a room or move it to another floor. Stays, assignments and folios
+ * reference `rooms.id`, so history follows the room under its new number.
+ */
+export async function updateRoomPersist(
+  db: Db,
+  input: { propertyId: string; roomId: string; number: string; floor: string | null },
+): Promise<
+  | { ok: true; id: string; number: string; floor: string | null }
+  | { ok: false; error: "ROOM_NOT_IN_PROPERTY" | "ROOM_NUMBER_TAKEN" | "FO_ROOM_UPDATE_FAILED" }
+> {
+  try {
+    return await db.transaction(async (tx) => {
+      const locked = await tx.execute(sql`
+        select id from v2.rooms
+        where id = ${input.roomId}::uuid and property_id = ${input.propertyId}::uuid
+        for update`);
+      if (locked.length === 0) return { ok: false as const, error: "ROOM_NOT_IN_PROPERTY" as const };
+      const clash = await tx.execute(sql`
+        select id from v2.rooms
+        where property_id = ${input.propertyId}::uuid and number = ${input.number}
+          and id <> ${input.roomId}::uuid
+        limit 1`);
+      if (clash.length > 0) return { ok: false as const, error: "ROOM_NUMBER_TAKEN" as const };
+      await tx
+        .update(rooms)
+        .set({ number: input.number, floor: input.floor, version: sql`${rooms.version} + 1` })
+        .where(and(eq(rooms.id, input.roomId), eq(rooms.propertyId, input.propertyId)));
+      return { ok: true as const, id: input.roomId, number: input.number, floor: input.floor };
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/rooms_property_number/.test(msg)) return { ok: false, error: "ROOM_NUMBER_TAKEN" };
+    console.error("[fo-persist] updateRoomPersist failed", { err: msg });
+    return { ok: false, error: "FO_ROOM_UPDATE_FAILED" };
+  }
+}
+
 export type FoHydrateSnapshot = {
   properties: {
     id: string;
@@ -959,7 +1043,7 @@ export type FoHydrateSnapshot = {
     checkOut: string;
     source: string;
     notes?: string | null;
-    billingMode?: "standard" | "complementary" | "no_bill";
+    billingMode?: "standard" | "complementary" | "room_foc" | "no_bill";
     companionName?: string | null;
     companionPassportOrCid?: string | null;
     companionNationality?: string | null;

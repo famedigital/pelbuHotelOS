@@ -36,19 +36,45 @@ export type AgentIntelStaySlice = Pick<
   | "notes"
 >;
 
-function agencyToken(name: string): string {
-  return name.split(" ")[0]?.toLowerCase() ?? name.toLowerCase();
+function agencyKey(name: string | null | undefined): string {
+  return (name ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-export function stayMatchesAgent(stay: AgentIntelStaySlice, agent: Agent): boolean {
-  if (stay.source !== "agent" && !stay.agencyName) return false;
-  const token = agencyToken(agent.name);
-  const hay = (stay.agencyName ?? "").toLowerCase();
-  return (
-    hay.includes(token) ||
-    token.includes(hay.split(" ")[0] ?? "") ||
-    (stay.agencyName?.includes(agent.code) ?? false)
-  );
+/**
+ * Full agency name (punctuation/space-insensitive) or agent code. A stay with no
+ * agency label never matches — shared first words ("Bhutan …") must not merge agents.
+ */
+export function stayMatchesAgent(
+  stay: Pick<Stay, "agencyName">,
+  agent: Pick<Agent, "name" | "code">,
+): boolean {
+  const hay = agencyKey(stay.agencyName);
+  if (!hay) return false;
+  const name = agencyKey(agent.name);
+  if (name && (hay === name || hay.includes(name))) return true;
+  const code = agencyKey(agent.code);
+  return code.length >= 3 && hay.includes(code);
+}
+
+/**
+ * Agent receivable from agency (master) folio lines — same source as the server
+ * Bills Receivable desk. Guest-stream extras stay with the guest.
+ */
+export function agentMasterMoney(
+  stays: Pick<Stay, "folioLines">[],
+): { due: number; paid: number } {
+  let due = 0;
+  let paid = 0;
+  for (const s of stays) {
+    let bal = 0;
+    for (const l of s.folioLines) {
+      if (l.voided || l.stream !== "master") continue;
+      bal += l.totalAmount;
+      if (l.kind === "payment") paid += Math.abs(l.totalAmount);
+    }
+    if (bal > 0) due += bal;
+  }
+  return { due: Math.round(due * 100) / 100, paid: Math.round(paid * 100) / 100 };
 }
 
 function stayRevenue(stay: AgentIntelStaySlice): { charged: number; paid: number; balance: number } {

@@ -9,6 +9,7 @@ import type { Stay } from "./front-office-store";
 import { folioBalance, folioTotals, nightsBetween } from "./front-office-store";
 import type { AllotmentBlock } from "./ecosystem-store";
 import type { MouLink, MouStatus } from "./mou-store";
+import { agentMasterMoney, stayMatchesAgent } from "./intelligence/agent-intelligence";
 
 export type ConnectedHotelRow = {
   propertyId: string;
@@ -73,17 +74,6 @@ export type AgencyOfferRow = {
 
 function agencyToken(name: string): string {
   return name.split(" ")[0]?.toLowerCase() ?? name.toLowerCase();
-}
-
-function stayMatchesAgent(stay: Stay, agent: Agent): boolean {
-  if (stay.source !== "agent" && !stay.agencyName) return false;
-  const token = agencyToken(agent.name);
-  const hay = (stay.agencyName ?? "").toLowerCase();
-  return (
-    hay.includes(token) ||
-    token.includes(hay.split(" ")[0] ?? "") ||
-    (stay.agencyName?.includes(agent.code) ?? false)
-  );
 }
 
 function bandDouble(
@@ -159,24 +149,11 @@ export function buildConnectedHotels(input: {
     ranked[0]?.propertyId ??
     "";
 
-  const token = agent ? agencyToken(agent.name) : "";
   const agentStays = agent
     ? input.stays.filter((s) => stayMatchesAgent(s, agent))
     : [];
   const live = agentStays.filter((s) => !["cancelled", "no_show"].includes(s.status));
-  const fiscal = input.fiscalDocs.filter(
-    (d) =>
-      d.partyType === "agent" &&
-      (d.party.toLowerCase().includes(token) ||
-        (agent?.name.toLowerCase().includes(d.party.toLowerCase().split(" ")[0] ?? "") ??
-          false)),
-  );
-  const arOutstanding = fiscal
-    .filter((d) => d.settlementStatus !== "paid" && d.status !== "void")
-    .reduce((n, d) => n + d.amount, 0);
-  const paidTotal = fiscal
-    .filter((d) => d.settlementStatus === "paid")
-    .reduce((n, d) => n + d.amount, 0);
+  const { due: arOutstanding, paid: paidTotal } = agentMasterMoney(live);
   const staysHeld = live.filter((s) => s.status === "held").length;
   const staysInHouse = live.filter((s) => s.status === "checked_in").length;
   const staysArriving = live.filter(
@@ -279,13 +256,7 @@ export function buildPartneredAgentRows(input: {
     const card = rateCardById(input.rateCards, cardId);
     const mine = input.stays.filter((s) => stayMatchesAgent(s, agent));
     const live = mine.filter((s) => !["cancelled", "no_show"].includes(s.status));
-    const token = agencyToken(agent.name);
-    const fiscal = input.fiscalDocs.filter(
-      (d) =>
-        d.partyType === "agent" &&
-        (d.party.toLowerCase().includes(token) ||
-          agent.name.toLowerCase().includes(d.party.toLowerCase().split(" ")[0] ?? "")),
-    );
+    const money = agentMasterMoney(live);
     const headroom = Math.max(0, agent.creditLimit - agent.usedCredit);
     const utilPct =
       agent.creditLimit > 0
@@ -306,12 +277,8 @@ export function buildPartneredAgentRows(input: {
       headroom,
       utilPct,
       aging90: agent.aging.d90,
-      arOutstanding: fiscal
-        .filter((d) => d.settlementStatus !== "paid" && d.status !== "void")
-        .reduce((n, d) => n + d.amount, 0),
-      paidTotal: fiscal
-        .filter((d) => d.settlementStatus === "paid")
-        .reduce((n, d) => n + d.amount, 0),
+      arOutstanding: money.due,
+      paidTotal: money.paid,
       depositAwaiting: input.depositAwaitingByAgent[agent.id] ?? 0,
       staysHeld: live.filter((s) => s.status === "held").length,
       staysInHouse: live.filter((s) => s.status === "checked_in").length,

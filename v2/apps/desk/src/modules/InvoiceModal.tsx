@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { Button, FieldInput, useIsPhone } from "@hos-v2/ui";
 import { Mail, MessageCircle, Printer, X } from "lucide-react";
 import { amountInWordsNu } from "../lib/amount-in-words";
+import { billingModeAllowsTaxInvoice } from "../lib/billing-mode";
 import {
   BILLING_MODE_LABEL,
   canIssueTaxInvoice,
@@ -315,6 +316,8 @@ export function InvoiceModal({
       ? "Complementary / FOC — folio & proforma only. Tax invoice blocked."
       : billingMode === "no_bill"
         ? "No-bill stay — operational paper only. Tax invoice blocked."
+        : billingMode === "room_foc" && !taxIssued
+          ? "Room FOC — room Nu 0, meal plan charged. Tax invoice allowed on meals."
         : taxIssued
           ? `Fiscal tax invoice on file · ${activeStay.taxInvoiceNo}`
           : "Tax invoice optional — create only when this stay needs a fiscal bill.";
@@ -324,7 +327,7 @@ export function InvoiceModal({
       <div className="hos-liquid-segment">
         {(["folio", "proforma", "tax"] as PaperKind[]).map((k) => {
           const taxBlocked =
-            k === "tax" && billingMode !== "standard" && !taxIssued;
+            k === "tax" && !billingModeAllowsTaxInvoice(billingMode) && !taxIssued;
           const active = kind === k;
           return (
             <button

@@ -38,6 +38,7 @@ export {
   changeBookingDatesPersist,
   createReservationPersist,
   createRoomPersist,
+  updateRoomPersist,
   ensureAgencyFolioPersist,
   loadFrontOfficeSnapshot,
   postChargePersist,

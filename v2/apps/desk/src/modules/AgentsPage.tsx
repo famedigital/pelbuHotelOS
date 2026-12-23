@@ -11,6 +11,7 @@ import {
 } from "../lib/commercial-store";
 import { properAgentDirectory } from "@hos-v2/domain";
 import { buildPartneredAgentRows, type PartneredAgentRow } from "../lib/b2b-portfolio";
+import { stayMatchesAgent } from "../lib/intelligence/agent-intelligence";
 import { DEMO_MOU_PROPERTY_ID, useMouStore } from "../lib/mou-store";
 import { usePartnerPortalStore } from "../lib/partner-portal-store";
 import { useExtrasStore } from "../lib/extras-store";
@@ -31,17 +32,6 @@ import { AgentPrintPackOverlay } from "./AgentPrintPackOverlay";
 import { AgentReceiptPanel } from "./AgentReceiptPanel";
 
 type DossierTab = "bookings" | "unpaid" | "statement" | "more";
-
-function stayMatchesAgent(stay: Stay, agent: Agent): boolean {
-  if (stay.source !== "agent" && !stay.agencyName) return false;
-  const token = agent.name.split(" ")[0]?.toLowerCase() ?? "";
-  const hay = (stay.agencyName ?? "").toLowerCase();
-  return (
-    hay.includes(token) ||
-    token.includes(hay.split(" ")[0] ?? "") ||
-    (stay.agencyName?.includes(agent.code) ?? false)
-  );
-}
 
 export function AgentsPage() {
   const [params, setParams] = useSearchParams();

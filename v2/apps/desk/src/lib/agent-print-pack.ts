@@ -5,6 +5,7 @@
 import type { Agent, MealPlan, RateCell, Season } from "./commercial-store";
 import type { FiscalDoc } from "./extras-store";
 import type { FolioLine, Stay } from "./front-office-store";
+import { stayMatchesAgent } from "./intelligence/agent-intelligence";
 
 export type AgentPrintPackSectionKey =
   | "master"
@@ -245,17 +246,6 @@ function todayIso(): string {
 
 function agencyToken(name: string): string {
   return name.split(" ")[0]?.toLowerCase() ?? name.toLowerCase();
-}
-
-function stayMatchesAgent(stay: Stay, agent: Agent): boolean {
-  if (stay.source !== "agent" && !stay.agencyName) return false;
-  const token = agencyToken(agent.name);
-  const hay = (stay.agencyName ?? "").toLowerCase();
-  return (
-    hay.includes(token) ||
-    token.includes(hay.split(" ")[0] ?? "") ||
-    (stay.agencyName?.includes(agent.code) ?? false)
-  );
 }
 
 function nightsBetween(checkIn: string, checkOut: string): number {

@@ -23,6 +23,7 @@ import {
   addRoomRemote,
   addRoomTypeRemote,
   savePropertySettings,
+  updateRoomRemote,
 } from "../lib/property-profile-remote";
 import {
   canonicalHotelInitial,
@@ -52,6 +53,123 @@ const DZONGKHAGS: Dzongkhag[] = [
 function logoInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   return (words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? "H").slice(0, 2)).toUpperCase();
+}
+
+/** One room in the numbering table; Edit renames it or moves it to another floor in place. */
+function RoomNumberRow({
+  room,
+  floors,
+  categoryCode,
+  canEdit,
+}: {
+  room: { id: string; number: string; floorId: string };
+  floors: { id: string; label: string }[];
+  categoryCode: string;
+  canEdit: boolean;
+}) {
+  const floorLabel = floors.find((f) => f.id === room.floorId)?.label ?? "";
+  const [editing, setEditing] = useState(false);
+  const [number, setNumber] = useState(room.number);
+  const [floor, setFloor] = useState(floorLabel);
+  const [pending, startTransition] = useTransition();
+
+  const open = () => {
+    setNumber(room.number);
+    setFloor(floorLabel);
+    setEditing(true);
+  };
+  const dirty = number.trim() !== room.number || floor !== floorLabel;
+  const save = () => {
+    if (!dirty || pending) {
+      setEditing(false);
+      return;
+    }
+    startTransition(async () => {
+      const res = await updateRoomRemote({ roomId: room.id, number, floorLabel: floor });
+      if (!res.ok) {
+        toast.error(`Room ${room.number} not changed`, { description: res.error });
+        return;
+      }
+      toast.success(
+        number.trim() === room.number
+          ? `Room ${room.number} moved to ${floor}`
+          : `Room ${room.number} is now ${number.trim()}`,
+        { description: "Bookings and folios stay linked to this room" },
+      );
+      setEditing(false);
+    });
+  };
+
+  if (!editing) {
+    return (
+      <tr>
+        <td className="px-2 py-2 font-mono font-bold">{room.number}</td>
+        <td className="px-2 py-2">{floorLabel}</td>
+        <td className="px-2 py-2">{categoryCode}</td>
+        <td className="px-2 py-1 text-right">
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={open}
+              aria-label={`Edit room ${room.number}`}
+              className="rounded-md px-2 py-1 text-[11px] font-semibold text-[var(--hos-ink-2)] hover:bg-[var(--hos-cell)] hover:text-[var(--hos-ink)]"
+            >
+              Edit
+            </button>
+          ) : null}
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <tr className="bg-[var(--hos-canvas)]">
+      <td className="px-2 py-1.5">
+        <input
+          autoFocus
+          value={number}
+          maxLength={20}
+          disabled={pending}
+          onChange={(e) => setNumber(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Room number"
+          className="w-24 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 font-mono text-xs font-bold"
+        />
+      </td>
+      <td className="px-2 py-1.5">
+        <select
+          value={floor}
+          disabled={pending}
+          onChange={(e) => setFloor(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Floor"
+          className="rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs"
+        >
+          {floors.map((f) => (
+            <option key={f.id} value={f.label}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td className="px-2 py-1.5">{categoryCode}</td>
+      <td className="px-2 py-1.5">
+        <div className="flex justify-end gap-1">
+          <Button size="sm" disabled={pending || !number.trim()} onClick={save}>
+            {pending ? "Saving…" : "Save"}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
 }
 
 /** Logo on bills, rate sheets and shared-link previews. Upload saves immediately; a pasted https link saves with the profile. */
@@ -425,15 +543,18 @@ export function SettingsPage() {
                     <th>Room</th>
                     <th>Floor</th>
                     <th>Category</th>
+                    <th className="w-0" aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--hos-line)]">
                   {s.rooms.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-2 py-2 font-mono font-bold">{r.number}</td>
-                      <td className="px-2 py-2">{s.floors.find((f) => f.id === r.floorId)?.label}</td>
-                      <td className="px-2 py-2">{s.categories.find((c) => c.id === r.categoryId)?.code}</td>
-                    </tr>
+                    <RoomNumberRow
+                      key={r.id}
+                      room={r}
+                      floors={s.floors}
+                      categoryCode={s.categories.find((c) => c.id === r.categoryId)?.code ?? ""}
+                      canEdit={deskCan("settings", "write")}
+                    />
                   ))}
                 </tbody>
               </table>

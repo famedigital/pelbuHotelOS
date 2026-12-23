@@ -218,6 +218,7 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
         code: validation[persisted.error] ? "VALIDATION" : "PERSIST",
       };
     }
+    if (persisted.agentId && !booking.agentId) booking.agentId = persisted.agentId;
   }
   /* The persist path inserts a new v2.groups row; mirror it in memory so /v1/reservations
      returns the group name before the next boot hydrate (else the desk shows the raw id). */
@@ -229,7 +230,7 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
       id: input.groupId,
       propertyId: input.propertyId,
       name: input.groupName?.trim() || input.agencyName?.trim() || `Group ${confirmationNo}`,
-      agentId: input.agentId ?? null,
+      agentId: booking.agentId,
     });
   }
 
@@ -963,7 +964,7 @@ registerCommand("reservations.setBillingMode", async (raw, ctx) => {
     .object({
       propertyId: z.string().uuid(),
       bookingId: z.string().uuid(),
-      billingMode: z.enum(["standard", "complementary", "no_bill"]),
+      billingMode: z.enum(["standard", "complementary", "room_foc", "no_bill"]),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -978,7 +979,11 @@ registerCommand("reservations.setBillingMode", async (raw, ctx) => {
   if (!booking) return { ok: false, error: "Booking not found", code: "NOT_FOUND" };
 
   const prevMode = booking.billingMode ?? "standard";
+  const prevLines = booking.lines.map((l) => ({ netAmount: l.netAmount, mealPlan: l.mealPlan }));
   booking.billingMode = input.billingMode;
+  if (input.billingMode === "room_foc") {
+    for (const line of booking.lines) line.netAmount = 0;
+  }
   if (input.billingMode === "complementary") {
     const tag = "FOC complementary — do not issue tax invoice";
     const notes = booking.notes?.trim() ?? "";
@@ -998,9 +1003,17 @@ registerCommand("reservations.setBillingMode", async (raw, ctx) => {
       bookingId: booking.id,
       billingMode: input.billingMode,
       zeroPackageRate: input.billingMode === "complementary",
+      zeroRoomRate: input.billingMode === "room_foc",
     });
     if (!persisted.ok) {
       booking.billingMode = prevMode;
+      booking.lines.forEach((l, i) => {
+        const prev = prevLines[i];
+        if (prev) {
+          l.netAmount = prev.netAmount;
+          l.mealPlan = prev.mealPlan;
+        }
+      });
       return { ok: false, error: persisted.error, code: "PERSIST" };
     }
     if (

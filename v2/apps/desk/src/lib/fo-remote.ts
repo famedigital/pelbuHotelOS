@@ -10,7 +10,7 @@ import {
   runCommandRaw,
   sessionPropertyId,
 } from "./api";
-import { billingModeFromNotes } from "./billing-mode";
+import { billingModeFromNotes, isStayBillingMode, type StayBillingMode } from "./billing-mode";
 import type { StayLogistics } from "./stay-logistics-remote";
 import type {
   BookingSource,
@@ -716,7 +716,7 @@ export async function syncUpdateStayNotesRemote(
 
 export async function syncSetBillingModeRemote(
   apiBookingId: string,
-  billingMode: "standard" | "complementary" | "no_bill",
+  billingMode: StayBillingMode,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!isApiUuid(apiBookingId)) {
     return { ok: false, error: "API_BOOKING_REQUIRED" };
@@ -967,7 +967,7 @@ type ApiFolioLine = {
 
 type ApiBooking = {
   notes?: string | null;
-  billingMode?: "standard" | "complementary" | "no_bill" | null;
+  billingMode?: StayBillingMode | null;
   id: string;
   confirmationNo: string;
   status: string;
@@ -1156,12 +1156,9 @@ export function mapApiBookingToStay(
   const groupName = group?.name?.trim() || null;
   const agencyName = b.agencyName?.trim() || groupName || null;
   const notes = b.notes?.trim() || undefined;
-  const billingMode =
-    b.billingMode === "complementary" ||
-    b.billingMode === "no_bill" ||
-    b.billingMode === "standard"
-      ? b.billingMode
-      : billingModeFromNotes(notes);
+  const billingMode = isStayBillingMode(b.billingMode)
+    ? b.billingMode
+    : billingModeFromNotes(notes);
   return {
     id: b.id,
     confirmationNo: b.confirmationNo,

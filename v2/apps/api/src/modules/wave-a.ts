@@ -3,6 +3,7 @@ import {
   createRoomPersist,
   getDb,
   queryParams,
+  updateRoomPersist,
   upsertRoomTypePersist,
 } from "@hos-v2/db";
 import { hashPin } from "./auth-pin.js";
@@ -149,6 +150,74 @@ registerCommand("settings.createRoom", async (raw, ctx) => {
     after: row,
   });
   return { ok: true, data: row };
+});
+
+const ROOM_UPDATE_ERRORS: Record<string, string> = {
+  ROOM_NOT_IN_PROPERTY: "Room not found in this hotel",
+  ROOM_NUMBER_TAKEN: "That room number is already used",
+};
+
+registerCommand("settings.updateRoom", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      roomId: z.string().uuid(),
+      number: z
+        .string()
+        .trim()
+        .min(1)
+        .max(20)
+        .regex(/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/, "Use letters, digits, space, dot, slash or dash"),
+      floor: z.string().trim().max(40).nullable(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("settings", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const floor = input.floor || null;
+  const cached = store.rooms.find(
+    (r) => r.id === input.roomId && r.propertyId === input.propertyId,
+  );
+  const db = getDb();
+  if (db) {
+    const persisted = await updateRoomPersist(db, {
+      propertyId: input.propertyId,
+      roomId: input.roomId,
+      number: input.number,
+      floor,
+    });
+    if (!persisted.ok) {
+      return {
+        ok: false,
+        error: ROOM_UPDATE_ERRORS[persisted.error] ?? persisted.error,
+        code: persisted.error === "FO_ROOM_UPDATE_FAILED" ? "PERSIST" : "CONFLICT",
+      };
+    }
+  } else {
+    if (!cached) return { ok: false, error: ROOM_UPDATE_ERRORS.ROOM_NOT_IN_PROPERTY!, code: "NOT_FOUND" };
+    const clash = store.rooms.some(
+      (r) => r.propertyId === input.propertyId && r.number === input.number && r.id !== input.roomId,
+    );
+    if (clash) return { ok: false, error: ROOM_UPDATE_ERRORS.ROOM_NUMBER_TAKEN!, code: "CONFLICT" };
+  }
+
+  const before = cached ? { number: cached.number, floor: cached.floor } : null;
+  if (cached) {
+    cached.number = input.number;
+    cached.floor = floor;
+  }
+  const after = { id: input.roomId, number: input.number, floor };
+  ctx.audit({
+    action: "settings.updateRoom",
+    entityType: "room",
+    entityId: input.roomId,
+    before,
+    after,
+  });
+  return { ok: true, data: after };
 });
 
 registerCommand("settings.updateProperty", async (raw, ctx) => {

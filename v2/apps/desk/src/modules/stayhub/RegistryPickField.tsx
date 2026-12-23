@@ -116,7 +116,7 @@ export function RegistryPickField({
       {open && (hits.length > 0 || loading || error) ? (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-auto rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-lg"
+          className="absolute left-0 top-full z-20 mt-1 max-h-64 w-max min-w-full max-w-[min(22rem,90vw)] overflow-auto rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-lg"
         >
           {loading && hits.length === 0 ? (
             <p className="m-0 px-2.5 py-2 text-[11px] text-[var(--hos-ink-3)]">Searching…</p>
@@ -130,16 +130,29 @@ export function RegistryPickField({
               aria-selected={i === active}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(p)}
-              className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[12px] ${
+              className={`flex w-full flex-col gap-0.5 border-b border-[var(--hos-line)] px-2.5 py-1.5 text-left last:border-b-0 ${
                 i === active ? "bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)]" : ""
               }`}
             >
-              <span className="min-w-0 truncate font-medium text-[var(--hos-ink)]">
-                {kind === "vehicle" ? p.plate || p.displayName : p.displayName}
+              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--hos-ink)]">
+                <span className="min-w-0 break-words">
+                  {kind === "vehicle" ? p.plate || p.displayName : p.displayName}
+                </span>
+                {p.badge.tone === "verified" ? (
+                  <span className="shrink-0 text-[10px] text-[var(--hos-emerald)]" aria-label="verified">
+                    ✓
+                  </span>
+                ) : null}
               </span>
-              <span className="shrink-0 font-mono text-[10px] text-[var(--hos-ink-3)]">
-                {kind === "vehicle" ? [p.model, p.seats ? `${p.seats} seats` : null].filter(Boolean).join(" · ") : p.licenseNo || p.phone || ""}
-                {p.badge.tone === "verified" ? " ✓" : ""}
+              <span className="flex flex-wrap gap-x-2 font-mono text-[10px] text-[var(--hos-ink-2)]">
+                {(kind === "vehicle"
+                  ? [p.model, p.seats ? `${p.seats} seats` : null, p.phone]
+                  : [p.licenseNo, p.phone]
+                )
+                  .filter(Boolean)
+                  .map((part) => (
+                    <span key={part}>{part}</span>
+                  ))}
               </span>
             </button>
           ))}

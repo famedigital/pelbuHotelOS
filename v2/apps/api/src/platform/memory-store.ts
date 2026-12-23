@@ -101,8 +101,8 @@ export type BookingRow = {
   agencyName?: string | null;
   /** Desk stay notes — survive hydrate. */
   notes?: string | null;
-  /** standard | complementary (FOC) | no_bill — survive hydrate. */
-  billingMode?: "standard" | "complementary" | "no_bill";
+  /** standard | complementary (FOC) | room_foc (room free, meals charged) | no_bill — survive hydrate. */
+  billingMode?: "standard" | "complementary" | "room_foc" | "no_bill";
   /** Sharing guest on the same room (Guests & Docs). */
   companionName?: string | null;
   companionPassportOrCid?: string | null;

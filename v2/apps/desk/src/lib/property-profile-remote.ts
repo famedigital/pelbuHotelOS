@@ -123,3 +123,34 @@ export async function addRoomRemote(input: {
   if (!res.ok) return res;
   return rehydrateInventory();
 }
+
+/** Rename a room or move it to another floor; bookings keep their link to the room. */
+export async function updateRoomRemote(input: {
+  roomId: string;
+  number: string;
+  floorLabel: string;
+}): Promise<Result> {
+  const propertyId = requireProperty();
+  if (!propertyId) return { ok: false, error: "No active property selected" };
+  const number = input.number.trim();
+  if (!number) return { ok: false, error: "Room number is required" };
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/.test(number) || number.length > 20) {
+    return { ok: false, error: "Use letters, digits, space, dot, slash or dash (max 20)" };
+  }
+  if (useSettingsStore.getState().rooms.some((r) => r.number === number && r.id !== input.roomId)) {
+    return { ok: false, error: `Room ${number} already exists` };
+  }
+  const floor = input.floorLabel.trim();
+  const res = await runCommandRaw<{ id: string; number: string; floor: string | null }>(
+    "settings.updateRoom",
+    {
+      propertyId,
+      roomId: input.roomId,
+      number,
+      floor: floor && floor !== "—" ? floor : null,
+      idempotencyKey: newIdempotencyKey(),
+    },
+  );
+  if (!res.ok) return res;
+  return rehydrateInventory();
+}

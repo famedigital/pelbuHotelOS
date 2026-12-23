@@ -7,7 +7,6 @@ import {
   PERSONAL_CHECKOUT_GATE_BTN,
 } from "@hos-v2/domain";
 import {
-  Badge,
   Button,
   GlassElevated,
   GlassPanel,
@@ -44,6 +43,8 @@ import { AgentSettlementSheet } from "./AgentSettlementSheet";
 import { departurePackFromStays, openDeparturePackPrint } from "../lib/departure-pack-print";
 import { useSettingsStore } from "../lib/settings-store";
 import { groupMainName } from "../lib/group-display-name";
+import { deskCan } from "../lib/desk-auth";
+import { GroupTripEditor } from "./stayhub/GroupTripEditor";
 
 const MEALS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
 
@@ -862,9 +863,10 @@ export function GroupsPage() {
                                   {formatNu(master)}
                                 </td>
                                 <td className="px-3 py-2 text-[var(--hos-ink-2)]">
-                                  {stayBillingMode(m) === "complementary" ? (
+                                  {stayBillingMode(m) === "complementary" ||
+                                  stayBillingMode(m) === "room_foc" ? (
                                     <span className="rounded-md bg-[color-mix(in_srgb,var(--hos-brass)_18%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--hos-brass-ink)]">
-                                      {BILLING_MODE_LABEL.complementary}
+                                      {BILLING_MODE_LABEL[stayBillingMode(m)]}
                                     </span>
                                   ) : (
                                     <span className="capitalize">
@@ -906,63 +908,16 @@ export function GroupsPage() {
                 </TabsContent>
 
                 <TabsContent value="logistics" className="mt-3">
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <GlassElevated className="flex flex-col gap-2 p-3.5">
-                      <div className="flex items-center justify-between">
-                        <h3 className="m-0 text-[13px] font-medium text-[var(--hos-ink)]">
-                          Tour guide
-                        </h3>
-                        <Badge tone="success" className="text-[10px]">
-                          Verified
-                        </Badge>
-                      </div>
-                      <dl className="m-0 space-y-1.5 text-[12px]">
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-[var(--hos-ink-3)]">Name</dt>
-                          <dd className="m-0 font-medium text-[var(--hos-ink)]">
-                            {selectedGroup.guideName}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-[var(--hos-ink-3)]">License</dt>
-                          <dd className="m-0 font-mono text-[var(--hos-primary)]">
-                            {selectedGroup.guideLicense}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-[var(--hos-ink-3)]">Phone</dt>
-                          <dd className="m-0 text-[var(--hos-ink)]">
-                            {selectedGroup.guidePhone}
-                          </dd>
-                        </div>
-                      </dl>
-                    </GlassElevated>
-                    <GlassElevated className="flex flex-col gap-2 p-3.5">
-                      <h3 className="m-0 text-[13px] font-medium text-[var(--hos-ink)]">
-                        Driver & vehicle
-                      </h3>
-                      <dl className="m-0 space-y-1.5 text-[12px]">
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-[var(--hos-ink-3)]">Driver</dt>
-                          <dd className="m-0 font-medium text-[var(--hos-ink)]">
-                            {selectedGroup.driverName}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-[var(--hos-ink-3)]">Vehicle</dt>
-                          <dd className="m-0 font-mono text-[var(--hos-ink)]">
-                            {selectedGroup.vehicleNo}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <dt className="text-[var(--hos-ink-3)]">Dorm</dt>
-                          <dd className="m-0 text-[var(--hos-brass)]">
-                            {selectedGroup.driverDormBed}
-                          </dd>
-                        </div>
-                      </dl>
-                    </GlassElevated>
-                  </div>
+                  <GroupTripEditor
+                    key={selectedGroup.id}
+                    members={selectedGroup.members}
+                    canEdit={deskCan("stayview", "write")}
+                  />
+                  {selectedGroup.driverDormBed ? (
+                    <p className="m-0 mt-2 text-[11px] text-[var(--hos-ink-3)]">
+                      Driver dorm bed: <span className="text-[var(--hos-brass-ink)]">{selectedGroup.driverDormBed}</span>
+                    </p>
+                  ) : null}
                 </TabsContent>
 
                 <TabsContent value="billing" className="mt-3">

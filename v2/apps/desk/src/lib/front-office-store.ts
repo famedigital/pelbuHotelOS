@@ -53,6 +53,8 @@ import { deskCan } from "./desk-auth";
 import { stayMealNightNet } from "./commercial-store";
 import {
   BILLING_MODE_LABEL,
+  fullFocRatePatch,
+  roomFocRatePatch,
   stayBillingMode,
   type StayBillingMode,
 } from "./billing-mode";
@@ -1726,17 +1728,22 @@ export function listTourGroups(
       const t = folioTotals(s, "master");
       return sum + t.charged;
     }, 0);
+    const crew = members.find(
+      (m) =>
+        !["cancelled", "no_show"].includes(m.status) &&
+        (m.logistics?.guideName || m.logistics?.driverName || m.logistics?.vehiclePlate),
+    )?.logistics;
     out.push({
       id,
       code: meta?.code ?? shortCode,
       name,
       agencyName,
       agencyContact: meta?.agencyContact ?? "",
-      guideName: meta?.guideName ?? "",
-      guideLicense: meta?.guideLicense ?? "",
-      guidePhone: meta?.guidePhone ?? "",
-      driverName: meta?.driverName ?? "",
-      vehicleNo: meta?.vehicleNo ?? "",
+      guideName: crew?.guideName || meta?.guideName || "",
+      guideLicense: crew?.guideLicense || meta?.guideLicense || "",
+      guidePhone: crew?.guidePhone || meta?.guidePhone || "",
+      driverName: crew?.driverName || meta?.driverName || "",
+      vehicleNo: crew?.vehiclePlate || meta?.vehicleNo || "",
       driverDormBed: meta?.driverDormBed ?? "",
       mealPlan: meta?.mealPlan ?? members[0]?.mealPlan ?? "MAP",
       depositPaid: meta?.depositPaid ?? 0,
@@ -2307,7 +2314,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         error: `Tax invoice ${stay.taxInvoiceNo} already issued — cannot switch to ${BILLING_MODE_LABEL[mode]}`,
       };
     }
-    if (stayBillingMode(stay) === mode && mode !== "complementary") {
+    if (stayBillingMode(stay) === mode && mode !== "complementary" && mode !== "room_foc") {
       return { ok: true };
     }
     const prevMode = stayBillingMode(stay);
@@ -2345,22 +2352,12 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
      * all-in; leaving MAP rebuild posts Nu 950 meal and FOC looks “broken”).
      * Re-run even when balance is already Nu 0 so the mode flag + API persist.
      */
-    if (mode === "complementary") {
+    if (mode === "complementary" || mode === "room_foc") {
       const cur = get().stays.find((s) => s.id === stayId);
       if (!cur) return { ok: true };
-      const zeroPlans = cur.dailyPlans?.map((d) => ({
-        ...d,
-        nightlyNet: 0,
-        mealPlan: "EP" as MealPlan,
-        extraBed: false,
-      }));
       const rateRes = await get().updateStayRate(
         stayId,
-        {
-          nightlyNet: 0,
-          mealPlan: "EP",
-          ...(zeroPlans ? { dailyPlans: zeroPlans } : {}),
-        },
+        mode === "complementary" ? fullFocRatePatch(cur) : roomFocRatePatch(cur),
         actor,
       );
       if (!rateRes.ok) {

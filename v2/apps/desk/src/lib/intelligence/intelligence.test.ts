@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Agent } from "../commercial-store";
 import {
+  agentMasterMoney,
   buildAgentIntelligence,
   stayMatchesAgent,
 } from "./agent-intelligence";
@@ -79,6 +80,51 @@ describe("outlook helpers", () => {
     assert.equal(o.medianGapDays, 61);
     assert.ok(o.nextLikelyArrival);
     assert.equal(o.confidence, "medium");
+  });
+});
+
+describe("agent matching and receivable", () => {
+  const silverpine = { name: "Bhutan Silverpine Tour & Treks", code: "R-7DF325" };
+  const club = { name: "bhutan travel club", code: "R-9C9D17" };
+
+  it("does not merge agents that share a first word", () => {
+    assert.equal(stayMatchesAgent({ agencyName: "bhutan travel club" }, club), true);
+    assert.equal(stayMatchesAgent({ agencyName: "bhutan travel club" }, silverpine), false);
+    assert.equal(
+      stayMatchesAgent({ agencyName: "Bhutan Silverpine Tour & Treks" }, silverpine),
+      true,
+    );
+  });
+
+  it("never matches a stay without an agency label", () => {
+    assert.equal(stayMatchesAgent({ agencyName: undefined }, club), false);
+    assert.equal(stayMatchesAgent({ agencyName: "" }, silverpine), false);
+  });
+
+  it("ignores spacing/punctuation and accepts the agent code", () => {
+    assert.equal(stayMatchesAgent({ agencyName: "Soultrips" }, { name: "Soul Trips", code: "ST" }), true);
+    assert.equal(stayMatchesAgent({ agencyName: "Tour R-9C9D17" }, club), true);
+  });
+
+  it("sums agency master balances and payments only", () => {
+    const guestExtra = {
+      id: "g1",
+      postedAt: "2026-12-23T12:00:00.000Z",
+      kind: "fnb" as const,
+      description: "Bar",
+      netAmount: 500,
+      scAmount: 0,
+      bstAmount: 0,
+      totalAmount: 500,
+      voided: false,
+      stream: "guest" as const,
+    };
+    const money = agentMasterMoney([
+      { folioLines: folio(10939) },
+      { folioLines: [...folio(5000, 5000), guestExtra] },
+      { folioLines: folio(2000, 500) },
+    ]);
+    assert.deepEqual(money, { due: 12439, paid: 5500 });
   });
 });
 

@@ -2,6 +2,11 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import {
+  BILLING_MODE_HINT,
+  BILLING_MODE_SHORT,
+  billingModeAllowsTaxInvoice,
+} from "../lib/billing-mode";
 import { toast } from "sonner";
 import { Badge, Button, StaySheet, STAY_SHEET_MODAL_ROOT_ID } from "@hos-v2/ui";
 import {
@@ -73,8 +78,15 @@ function luggageHint(stay: Stay): string | null {
 const BILLING_MODES: StayBillingMode[] = [
   "standard",
   "complementary",
+  "room_foc",
   "no_bill",
 ];
+
+function billingModeToast(mode: StayBillingMode): string {
+  if (mode === "complementary") return "Complementary (FOC) · room package zeroed";
+  if (mode === "room_foc") return "Room FOC · room rate zeroed, meal plan still charged";
+  return `Billing → ${BILLING_MODE_LABEL[mode]}`;
+}
 
 type TabId = "streams" | "group" | "guests" | "trip" | "controls" | "notes" | "audit";
 
@@ -1099,7 +1111,8 @@ export function StayHubDrawer() {
                     <span className="mx-1 opacity-40">·</span>
                     <span
                       className={
-                        stayBillingMode(stay) === "complementary"
+                        stayBillingMode(stay) === "complementary" ||
+                        stayBillingMode(stay) === "room_foc"
                           ? "font-semibold text-[var(--hos-brass-ink)]"
                           : undefined
                       }
@@ -1989,9 +2002,10 @@ export function StayHubDrawer() {
                                     · {p.typeCode}
                                   </span>
                                 </button>
-                                {stayBillingMode(p) === "complementary" ? (
+                                {stayBillingMode(p) === "complementary" ||
+                                stayBillingMode(p) === "room_foc" ? (
                                   <Badge tone="vip">
-                                    {BILLING_MODE_LABEL.complementary}
+                                    {BILLING_MODE_SHORT[stayBillingMode(p)]}
                                   </Badge>
                                 ) : docsStatus !== "ok" ? (
                                   <Badge tone="vip">
@@ -2370,6 +2384,7 @@ export function StayHubDrawer() {
                               key={mode}
                               type="button"
                               data-testid={`stayhub-folio-billing-${mode}`}
+                              title={BILLING_MODE_HINT[mode]}
                               disabled={
                                 Boolean(stay.taxInvoiceId) && mode !== "standard"
                               }
@@ -2380,11 +2395,7 @@ export function StayHubDrawer() {
                                     toast.error(res.error);
                                     return;
                                   }
-                                  toast.message(
-                                    mode === "complementary"
-                                      ? "Complementary (FOC) · room package zeroed"
-                                      : `Billing → ${BILLING_MODE_LABEL[mode]}`,
-                                  );
+                                  toast.message(billingModeToast(mode));
                                 })();
                               }}
                               className={`relative flex-1 rounded-[5px] px-2 py-1.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -2393,7 +2404,7 @@ export function StayHubDrawer() {
                                   : "text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
                               }`}
                             >
-                              {BILLING_MODE_LABEL[mode]}
+                              {BILLING_MODE_SHORT[mode]}
                             </button>
                           );
                         })}
@@ -2750,7 +2761,7 @@ export function StayHubDrawer() {
                             City ledger
                           </Button>
                         ) : null}
-                        {stayBillingMode(stay) === "standard" &&
+                        {billingModeAllowsTaxInvoice(stayBillingMode(stay)) &&
                         !stay.taxInvoiceNo ? (
                           <Button
                             size="sm"
@@ -2811,6 +2822,7 @@ export function StayHubDrawer() {
                               key={mode}
                               type="button"
                               data-testid={`stayhub-billing-${mode}`}
+                              title={BILLING_MODE_HINT[mode]}
                               disabled={Boolean(stay.taxInvoiceId) && mode !== "standard"}
                               onClick={() => {
                                 void (async () => {
@@ -2819,11 +2831,7 @@ export function StayHubDrawer() {
                                     toast.error(res.error);
                                     return;
                                   }
-                                  toast.message(
-                                    mode === "complementary"
-                                      ? "Complementary (FOC) · room package zeroed"
-                                      : `Billing → ${BILLING_MODE_LABEL[mode]}`,
-                                  );
+                                  toast.message(billingModeToast(mode));
                                 })();
                               }}
                               className={`relative flex-1 rounded-[5px] px-2 py-1.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -2832,7 +2840,7 @@ export function StayHubDrawer() {
                                   : "text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
                               }`}
                             >
-                              {BILLING_MODE_LABEL[mode]}
+                              {BILLING_MODE_SHORT[mode]}
                             </button>
                           );
                         })}
