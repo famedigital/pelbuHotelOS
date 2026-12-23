@@ -456,16 +456,21 @@ export async function diningGuestOpen(token: string): Promise<
 
   const orderable = dbGate.ok ? await guestOrderableIds(table.propertyId) : new Set<string>();
   const descriptions = new Map<string, string>();
+  /* Hydrated menu rows carry the outlet bucket; guests browse by the real menu section. */
+  const sections = new Map<string, string>();
   let openLines: Array<{ id: string; name: string; qty: number; lineNet: number; status: string }> | null =
     null;
   let billRequested = false;
   if (dbGate.ok) {
-    const descRows = await queryParams<{ id: string; description: string | null }>(
-      `SELECT id::text, description FROM v2.menu_items
-       WHERE property_id = $1::uuid AND sell_online AND description IS NOT NULL AND description <> ''`,
+    const detailRows = await queryParams<{ id: string; description: string | null; category: string | null }>(
+      `SELECT id::text, description, category FROM v2.menu_items
+       WHERE property_id = $1::uuid AND sell_online`,
       [table.propertyId],
     );
-    for (const r of descRows) if (r.description) descriptions.set(r.id, r.description.trim());
+    for (const r of detailRows) {
+      if (r.description?.trim()) descriptions.set(r.id, r.description.trim());
+      if (r.category?.trim()) sections.set(r.id, r.category.trim());
+    }
     try {
       const lines = await queryParams<{
         id: string;
@@ -509,7 +514,7 @@ export async function diningGuestOpen(token: string): Promise<
     .map((m) => ({
       id: m.id,
       name: m.name,
-      category: m.category || "restaurant",
+      category: sections.get(m.id) ?? (m.category || "restaurant"),
       netPrice: m.netPrice,
       station: m.station ?? null,
       description: descriptions.get(m.id) ?? null,
