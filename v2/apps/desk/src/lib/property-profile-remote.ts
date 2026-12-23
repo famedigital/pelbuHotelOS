@@ -32,8 +32,8 @@ export async function savePropertySettings(): Promise<Result> {
     return { ok: false, error: "Email is not valid" };
   }
   const logoUrl = s.logoUrl.trim();
-  if (logoUrl && !/^https?:\/\//i.test(logoUrl)) {
-    return { ok: false, error: "Logo must be an https:// image link" };
+  if (logoUrl && !/^https?:\/\//i.test(logoUrl) && !logoUrl.startsWith("/v1/brand/logo/")) {
+    return { ok: false, error: "Upload a logo or use an https:// image link" };
   }
   const res = await runCommandRaw<UpdatePropertyAck>("settings.updateProperty", {
     propertyId,

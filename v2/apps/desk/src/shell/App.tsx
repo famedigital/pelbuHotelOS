@@ -153,6 +153,12 @@ const RateSheetSharePage = lazy(() =>
     default: m.RateSheetSharePage,
   })),
 );
+const RateShareCodePage = lazy(() =>
+  import("../modules/RateShareCodePage").then((m) => ({ default: m.RateShareCodePage })),
+);
+const RateShortLinkRedirect = lazy(() =>
+  import("../modules/RateShareCodePage").then((m) => ({ default: m.RateShortLinkRedirect })),
+);
 const TripSharePage = lazy(() =>
   import("../modules/partner/TripSharePage").then((m) => ({
     default: m.TripSharePage,
@@ -1208,6 +1214,8 @@ export function App() {
     location.pathname === "/login" || location.pathname.startsWith("/login/");
   const isShareRoute =
     location.pathname.startsWith("/rates/share/") ||
+    location.pathname.startsWith("/rates/s/") ||
+    location.pathname.startsWith("/r/") ||
     location.pathname.startsWith("/trip-share/") ||
     location.pathname.startsWith("/t/") ||
     location.pathname === "/portals";
@@ -1935,6 +1943,8 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/login/:role" element={<Navigate to="/login" replace />} />
       <Route path="/pin" element={<PinGateway />} />
       <Route path="/rates/share/:token" element={<RateSheetSharePage />} />
+      <Route path="/rates/s/:code" element={<RateShareCodePage />} />
+      <Route path="/r/:code" element={<RateShortLinkRedirect />} />
       <Route path="/trip-share/:token" element={<TripSharePage />} />
       <Route path="/t/:token" element={<GuestTableOrderPage />} />
       <Route path="/superadmin" element={<SuperAdminPage />} />

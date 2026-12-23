@@ -81,6 +81,7 @@ import { registerGstRoutes } from "./modules/gst.js";
 import { registerSuperadminRoutes } from "./modules/superadmin.js";
 import { registerPartnerRegistryRoutes } from "./modules/partner-registry.js";
 import { registerRoomPhotoRoutes } from "./modules/room-photos.js";
+import { registerRateShareRoutes } from "./modules/rate-share.js";
 import { ensureLogisticsLoaded, logisticsFor } from "./modules/stay-logistics.js";
 import "./modules/stay-fnb.js";
 import {
@@ -289,8 +290,10 @@ const PUBLIC_V1_EXACT = new Set([
   "/v1/cron/tick",
 ]);
 
-function isPublicV1Path(path: string): boolean {
+function isPublicV1Path(path: string, method = "GET"): boolean {
   if (PUBLIC_V1_EXACT.has(path)) return true;
+  if (path.startsWith("/v1/rate-share/")) return true;
+  if (method === "GET" && /^\/v1\/brand\/logo\/[0-9a-f-]{36}$/i.test(path)) return true;
   if (path.startsWith("/v1/guest/table/")) return true;
   if (path.startsWith("/v1/agency/share/")) return true;
   if (path.startsWith("/v1/room-photos/file/")) return true;
@@ -301,7 +304,10 @@ app.addHook("onRequest", async (req, reply) => {
   if (req.method === "OPTIONS") return;
   const path = req.url.split("?")[0] ?? "";
 
-  if (req.method === "POST" && RATE_LIMITED_AUTH_PATHS.has(path)) {
+  if (
+    req.method === "POST" &&
+    (RATE_LIMITED_AUTH_PATHS.has(path) || /^\/v1\/rate-share\/[A-Za-z0-9]+\/unlock$/.test(path))
+  ) {
     const now = Date.now();
     if (authRateBuckets.size > 5_000) {
       for (const [k, v] of authRateBuckets) {
@@ -326,7 +332,7 @@ app.addHook("onRequest", async (req, reply) => {
   }
 
   /* Default-deny authentication for all /v1/* routes not explicitly allowlisted. */
-  if (!path.startsWith("/v1/") || isPublicV1Path(path)) return;
+  if (!path.startsWith("/v1/") || isPublicV1Path(path, req.method)) return;
 
   const query = (req.query ?? {}) as { propertyId?: string; token?: string };
   const rawToken =
@@ -366,6 +372,7 @@ await registerGstRoutes(app);
 await registerSuperadminRoutes(app);
 await registerPartnerRegistryRoutes(app);
 await registerRoomPhotoRoutes(app);
+await registerRateShareRoutes(app);
 registerAuthE2eDemoRoutes(app);
 
 app.addContentTypeParser(

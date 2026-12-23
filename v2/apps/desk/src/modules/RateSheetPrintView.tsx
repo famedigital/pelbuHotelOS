@@ -4,6 +4,11 @@ function formatNu(n: number): string {
   return `Nu. ${Math.round(n).toLocaleString("en-IN")}`;
 }
 
+function hotelInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return (words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? "H").slice(0, 2)).toUpperCase();
+}
+
 const SEASON_LABEL: Record<string, string> = {
   peak: "Peak season",
   lean: "Lean season",
@@ -38,7 +43,29 @@ export function RateSheetPrintView({ pack, printRoot = false }: Props) {
 
           <header className="rs-header">
             <div className="rs-brand">
-              <img src={pack.brand.logoUrl} alt="" width={52} height={52} />
+              {pack.brand.logoUrl ? (
+                <img src={pack.brand.logoUrl} alt="" width={52} height={52} />
+              ) : (
+                <span
+                  aria-hidden
+                  style={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: 12,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    background: "#0f3d2e",
+                    color: "#e8b86d",
+                    fontWeight: 800,
+                    fontSize: 18,
+                    letterSpacing: 1,
+                    flexShrink: 0,
+                  }}
+                >
+                  {hotelInitials(pack.brand.name)}
+                </span>
+              )}
               <div className="rs-brand-text">
                 <h1>
                   {pack.brand.name.split(" ")[0]}{" "}

@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useState } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -36,6 +36,7 @@ import { rewriteDeskDocInitials } from "../lib/hotel-identity";
 import { loadDeptSop, saveDeptSop, type DeptSop } from "../lib/dept-sop";
 import { deskCan } from "../lib/desk-auth";
 import { RoomPhotosPanel } from "./RoomPhotosPanel";
+import { removePropertyLogo, resolveLogoSrc, uploadPropertyLogo } from "../lib/rate-share-remote";
 type Tab = "property" | "rooms" | "fiscal" | "payments" | "sop";
 
 const DZONGKHAGS: Dzongkhag[] = [
@@ -47,6 +48,119 @@ const DZONGKHAGS: Dzongkhag[] = [
   "Haa",
   "Trashigang",
 ];
+
+function logoInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return (words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? "H").slice(0, 2)).toUpperCase();
+}
+
+/** Logo on bills, rate sheets and shared-link previews. Upload saves immediately; a pasted https link saves with the profile. */
+function PropertyLogoField({
+  hotelName,
+  logoUrl,
+  onChange,
+}: {
+  hotelName: string;
+  logoUrl: string;
+  onChange: (logoUrl: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [pending, startTransition] = useTransition();
+  const [showLink, setShowLink] = useState(() => /^https?:\/\//i.test(logoUrl));
+  const [broken, setBroken] = useState(false);
+  const src = resolveLogoSrc(logoUrl);
+
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    startTransition(async () => {
+      const res = await uploadPropertyLogo(file);
+      if (fileRef.current) fileRef.current.value = "";
+      if (!res.ok) {
+        toast.error("Logo not uploaded", { description: res.error });
+        return;
+      }
+      setBroken(false);
+      onChange(res.logoUrl);
+      toast.success("Logo saved", { description: "Shows on bills, rate sheets and shared links" });
+    });
+  };
+
+  const remove = () => {
+    startTransition(async () => {
+      const res = await removePropertyLogo();
+      if (!res.ok) {
+        toast.error("Logo not removed", { description: res.error });
+        return;
+      }
+      onChange("");
+      toast.success("Logo removed");
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-2 sm:col-span-2">
+      <span className="text-[11px] font-medium text-[var(--hos-ink-3)]">Hotel logo</span>
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
+        {src && !broken ? (
+          <img
+            src={src}
+            alt={`${hotelName} logo`}
+            onError={() => setBroken(true)}
+            className="size-16 shrink-0 rounded-xl border border-[var(--hos-line)] bg-white object-contain p-1"
+          />
+        ) : (
+          <span
+            aria-hidden
+            className="inline-flex size-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-[var(--hos-line)] bg-[#0f3d2e] text-lg font-extrabold tracking-wide text-[#e8b86d]"
+          >
+            {logoInitials(hotelName)}
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="m-0 text-[12px] text-[var(--hos-ink)]">
+            {src && !broken ? "Logo on bills, rate sheets and WhatsApp previews" : "No logo yet — initials are shown instead"}
+          </p>
+          <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">PNG, JPEG or WebP · square works best · under 1 MB</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => pick(e.target.files?.[0])}
+          />
+          <Button size="sm" disabled={pending} onClick={() => fileRef.current?.click()}>
+            {pending ? "Saving…" : src ? "Replace" : "Upload logo"}
+          </Button>
+          {logoUrl.startsWith("/v1/brand/logo/") ? (
+            <Button size="sm" variant="secondary" disabled={pending} onClick={remove}>
+              Remove
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {showLink ? (
+        <FieldInput
+          label="Or logo image link (https://…) — saves with the profile"
+          value={logoUrl.startsWith("/v1/") ? "" : logoUrl}
+          onChange={(e) => {
+            setBroken(false);
+            onChange(e.target.value);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="w-fit text-[11px] text-[var(--hos-ink-3)] underline underline-offset-2"
+          onClick={() => setShowLink(true)}
+        >
+          Use an image link instead
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function SettingsPage() {
   const reduce = useReducedMotion();
@@ -206,11 +320,10 @@ export function SettingsPage() {
             value={s.email}
             onChange={(e) => s.updateProfile({ email: e.target.value })}
           />
-          <FieldInput
-            className="sm:col-span-2"
-            label="Logo image link (https://…)"
-            value={s.logoUrl}
-            onChange={(e) => s.updateProfile({ logoUrl: e.target.value })}
+          <PropertyLogoField
+            hotelName={s.hotelName}
+            logoUrl={s.logoUrl}
+            onChange={(logoUrl) => s.updateProfile({ logoUrl })}
           />
           <FieldInput
             className="sm:col-span-2"

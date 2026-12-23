@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button, GlassPanel } from "@hos-v2/ui";
 import {
@@ -8,15 +8,13 @@ import {
   type Season,
 } from "../lib/commercial-store";
 import { formatAgentPickerLabel, properAgentDirectory } from "@hos-v2/domain";
-import { getPropertyBrand } from "../lib/property-brand";
 import {
-  absoluteShareUrl,
   composeRateSheetPack,
-  issueMouChallenge,
-  mintRateShareToken,
   publicB2bCardIds,
   type RateShareAudience,
 } from "../lib/rate-sheet-share";
+import { createRateShareLink } from "../lib/rate-share-remote";
+import { newIdempotencyKey } from "../lib/api";
 import { useRoomPhotosForRates } from "../lib/room-photo-store";
 import { RateSheetPrintView } from "./RateSheetPrintView";
 
@@ -52,8 +50,11 @@ export function RateSheetShareModal({
   );
   const [agentId, setAgentId] = useState(initialAgentId ?? agents[0]?.id ?? "");
   const [link, setLink] = useState("");
+  const [linkExpires, setLinkExpires] = useState("");
   const [mouCodeHint, setMouCodeHint] = useState("");
   const [pending, startTransition] = useTransition();
+  /** Same key while the request is retried; a new sheet choice gets a new link. */
+  const mintKeyRef = useRef(newIdempotencyKey());
 
   useEffect(() => {
     if (!open) return;
@@ -62,6 +63,13 @@ export function RateSheetShareModal({
     setLink("");
     setMouCodeHint("");
   }, [open, initialAudience, initialAgentId, agents]);
+
+  useEffect(() => {
+    mintKeyRef.current = newIdempotencyKey();
+    setLink("");
+    setLinkExpires("");
+    setMouCodeHint("");
+  }, [audience, agentId, selectedIds, season, mealPlan]);
 
   const mouAgents = properAgentDirectory(agents.filter((a) => a.active));
   const selectedAgent = mouAgents.find((a) => a.id === agentId) ?? mouAgents[0];
@@ -110,39 +118,32 @@ export function RateSheetShareModal({
       toast.error("Pick an MoU agent");
       return;
     }
-    startTransition(() => {
-      void (async () => {
-        try {
-          const brand = getPropertyBrand();
-          const token = await mintRateShareToken({
-            audience,
-            cardIds: resolvedCardIds,
-            season,
-            mealPlan,
-            propertyId: brand.propertyId,
-            agentId: audience === "mou" ? selectedAgent?.id : undefined,
-            title:
-              audience === "mou"
-                ? `${brand.name} · MoU rates · ${selectedAgent?.name}`
-                : `${brand.name} · Rate sheet · ${season.toUpperCase()} ${mealPlan}`,
-          });
-          const url = absoluteShareUrl(token);
-          setLink(url);
-          if (audience === "mou" && selectedAgent) {
-            const challenge = issueMouChallenge(token, selectedAgent);
-            setMouCodeHint(challenge.code);
-            toast.success("MoU link minted", {
-              description: `One-time code: ${challenge.code} (desk only · TTL 15m)`,
-            });
-          } else {
-            setMouCodeHint("");
-            toast.success("Share link ready");
-          }
-        } catch (err) {
-          console.error("[rate-share] mint failed", err);
-          toast.error("Could not mint share link");
-        }
-      })();
+    startTransition(async () => {
+      const res = await createRateShareLink({
+        audience,
+        season,
+        mealPlan,
+        agentId: audience === "mou" ? selectedAgent?.id : null,
+        pack: previewPack,
+        idempotencyKey: mintKeyRef.current,
+      });
+      if (!res.ok) {
+        toast.error("Share link not created", { description: res.error });
+        return;
+      }
+      setLink(res.link.url);
+      setLinkExpires(res.link.expiresAt);
+      if (audience === "mou") {
+        if (res.link.mouCode) setMouCodeHint(res.link.mouCode);
+        toast.success("MoU link ready", {
+          description: res.link.mouCode
+            ? `Send the code ${res.link.mouCode} separately · valid 15 min`
+            : "Link already created — use the code shown earlier",
+        });
+      } else {
+        setMouCodeHint("");
+        toast.success("Share link ready");
+      }
     });
   };
 
@@ -340,9 +341,21 @@ export function RateSheetShareModal({
 
         {link ? (
           <div className="mt-3 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
-            <div className="break-all font-mono text-[11px] text-[var(--hos-ink-2)]">
+            <div className="break-all font-mono text-[12px] font-semibold text-[var(--hos-ink)]">
               {link}
             </div>
+            {linkExpires ? (
+              <p className="m-0 mt-1 text-[11px] text-[var(--hos-ink-3)]">
+                Valid until{" "}
+                {new Date(linkExpires).toLocaleString("en-GB", {
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}{" "}
+                · rates frozen as shown below
+              </p>
+            ) : null}
             {mouCodeHint ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <p className="m-0 text-[12px] font-semibold text-[var(--hos-primary)]">

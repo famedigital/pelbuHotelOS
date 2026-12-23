@@ -173,6 +173,7 @@ let sessionExpiryHandled = false;
 function noteUnauthorized(status: number, path: string): void {
   if (status !== 401 || path.startsWith("/v1/auth/") || sessionExpiryHandled) return;
   try {
+    if (/^\/(rates\/s|rates\/share|r|t|trip-share)\//.test(window.location.pathname)) return;
     if (!sessionStorage.getItem("hos.v2.desk.token")) return;
     sessionExpiryHandled = true;
     console.warn("[api] staff session rejected (401) — returning to PIN gateway", { path });

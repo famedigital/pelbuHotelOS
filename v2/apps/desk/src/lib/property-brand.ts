@@ -1,5 +1,6 @@
 import type { RoomTypeCode } from "./commercial-store";
 import { rateSheetPhotoUrls, useRoomPhotoStore } from "./room-photo-store";
+import { resolveLogoSrc } from "./rate-share-remote";
 import { useSettingsStore } from "./settings-store";
 
 /** Property identity for rate sheets / print — always the signed-in hotel's server profile. */
@@ -46,7 +47,7 @@ export function getPropertyBrand(): PropertyBrand {
     phone: s.phone,
     email: s.email,
     website: "",
-    logoUrl: s.logoUrl,
+    logoUrl: resolveLogoSrc(s.logoUrl),
     locality: s.dzongkhag,
   };
   return { ...base, ...override, propertyId, addressLines: [...(override.addressLines ?? base.addressLines)] };

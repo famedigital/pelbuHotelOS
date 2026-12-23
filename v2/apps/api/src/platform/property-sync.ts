@@ -8,6 +8,9 @@ import { getDb, queryParams, type TxQueryFn } from "@hos-v2/db";
 import { z } from "zod";
 import { store, type RoomRow, type RoomTypeRow } from "./memory-store.js";
 
+/** Same-origin path of a logo uploaded through POST /v1/brand/logo. */
+export const UPLOADED_LOGO_PATH = /^\/v1\/brand\/logo\/[0-9a-f-]{36}(\?v=[0-9a-f]{8})?$/;
+
 export const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
 
 const optText = (max: number) => z.string().trim().max(max);
@@ -20,7 +23,11 @@ export const propertyProfilePatchSchema = z
     address: optText(300),
     phone: optText(64),
     email: z.union([z.literal(""), z.string().trim().email().max(160)]),
-    logoUrl: z.union([z.literal(""), z.string().trim().url().max(500)]),
+    logoUrl: z.union([
+      z.literal(""),
+      z.string().trim().url().max(500),
+      z.string().regex(UPLOADED_LOGO_PATH, "Logo must be an https:// link or an uploaded logo"),
+    ]),
     invoiceFooter: optText(500),
     bankName: optText(120),
     bankAccount: optText(64),

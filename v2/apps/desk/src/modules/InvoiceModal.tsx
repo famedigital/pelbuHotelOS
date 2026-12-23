@@ -26,6 +26,7 @@ import {
 } from "../lib/front-office-store";
 import { useExtrasStore } from "../lib/extras-store";
 import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
+import { resolveLogoSrc } from "../lib/rate-share-remote";
 import {
   displayHotelDocNo,
   peekNextFolioNo,
@@ -620,7 +621,7 @@ export function InvoiceModal({
                 <header className="flex items-start justify-between gap-3 border-b-2 border-[#1a1410] pb-2">
                   <div className="flex min-w-0 items-start gap-2.5">
                     {logoUrl ? (
-                      <img src={logoUrl} alt="" className="size-12 shrink-0 object-contain" />
+                      <img src={resolveLogoSrc(logoUrl)} alt="" className="size-12 shrink-0 object-contain" />
                     ) : null}
                     <div className="min-w-0">
                     <p className="text-[20px] leading-tight font-bold tracking-wide text-[#1a1410]">
