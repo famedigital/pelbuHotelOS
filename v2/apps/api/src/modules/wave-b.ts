@@ -6,7 +6,7 @@ import {
   nightsBetween,
 } from "@hos-v2/domain";
 import {
-  advanceBusinessDatePersist,
+  closeBusinessDayPersist,
   assignRoomsPersist,
   blockRoomPersist,
   changeBookingDatesPersist,
@@ -1688,6 +1688,11 @@ registerCommand("groups.rename", async (raw, ctx) => {
   return { ok: true, data: { groupId: input.groupId, name: input.name } };
 });
 
+const uuidSchema = z.string().uuid();
+function isUuid(v: string | undefined): v is string {
+  return uuidSchema.safeParse(v).success;
+}
+
 registerCommand("night_audit.run", async (raw, ctx) => {
   const input = z
     .object({
@@ -1756,6 +1761,7 @@ registerCommand("night_audit.run", async (raw, ctx) => {
           netAmount: line.netAmount ?? 0,
           kind: "room",
           stream,
+          serviceDate: businessDate,
           idempotencyKey: nightAuditRoomIdempotencyKey(line.id, businessDate),
         },
         ctx,
@@ -1771,14 +1777,36 @@ registerCommand("night_audit.run", async (raw, ctx) => {
       b.status === "held" &&
       b.checkIn <= businessDate,
   );
-  for (const h of holds) h.status = "expired";
-
   const noShows = store.bookings.filter(
     (b) =>
       b.propertyId === input.propertyId &&
       b.status === "confirmed" &&
       b.checkIn <= businessDate,
   );
+
+  const dbStatus = getDb();
+  if (dbStatus) {
+    const transitions = [
+      ...holds.map((b) => ({ id: b.id, status: "expired" })),
+      ...noShows.map((b) => ({ id: b.id, status: "no_show" })),
+    ];
+    for (const t of transitions) {
+      const persisted = await updateBookingStatusPersist(dbStatus, {
+        propertyId: input.propertyId,
+        bookingId: t.id,
+        status: t.status,
+      });
+      if (!persisted.ok) {
+        return {
+          ok: false,
+          code: "PERSIST",
+          error: `${persisted.error}: could not mark booking ${t.status === "no_show" ? "no-show" : "expired"}; day not closed`,
+        };
+      }
+    }
+  }
+
+  for (const h of holds) h.status = "expired";
   for (const n of noShows) {
     n.status = "no_show";
     ctx.emit({
@@ -1791,27 +1819,36 @@ registerCommand("night_audit.run", async (raw, ctx) => {
 
   const [y, m, d] = businessDate.split("-").map(Number);
   const next = new Date(Date.UTC(y!, (m ?? 1) - 1, (d ?? 1) + 1));
-  const nextDate = next.toISOString().slice(0, 10);
-  prop.currentBusinessDate = nextDate;
+  let nextDate = next.toISOString().slice(0, 10);
+  let snapshotId: string | null = null;
 
+  const dbAudit = getDb();
+  if (dbAudit) {
+    const closed = await closeBusinessDayPersist(dbAudit, {
+      propertyId: input.propertyId,
+      businessDate,
+      actorStaffId: isUuid(ctx.actor.staffId) ? ctx.actor.staffId : null,
+    });
+    if (!closed.ok) {
+      if (closed.error === "BUSINESS_DATE_MISMATCH") {
+        return {
+          ok: false,
+          code: "STATE",
+          error: `Business date out of sync: desk shows ${businessDate}, database is on ${closed.currentBusinessDate ?? "unknown"}. Refresh the desk and run night audit again.`,
+        };
+      }
+      return { ok: false, error: closed.error, code: "PERSIST" };
+    }
+    nextDate = closed.nextDate;
+    snapshotId = closed.snapshotId;
+  }
+
+  prop.currentBusinessDate = nextDate;
   store.auditRuns.push({
     propertyId: input.propertyId,
     businessDate,
     status: "completed",
   });
-
-  const dbAudit = getDb();
-  if (dbAudit) {
-    const persisted = await advanceBusinessDatePersist(dbAudit, {
-      propertyId: input.propertyId,
-      nextDate,
-    });
-    if (!persisted.ok) {
-      prop.currentBusinessDate = businessDate;
-      store.auditRuns.pop();
-      return { ok: false, error: persisted.error, code: "PERSIST" };
-    }
-  }
 
   ctx.emit({
     type: "audit.room_night_posted",
@@ -1828,7 +1865,14 @@ registerCommand("night_audit.run", async (raw, ctx) => {
   ctx.audit({
     action: "night_audit.run",
     entityType: "business_date",
-    after: { businessDate, nextDate, posted, noShows: noShows.length, expired: holds.length },
+    after: {
+      businessDate,
+      nextDate,
+      posted,
+      noShows: noShows.length,
+      expired: holds.length,
+      snapshotId,
+    },
   });
 
   return {
@@ -1839,6 +1883,7 @@ registerCommand("night_audit.run", async (raw, ctx) => {
       postedNights: posted,
       noShows: noShows.length,
       expiredHolds: holds.length,
+      snapshotId,
       status: "closed",
       /* RRCO boundary: night audit never issues INV or flips paid. */
       issuedFiscalDocs: 0,

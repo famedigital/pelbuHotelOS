@@ -32,7 +32,8 @@ export {
   type PersistedAdvance,
 } from "./ops-persist.js";
 export {
-  advanceBusinessDatePersist,
+  closeBusinessDayPersist,
+  type CloseBusinessDayResult,
   assignRoomsPersist,
   blockRoomPersist,
   changeBookingDatesPersist,

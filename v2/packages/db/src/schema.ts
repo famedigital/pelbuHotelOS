@@ -689,8 +689,29 @@ export const folioLines = v2.table("folio_lines", {
   gstAmount: numeric("gst_amount", { precision: 14, scale: 2 }).notNull().default("0"),
   totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).notNull(),
   idempotencyKey: uuid("idempotency_key").notNull(),
+  /* Filled by the folio_lines_stamp_dates trigger when omitted. */
+  businessDate: date("business_date"),
+  serviceDate: date("service_date"),
+  dateSource: text("date_source").notNull().default("posted"),
+  postedByStaffId: uuid("posted_by_staff_id"),
   createdAt: ts("created_at"),
 });
+
+export const dayCloseSnapshots = v2.table(
+  "day_close_snapshots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    businessDate: date("business_date").notNull(),
+    payload: jsonb("payload").notNull(),
+    rowHash: text("row_hash").notNull(),
+    closedByStaffId: uuid("closed_by_staff_id"),
+    closedAt: ts("closed_at"),
+  },
+  (t) => [uniqueIndex("day_close_snapshots_property_id_business_date_key").on(t.propertyId, t.businessDate)],
+);
 
 export const payments = v2.table("payments", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -708,6 +729,9 @@ export const payments = v2.table("payments", {
   externalRef: text("external_ref"),
   receiptDocNo: text("receipt_doc_no"),
   idempotencyKey: uuid("idempotency_key").notNull(),
+  businessDate: date("business_date"),
+  dateSource: text("date_source").notNull().default("posted"),
+  postedByStaffId: uuid("posted_by_staff_id"),
   createdAt: ts("created_at"),
 });
 

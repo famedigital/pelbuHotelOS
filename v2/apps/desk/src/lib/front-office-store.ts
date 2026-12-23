@@ -3063,6 +3063,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           netAmount: fresh.nightlyNet,
           kind: "room",
           stream: extStream,
+          serviceDate: d,
           idempotencyKey: folioNightIdempotencyKey(
             bookingId,
             "room",
@@ -3090,6 +3091,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
             netAmount: mealNet,
             kind: "fb",
             stream: extStream,
+            serviceDate: d,
             idempotencyKey: folioNightIdempotencyKey(
               bookingId,
               "fb",
@@ -3455,6 +3457,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         netAmount: pl.netAmount,
         kind: pl.kind,
         stream: pl.stream,
+        serviceDate: d,
         idempotencyKey: folioNightIdempotencyKey(
           bookingKey,
           kindKey,

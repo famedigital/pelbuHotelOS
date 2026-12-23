@@ -302,6 +302,8 @@ export async function syncPostChargeRemote(input: {
   netAmount: number;
   kind: string;
   stream?: "master" | "personal";
+  /** Stay night (YYYY-MM-DD) for revenue and occupancy reports. */
+  serviceDate?: string;
   idempotencyKey?: string;
 }): Promise<{ ok: true; data: FinanceChargeAck } | { ok: false; error: string }> {
   if (!isApiUuid(input.folioId)) {
@@ -313,6 +315,7 @@ export async function syncPostChargeRemote(input: {
     netAmount: input.netAmount,
     kind: input.kind,
     stream: input.stream,
+    serviceDate: input.serviceDate,
     idempotencyKey: input.idempotencyKey ?? newIdempotencyKey(),
   });
   if (!res.ok) return { ok: false, error: res.error };

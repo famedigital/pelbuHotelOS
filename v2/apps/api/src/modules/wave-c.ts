@@ -83,8 +83,15 @@ const postChargeSchema = z.object({
   netAmount: z.number(),
   kind: z.string().default("charge"),
   stream: z.enum(["master", "personal"]).optional(),
+  /** Stay night the charge belongs to (revenue/occupancy reports). */
+  serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   idempotencyKey: idempotencyKeySchema,
 });
+
+const staffUuidSchema = z.string().uuid();
+function actorStaffUuid(staffId: string | undefined): string | null {
+  return staffUuidSchema.safeParse(staffId).success ? (staffId as string) : null;
+}
 
 registerCommand("finance.postCharge", async (raw, ctx) => {
   const input = postChargeSchema.parse(raw);
@@ -192,6 +199,8 @@ registerCommand("finance.postCharge", async (raw, ctx) => {
       gstAmount: line.gstAmount,
       totalAmount: line.totalAmount,
       idempotencyKey: input.idempotencyKey,
+      serviceDate: input.serviceDate ?? null,
+      postedByStaffId: actorStaffUuid(ctx.actor.staffId),
     });
     if (!persisted.ok) {
       folio.balance = Math.round((folio.balance - line.totalAmount) * 100) / 100;
@@ -270,6 +279,7 @@ registerCommand("finance.postPayment", async (raw, ctx) => {
       method: input.method,
       amount,
       idempotencyKey: input.idempotencyKey,
+      postedByStaffId: actorStaffUuid(ctx.actor.staffId),
     });
     if (!persisted.ok) {
       folio.balance = Math.round((folio.balance + amount) * 100) / 100;
@@ -405,6 +415,7 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
       gstAmount: reversed.gstAmount,
       totalAmount: delta,
       idempotencyKey: input.idempotencyKey,
+      postedByStaffId: actorStaffUuid(ctx.actor.staffId),
     });
     if (!persisted.ok) {
       store.folioLines = store.folioLines.filter((l) => l.id !== reversalId);

@@ -550,6 +550,9 @@ export async function postChargePersist(
     gstAmount: number;
     totalAmount: number;
     idempotencyKey: string;
+    /** Stay night the charge belongs to; trigger falls back to a date in the description, then the business date. */
+    serviceDate?: string | null;
+    postedByStaffId?: string | null;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -570,6 +573,8 @@ export async function postChargePersist(
         gstAmount: money(input.gstAmount),
         totalAmount: money(input.totalAmount),
         idempotencyKey: input.idempotencyKey,
+        serviceDate: input.serviceDate ?? null,
+        postedByStaffId: input.postedByStaffId ?? null,
       });
     });
     return { ok: true };
@@ -597,6 +602,7 @@ export async function postPaymentPersist(
     method: string;
     amount: number;
     idempotencyKey: string;
+    postedByStaffId?: string | null;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -613,6 +619,7 @@ export async function postPaymentPersist(
         method: input.method,
         amount: money(input.amount),
         idempotencyKey: input.idempotencyKey,
+        postedByStaffId: input.postedByStaffId ?? null,
       });
       await tx.insert(folioLines).values({
         id: input.paymentId,
@@ -625,6 +632,7 @@ export async function postPaymentPersist(
         gstAmount: money(0),
         totalAmount: money(-input.amount),
         idempotencyKey: input.idempotencyKey,
+        postedByStaffId: input.postedByStaffId ?? null,
       });
     });
     return { ok: true };
@@ -649,24 +657,75 @@ export async function postPaymentPersist(
   }
 }
 
-export async function advanceBusinessDatePersist(
+export type CloseBusinessDayResult =
+  | { ok: true; alreadyClosed: boolean; nextDate: string; snapshotId: string | null }
+  | { ok: false; error: string; currentBusinessDate?: string };
+
+type CloseDayRow =
+  | { ok: true; alreadyClosed?: boolean; nextDate: string; snapshotId?: string }
+  | { ok: false; code: string; currentBusinessDate?: string };
+
+function parseCloseDayRow(raw: unknown): CloseDayRow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const optStr = (v: unknown) => (typeof v === "string" ? v : undefined);
+  if (r.ok === true && typeof r.nextDate === "string") {
+    return {
+      ok: true,
+      alreadyClosed: r.alreadyClosed === true,
+      nextDate: r.nextDate,
+      snapshotId: optStr(r.snapshotId),
+    };
+  }
+  if (r.ok === false && typeof r.code === "string") {
+    return { ok: false, code: r.code, currentBusinessDate: optStr(r.currentBusinessDate) };
+  }
+  return null;
+}
+
+/**
+ * Freeze the day's figures into v2.day_close_snapshots and roll the business date,
+ * in one transaction under a property row lock (v2.close_business_day).
+ */
+export async function closeBusinessDayPersist(
   db: Db,
-  input: { propertyId: string; nextDate: string },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  input: { propertyId: string; businessDate: string; actorStaffId: string | null },
+): Promise<CloseBusinessDayResult> {
   try {
     await ensureProperty(db, input.propertyId);
-    await db
-      .update(properties)
-      .set({
-        currentBusinessDate: input.nextDate,
-        version: sql`${properties.version} + 1`,
-      })
-      .where(eq(properties.id, input.propertyId));
-    return { ok: true };
+    const rows = await db.execute(sql`
+      select v2.close_business_day(
+        ${input.propertyId}::uuid,
+        ${input.businessDate}::date,
+        ${input.actorStaffId}::uuid
+      ) as result`);
+    const r = parseCloseDayRow(rows[0]?.result);
+    if (!r) {
+      console.error("[fo-persist] closeBusinessDayPersist unexpected result", {
+        propertyId: input.propertyId,
+      });
+      return { ok: false, error: "FO_DAY_CLOSE_RESULT_INVALID" };
+    }
+    if (!r.ok) {
+      return {
+        ok: false,
+        error: r.code === "DATE_MISMATCH" ? "BUSINESS_DATE_MISMATCH" : `FO_DAY_CLOSE_${r.code}`,
+        currentBusinessDate: r.currentBusinessDate,
+      };
+    }
+    return {
+      ok: true,
+      alreadyClosed: r.alreadyClosed ?? false,
+      nextDate: r.nextDate,
+      snapshotId: r.snapshotId ?? null,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error("[fo-persist] advanceBusinessDatePersist failed", { err: msg });
-    return { ok: false, error: "FO_AUDIT_DATE_PERSIST_FAILED" };
+    console.error("[fo-persist] closeBusinessDayPersist failed", {
+      propertyId: input.propertyId,
+      err: msg,
+    });
+    return { ok: false, error: "FO_DAY_CLOSE_PERSIST_FAILED" };
   }
 }
 
@@ -888,20 +947,32 @@ export async function voidLineWithReversalPersist(
     gstAmount: number;
     totalAmount: number;
     idempotencyKey: string;
+    postedByStaffId?: string | null;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await db.insert(folioLines).values({
-      id: input.reversalId,
-      propertyId: input.propertyId,
-      folioId: input.folioId,
-      kind: "adjustment",
-      description: input.description,
-      netAmount: money(input.netAmount),
-      scAmount: money(input.scAmount),
-      gstAmount: money(input.gstAmount),
-      totalAmount: money(input.totalAmount),
-      idempotencyKey: input.idempotencyKey,
+    await db.transaction(async (tx) => {
+      const original = await tx
+        .select({ serviceDate: folioLines.serviceDate })
+        .from(folioLines)
+        .where(
+          and(eq(folioLines.id, input.originalLineId), eq(folioLines.propertyId, input.propertyId)),
+        )
+        .for("update");
+      await tx.insert(folioLines).values({
+        id: input.reversalId,
+        propertyId: input.propertyId,
+        folioId: input.folioId,
+        kind: "adjustment",
+        description: input.description,
+        netAmount: money(input.netAmount),
+        scAmount: money(input.scAmount),
+        gstAmount: money(input.gstAmount),
+        totalAmount: money(input.totalAmount),
+        idempotencyKey: input.idempotencyKey,
+        serviceDate: original[0]?.serviceDate ?? null,
+        postedByStaffId: input.postedByStaffId ?? null,
+      });
     });
     return { ok: true };
   } catch (err) {
