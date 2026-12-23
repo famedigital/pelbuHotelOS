@@ -858,6 +858,36 @@ export async function syncUpdateBookingLineRemote(input: {
   return { ok: true };
 }
 
+/** Change a booking line's room category (pre-check-in); category must already exist at this hotel. */
+export async function syncChangeRoomTypeRemote(input: {
+  bookingId: string;
+  lineId: string;
+  typeCode: string;
+}): Promise<{ ok: true; roomTypeId: string } | { ok: false; error: string }> {
+  if (!isApiUuid(input.bookingId) || !isApiUuid(input.lineId)) {
+    return { ok: false, error: "BOOKING_LINE_IDS_REQUIRED" };
+  }
+  let roomTypeId = apiRoomTypeIdForCode(input.typeCode);
+  if (!roomTypeId) {
+    try {
+      await refreshInventoryIds();
+    } catch (err) {
+      console.error("[fo-remote] change room type snapshot failed", err);
+      return { ok: false, error: "Could not load room categories — check connection" };
+    }
+    roomTypeId = apiRoomTypeIdForCode(input.typeCode);
+  }
+  if (!roomTypeId) return { ok: false, error: `Category ${input.typeCode} is not set up at this hotel` };
+  const res = await runCommand("reservations.updateBookingLine", {
+    bookingId: input.bookingId,
+    lineId: input.lineId,
+    roomTypeId,
+    idempotencyKey: commandIdempotencyKey("booking-line-type", input.lineId, roomTypeId),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, roomTypeId };
+}
+
 export async function syncHkStatusRemote(input: {
   deskRoomId: string;
   status: HkStatus;

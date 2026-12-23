@@ -163,6 +163,28 @@ async function fetchWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
+export const SESSION_EXPIRED_FLAG = "hos.v2.sessionExpired";
+let sessionExpiryHandled = false;
+
+/**
+ * Staff PIN token expired or was revoked: every later call would 401 too, so drop the staff
+ * session once and send the desk back to the PIN gateway instead of painting raw JSON errors.
+ */
+function noteUnauthorized(status: number, path: string): void {
+  if (status !== 401 || path.startsWith("/v1/auth/") || sessionExpiryHandled) return;
+  try {
+    if (!sessionStorage.getItem("hos.v2.desk.token")) return;
+    sessionExpiryHandled = true;
+    console.warn("[api] staff session rejected (401) — returning to PIN gateway", { path });
+    sessionStorage.removeItem("hos.v2.desk.token");
+    sessionStorage.removeItem("hos.v2.desk.staff");
+    sessionStorage.setItem(SESSION_EXPIRED_FLAG, "1");
+    window.location.assign("/");
+  } catch (err) {
+    console.error("[api] session expiry redirect failed", err);
+  }
+}
+
 /** Coalesced GET — identical in-flight paths share one network round-trip. */
 export async function apiGet<T>(
   path: string,
@@ -195,6 +217,7 @@ export async function apiGet<T>(
         { retries: opts?.retries ?? 2 },
       );
       if (!res.ok) {
+        noteUnauthorized(res.status, path);
         const text = await res.text();
         throw new Error(text || `GET ${path} failed (${res.status})`);
       }
@@ -237,6 +260,7 @@ export async function runCommandRaw<T>(
       },
       { retries: 1, timeoutMs: 15_000 },
     );
+    noteUnauthorized(res.status, "/v1/command");
     const body = (await res.json()) as { ok: boolean; data?: T; error?: string };
     if (!body.ok) return { ok: false, error: body.error ?? `Command ${command} failed` };
     return { ok: true, data: body.data as T };

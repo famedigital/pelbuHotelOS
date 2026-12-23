@@ -14,6 +14,8 @@ import {
   formatNu,
   folioBalance,
   folioTotals,
+  stayQuotedTotal,
+  stayShowsQuote,
   useFrontOfficeStore,
   type BookingStatus,
   type Stay,
@@ -133,9 +135,23 @@ function addDaysIso(base: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Pre-arrival value — folio only fills at check-in. Nu 0 means no rate was set. */
+function QuotedNu({ amount }: { amount: number }) {
+  if (amount <= 0) {
+    return <span className="text-[var(--hos-ruby)]">No rate set</span>;
+  }
+  return (
+    <span className="text-[var(--hos-ink)]" title="Booked value · posts to folio at check-in">
+      {formatNu(amount)}
+      <span className="ml-1 text-[10px] font-medium text-[var(--hos-ink-3)]">quoted</span>
+    </span>
+  );
+}
+
 export function ReservationsPage() {
   const navigate = useNavigate();
   const stays = useFrontOfficeStore((s) => s.stays);
+  const rooms = useFrontOfficeStore((s) => s.rooms);
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
@@ -872,7 +888,11 @@ export function ReservationsPage() {
                                 bal > 0 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
                               }`}
                             >
-                              Due {formatNu(bal)}
+                              {stayShowsQuote(s) ? (
+                                <QuotedNu amount={stayQuotedTotal(rooms, s)} />
+                              ) : (
+                                <>Due {formatNu(bal)}</>
+                              )}
                             </span>
                           </div>
                           <PaidUnpaidBar paid={paid} unpaid={bal} showLabels={false} />
@@ -1013,13 +1033,19 @@ export function ReservationsPage() {
                             ) : null}
                           </td>
                           <td className="px-3 py-2.5 text-right tabular-nums">
-                            <div
-                              className={`font-semibold ${
-                                bal > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"
-                              }`}
-                            >
-                              {formatNu(bal)}
-                            </div>
+                            {stayShowsQuote(s) ? (
+                              <div className="font-semibold">
+                                <QuotedNu amount={stayQuotedTotal(rooms, s)} />
+                              </div>
+                            ) : (
+                              <div
+                                className={`font-semibold ${
+                                  bal > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"
+                                }`}
+                              >
+                                {formatNu(bal)}
+                              </div>
+                            )}
                             {paid > 0.5 ? (
                               <div className="text-[11px] text-[var(--hos-ink-3)]">
                                 paid {formatNu(paid)}

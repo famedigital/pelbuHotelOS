@@ -3,16 +3,7 @@ import { FileText, Search, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  GlassPanel,
-  GlassTiltCard,
-  KpiCard,
-  ModuleFrame,
-  StatusLegend,
-} from "@hos-v2/ui";
+import { Badge, Button, EmptyState, GlassPanel, ModuleFrame } from "@hos-v2/ui";
 import {
   rateCardById,
   useCommercialStore,
@@ -291,58 +282,80 @@ export function AgentsPage() {
   };
 
   const chip = (active: boolean) =>
-    `rounded-full border px-3 py-1.5 text-[11px] font-bold ${
+    `rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors ${
       active
-        ? "border-[color-mix(in_srgb,var(--hos-primary)_45%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_12%,transparent)] text-[var(--hos-primary)]"
-        : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
+        ? "border-[color-mix(in_srgb,var(--hos-primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] text-[var(--hos-primary)]"
+        : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
     }`;
+
+  const filtersActive = query.trim() !== "" || filter !== "all" || sort !== "unpaid";
+  const directoryCount = partneredRows.length - bookedPool.length;
+  const viewUnpaid = directory.reduce((n, r) => n + r.arOutstanding, 0);
 
   const renderRow = (row: PartneredAgentRow) => {
     const booked = agentHasBookings(row);
     return (
-      <tr key={row.agentId} className="group hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]">
-        <td className="px-3 py-2.5">
+      <tr
+        key={row.agentId}
+        className="cursor-pointer transition-colors hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]"
+        onClick={() => openDossier(row.agentId)}
+      >
+        <td className="px-4 py-3">
           <button
             type="button"
             data-testid="agent-open-dossier"
-            className="flex flex-col text-left"
-            onClick={() => openDossier(row.agentId)}
+            className="flex flex-col gap-0.5 text-left"
+            onClick={(e) => {
+              e.stopPropagation();
+              openDossier(row.agentId);
+            }}
           >
-            <span className="font-semibold text-[var(--hos-ink)]">{row.name}</span>
-            <span className="flex items-center gap-1.5">
-              <Badge tone="teal">{row.code}</Badge>
-              {row.creditHold ? <Badge tone="danger">Hold</Badge> : null}
-              {!booked ? <Badge tone="muted">No bookings yet</Badge> : null}
+            <span className="text-[13px] font-medium text-[var(--hos-ink)]">{row.name}</span>
+            <span className="flex items-center gap-2 font-mono text-[11px] text-[var(--hos-ink-3)]">
+              {row.code}
+              {row.creditHold ? <Badge tone="danger">Credit hold</Badge> : null}
+              {!booked ? <span className="font-sans">No bookings yet</span> : null}
             </span>
           </button>
         </td>
         <td
-          className={`px-3 py-2.5 text-right font-mono font-semibold tabular-nums ${
-            row.arOutstanding > 0 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
+          className={`px-4 py-3 text-right font-mono text-[13px] font-medium tabular-nums ${
+            row.arOutstanding > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink-3)]"
           }`}
         >
           {formatNu(row.arOutstanding)}
         </td>
-        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ink-2)]">
+        <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-[var(--hos-ink-2)]">
           {formatNu(row.paidTotal)}
         </td>
-        <td className="px-3 py-2.5 min-w-[110px]">
-          <PaidUnpaidBar
-            paid={row.paidTotal}
-            unpaid={row.arOutstanding}
-            showLabels={false}
-          />
+        <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--hos-ink-2)]">
+          {row.staysInHouse || "—"}
         </td>
-        <td className="px-3 py-2.5 text-right tabular-nums">{row.staysInHouse}</td>
-        <td className="px-3 py-2.5 text-right tabular-nums">{row.staysArriving}</td>
-        <td className="px-3 py-2.5 text-right tabular-nums">{row.staysHeld}</td>
-        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hos-ink-2)]">
-          {row.aging90 > 0 ? formatNu(row.aging90) : "—"}
+        <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--hos-ink-2)]">
+          {row.staysArriving || "—"}
         </td>
-        <td className="px-3 py-2.5 text-right">
-          <Button size="sm" variant="secondary" onClick={() => openStatement(row.agentId)}>
-            <FileText className="size-3.5" aria-hidden />
-            Print
+        <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--hos-ink-2)]">
+          {row.staysHeld || "—"}
+        </td>
+        <td
+          className={`px-4 py-3 text-right font-mono tabular-nums ${
+            row.aging90 > 0.5 ? "text-[var(--hos-brass)]" : "text-[var(--hos-ink-3)]"
+          }`}
+        >
+          {row.aging90 > 0.5 ? formatNu(row.aging90) : "—"}
+        </td>
+        <td className="px-4 py-3 text-right">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Print statement for ${row.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              openStatement(row.agentId);
+            }}
+          >
+            <FileText className="size-4" aria-hidden />
+            Statement
           </Button>
         </td>
       </tr>
@@ -356,177 +369,161 @@ export function AgentsPage() {
       eyebrow="Reservation · B2B"
       actions={
         <>
-          <StatusLegend
-            dense
-            className="hidden lg:flex"
-            items={[
-              { id: "ok", label: "Settled", swatch: "var(--hos-emerald)" },
-              { id: "due", label: "Unpaid", swatch: "var(--hos-ruby)" },
-              { id: "over", label: "Overdue", swatch: "var(--hos-brass)" },
-            ]}
-          />
           <Button size="sm" onClick={() => setAddOpen(true)} data-testid="agents-add-open">
             <UserPlus className="size-4" aria-hidden />
             Add agent
           </Button>
-          <Button size="sm" variant="secondary" onClick={exportCsv}>
+          <Button size="sm" variant="ghost" onClick={exportCsv}>
             Export CSV
           </Button>
-          <Button size="sm" variant="secondary" onClick={printList}>
+          <Button size="sm" variant="ghost" onClick={printList}>
             Print list
-          </Button>
-          <Button size="sm" variant="ghost" asChild>
-            <Link to="/reservations">Reservations</Link>
-          </Button>
-          <Button size="sm" variant="ghost" asChild>
-            <Link to="/finance">Finance</Link>
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <KpiCard
-            label="Agents with bookings"
-            value={bookedPool.length}
-            delta={`${partneredRows.length - bookedPool.length} in directory`}
-          />
-          <KpiCard label="Unpaid total" value={formatNu(kpiUnpaid)} delta="Open AR" />
-          <KpiCard
-            label="Overdue"
-            value={formatNu(kpiOverdue)}
-            delta={kpiOverdue > 0 ? "90d+ bucket" : "Clear"}
-          />
-        </div>
-
-        <GlassPanel className="p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <strong className="text-[10px] font-bold uppercase tracking-wider text-[var(--hos-ink-3)]">
-              Needs follow-up
-            </strong>
-            <button
-              type="button"
-              className="text-[11px] font-bold text-[var(--hos-primary)]"
-              onClick={() => {
-                setSegment("with_bookings");
-                setFilter("unpaid");
-              }}
+        <section
+          aria-label="Agent ledger summary"
+          className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] sm:grid-cols-3 sm:divide-x sm:divide-[var(--hos-line)]"
+        >
+          <button
+            type="button"
+            className="flex flex-col gap-1 px-5 py-4 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--hos-ruby)_4%,transparent)]"
+            onClick={() => {
+              setSegment("with_bookings");
+              setFilter("unpaid");
+            }}
+          >
+            <span className="text-[12px] text-[var(--hos-ink-3)]">Unpaid by agents</span>
+            <span
+              className={`font-mono text-[24px] font-medium tabular-nums ${
+                kpiUnpaid > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
+              }`}
             >
-              Show unpaid
-            </button>
+              {formatNu(kpiUnpaid)}
+            </span>
+            <span className="text-[12px] text-[var(--hos-ink-3)]">
+              {followUps.length > 0
+                ? `${followUps.length} agent${followUps.length === 1 ? "" : "s"} to follow up`
+                : "Nothing to chase"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="flex flex-col gap-1 border-t border-[var(--hos-line)] px-5 py-4 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--hos-brass)_6%,transparent)] sm:border-t-0"
+            onClick={() => {
+              setSegment("with_bookings");
+              setFilter("overdue");
+            }}
+          >
+            <span className="text-[12px] text-[var(--hos-ink-3)]">Overdue 90+ days</span>
+            <span
+              className={`font-mono text-[24px] font-medium tabular-nums ${
+                kpiOverdue > 0.5 ? "text-[var(--hos-brass)]" : "text-[var(--hos-ink)]"
+              }`}
+            >
+              {formatNu(kpiOverdue)}
+            </span>
+            <span className="text-[12px] text-[var(--hos-ink-3)]">
+              {kpiOverdue > 0.5 ? "Older than 90 days" : "Nothing overdue"}
+            </span>
+          </button>
+          <div className="flex flex-col gap-1 border-t border-[var(--hos-line)] px-5 py-4 sm:border-t-0">
+            <span className="text-[12px] text-[var(--hos-ink-3)]">Agents booking with us</span>
+            <span className="font-mono text-[24px] font-medium tabular-nums text-[var(--hos-ink)]">
+              {bookedPool.length}
+            </span>
+            <span className="text-[12px] text-[var(--hos-ink-3)]">
+              {directoryCount} more in directory
+            </span>
           </div>
-          {followUps.length === 0 ? (
-            <p className="m-0 text-xs text-[var(--hos-ink-3)]">
-              No unpaid agents with bookings — nice.
-            </p>
-          ) : (
-            <div className="flex gap-2 overflow-x-auto pb-0.5">
-              {followUps.map((r) => (
+        </section>
+
+        <GlassPanel className="flex flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Agent list"
+              className="inline-flex rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-1"
+            >
+              {(
+                [
+                  ["with_bookings", "With bookings", bookedPool.length],
+                  ["directory", "Directory", directoryCount],
+                ] as const
+              ).map(([id, label, count]) => (
                 <button
-                  key={r.agentId}
+                  key={id}
                   type="button"
-                  onClick={() => openDossier(r.agentId, "unpaid")}
-                  className="shrink-0 rounded-xl border border-[rgba(239,68,68,0.35)] bg-[rgba(239,68,68,0.06)] px-3 py-2 text-left"
+                  role="tab"
+                  aria-selected={segment === id}
+                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                    segment === id
+                      ? "bg-[var(--hos-surface)] text-[var(--hos-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                      : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
+                  }`}
+                  onClick={() => setSegment(id)}
                 >
-                  <div className="text-[11px] font-bold text-[var(--hos-ink)]">{r.name}</div>
-                  <div className="font-mono text-[10px] text-[var(--hos-ruby)]">
-                    Nu. {Math.round(r.arOutstanding).toLocaleString("en-BT")} unpaid
-                  </div>
+                  {label}
+                  <span className="ml-1.5 font-mono text-[11px] text-[var(--hos-ink-3)]">{count}</span>
                 </button>
               ))}
             </div>
-          )}
-        </GlassPanel>
-
-        <GlassTiltCard className="flex flex-col gap-3 p-3.5" glowColor="brand">
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={chip(segment === "with_bookings")}
-              onClick={() => setSegment("with_bookings")}
-            >
-              With bookings
-            </button>
-            <button
-              type="button"
-              className={chip(segment === "directory")}
-              onClick={() => setSegment("directory")}
-            >
-              Directory
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="hos-search-field min-w-[160px] flex-1">
-              <Search className="hos-search-icon" strokeWidth={1.75} aria-hidden />
+            <div className="hos-search-field min-w-[180px] flex-1">
+              <Search className="hos-search-icon" strokeWidth={1.5} aria-hidden />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search name or code…"
-                className="hos-search-input w-full rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2 text-xs outline-none focus:border-[var(--hos-primary)]"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") (e.target as HTMLInputElement).blur();
+                }}
+                placeholder="Search agent or code"
+                aria-label="Search agents"
+                className="hos-search-input w-full rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2 text-[13px] outline-none focus:border-[var(--hos-primary)]"
               />
             </div>
-            {(
-              [
-                ["all", "All"],
-                ["unpaid", "Unpaid"],
-                ["overdue", "Overdue"],
-                ["active", "Active"],
-                ["in_house", "In-house"],
-                ["arriving", "Arriving"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={chip(filter === id)}
-                onClick={() => setFilter(id)}
+            <label className="flex items-center gap-2 text-[12px] text-[var(--hos-ink-3)]">
+              Show
+              <select
+                value={filter}
+                onChange={(e) => setFilter(e.target.value as AgentListFilter)}
+                className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-[12px] font-medium text-[var(--hos-ink)]"
               >
-                {label}
-              </button>
-            ))}
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as AgentListSort)}
-              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-[11px] font-semibold"
-            >
-              <option value="unpaid">Sort: Unpaid</option>
-              <option value="name">Sort: Name</option>
-              <option value="paid">Sort: Paid</option>
-              <option value="in_house">Sort: In-house</option>
-              <option value="arriving">Sort: Arriving</option>
-              <option value="code">Sort: Code</option>
-            </select>
-            <label className="text-[10px] font-semibold uppercase text-[var(--hos-ink-3)]">
-              From
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="mt-1 block rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-              />
+                <option value="all">All</option>
+                <option value="unpaid">Unpaid</option>
+                <option value="overdue">Overdue</option>
+                <option value="active">Active</option>
+                <option value="in_house">In-house</option>
+                <option value="arriving">Arriving</option>
+              </select>
             </label>
-            <label className="text-[10px] font-semibold uppercase text-[var(--hos-ink-3)]">
-              To
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="mt-1 block rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-              />
+            <label className="flex items-center gap-2 text-[12px] text-[var(--hos-ink-3)]">
+              Sort
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as AgentListSort)}
+                className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-[12px] font-medium text-[var(--hos-ink)]"
+              >
+                <option value="unpaid">Unpaid</option>
+                <option value="name">Name</option>
+                <option value="paid">Paid</option>
+                <option value="in_house">In-house</option>
+                <option value="arriving">Arriving</option>
+                <option value="code">Code</option>
+              </select>
             </label>
-            <Button size="sm" variant="secondary" onClick={clearFilters}>
-              Clear
-            </Button>
+            {filtersActive ? (
+              <Button size="sm" variant="ghost" onClick={clearFilters}>
+                Clear
+              </Button>
+            ) : null}
           </div>
 
-          <p className="m-0 text-[12px] font-semibold text-[var(--hos-ink-2)]">
-            {directory.length} agents · Nu.{" "}
-            {Math.round(
-              directory.reduce((n, r) => n + r.arOutstanding, 0),
-            ).toLocaleString("en-BT")}{" "}
-            unpaid
+          <p className="m-0 font-mono text-[12px] tabular-nums text-[var(--hos-ink-3)]">
+            {directory.length} agent{directory.length === 1 ? "" : "s"}
+            {viewUnpaid > 0.5 ? ` · ${formatNu(viewUnpaid)} unpaid` : ""}
           </p>
 
           {agents.length === 0 && agentsError ? (
@@ -592,41 +589,46 @@ export function AgentsPage() {
               <ul className="m-0 grid list-none gap-2 p-0 md:hidden">
                 {directory.map((row) => (
                   <li key={row.agentId}>
-                    <div className="hos-cell flex flex-col gap-2 rounded-xl border border-[var(--hos-line)] p-3">
+                    <div className="hos-cell flex flex-col gap-3 rounded-xl border border-[var(--hos-line)] p-4">
                       <button
                         type="button"
                         data-testid="agent-open-dossier"
-                        className="text-left"
+                        className="flex flex-col gap-2 text-left"
                         onClick={() => openDossier(row.agentId)}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <strong className="text-[13px] text-[var(--hos-ink)]">
+                          <span className="text-[14px] font-medium text-[var(--hos-ink)]">
                             {row.name}
-                          </strong>
-                          <Badge tone="teal">{row.code}</Badge>
+                          </span>
+                          <span className="font-mono text-[11px] text-[var(--hos-ink-3)]">
+                            {row.code}
+                          </span>
                         </div>
-                        <div className="mt-1 flex justify-between font-mono text-[12px]">
-                          <span className="text-[var(--hos-ink-3)]">Unpaid</span>
-                          <span className="font-semibold text-[var(--hos-ruby)]">
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-[12px] text-[var(--hos-ink-3)]">Unpaid</span>
+                          <span
+                            className={`font-mono text-[15px] font-medium tabular-nums ${
+                              row.arOutstanding > 0.5
+                                ? "text-[var(--hos-ruby)]"
+                                : "text-[var(--hos-ink-3)]"
+                            }`}
+                          >
                             {formatNu(row.arOutstanding)}
                           </span>
                         </div>
-                        <div className="text-[11px] text-[var(--hos-ink-3)]">
-                          IH {row.staysInHouse} · Arr {row.staysArriving} · Held{" "}
+                        <div className="text-[12px] text-[var(--hos-ink-3)]">
+                          In-house {row.staysInHouse} · Arriving {row.staysArriving} · Held{" "}
                           {row.staysHeld}
+                          {row.creditHold ? " · Credit hold" : ""}
                         </div>
-                        <PaidUnpaidBar
-                          paid={row.paidTotal}
-                          unpaid={row.arOutstanding}
-                          showLabels={false}
-                        />
                       </button>
                       <Button
                         size="sm"
                         variant="secondary"
                         onClick={() => openStatement(row.agentId)}
                       >
-                        Print statement
+                        <FileText className="size-4" aria-hidden />
+                        Statement
                       </Button>
                     </div>
                   </li>
@@ -635,20 +637,21 @@ export function AgentsPage() {
 
               <div className="hidden overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] md:block">
                 <table
-                  className="w-full min-w-[920px] text-left text-xs"
+                  className="w-full min-w-[820px] text-left text-[12px]"
                   data-testid="agents-partnered-directory"
                 >
                   <thead className="sticky top-0 z-[1] bg-[var(--hos-cell)]">
-                    <tr className="border-b border-[var(--hos-line)] text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                      <th className="px-3 py-2">Agent</th>
-                      <th className="px-3 py-2 text-right">Unpaid</th>
-                      <th className="px-3 py-2 text-right">Paid</th>
-                      <th className="px-3 py-2">Bar</th>
-                      <th className="px-3 py-2 text-right">In-house</th>
-                      <th className="px-3 py-2 text-right">Arriving</th>
-                      <th className="px-3 py-2 text-right">Held</th>
-                      <th className="px-3 py-2 text-right">Overdue</th>
-                      <th className="px-3 py-2 text-right">Actions</th>
+                    <tr className="border-b border-[var(--hos-line)] text-[12px] font-medium text-[var(--hos-ink-3)]">
+                      <th className="px-4 py-2.5 font-medium">Agent</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Unpaid</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Paid</th>
+                      <th className="px-4 py-2.5 text-right font-medium">In-house</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Arriving</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Held</th>
+                      <th className="px-4 py-2.5 text-right font-medium">90+ days</th>
+                      <th className="px-4 py-2.5">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--hos-line)]">
@@ -658,21 +661,21 @@ export function AgentsPage() {
               </div>
             </>
           )}
-        </GlassTiltCard>
+        </GlassPanel>
       </div>
 
       <Drawer.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-40 bg-black/40" />
           <Drawer.Content className="fixed bottom-0 right-0 z-50 flex h-[92vh] w-full max-w-lg flex-col rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-surface)] shadow-2xl outline-none md:rounded-l-2xl md:rounded-tr-none">
-            <div className="border-b border-[var(--hos-line)] px-4 py-3">
-              <Drawer.Title className="m-0 text-[15px] font-bold text-[var(--hos-ink)]">
+            <div className="border-b border-[var(--hos-line)] px-5 py-4">
+              <Drawer.Title className="m-0 text-[16px] font-medium text-[var(--hos-ink)]">
                 {selectedAgent?.name ?? "Agent"}
               </Drawer.Title>
-              <p className="m-0 mt-0.5 text-[11px] text-[var(--hos-ink-3)]">
-                {selectedAgent?.code} · {selectedRow?.rateCardCode ?? "—"}
+              <p className="m-0 mt-1 font-mono text-[11px] text-[var(--hos-ink-3)]">
+                {selectedAgent?.code} · {selectedRow?.rateCardCode ?? "No rate card"}
               </p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className="mt-3 flex flex-wrap gap-2">
                 {(
                   [
                     ["bookings", "Bookings"],
@@ -697,6 +700,38 @@ export function AgentsPage() {
                 <p className="text-sm text-[var(--hos-ink-3)]">Select an agent.</p>
               ) : dossierTab === "bookings" ? (
                 <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="flex flex-col gap-1 text-[12px] text-[var(--hos-ink-3)]">
+                      From
+                      <input
+                        type="date"
+                        value={fromDate}
+                        onChange={(e) => setFromDate(e.target.value)}
+                        className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-[12px] text-[var(--hos-ink)]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[12px] text-[var(--hos-ink-3)]">
+                      To
+                      <input
+                        type="date"
+                        value={toDate}
+                        onChange={(e) => setToDate(e.target.value)}
+                        className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-[12px] text-[var(--hos-ink)]"
+                      />
+                    </label>
+                    {fromDate || toDate ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setFromDate("");
+                          setToDate("");
+                        }}
+                      >
+                        All dates
+                      </Button>
+                    ) : null}
+                  </div>
                   {agentStays.length === 0 ? (
                     <EmptyState
                       title="No stays"
@@ -727,10 +762,8 @@ export function AgentsPage() {
               ) : dossierTab === "unpaid" ? (
                 <div className="flex flex-col gap-3">
                   <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-4">
-                    <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                      Unpaid
-                    </div>
-                    <div className="mt-1 font-mono text-2xl font-bold text-[var(--hos-ruby)]">
+                    <div className="text-[12px] text-[var(--hos-ink-3)]">Unpaid</div>
+                    <div className="mt-1 font-mono text-[24px] font-medium tabular-nums text-[var(--hos-ruby)]">
                       {formatNu(selectedRow.arOutstanding)}
                     </div>
                     <div className="mt-2 text-[12px] text-[var(--hos-ink-2)]">
@@ -779,8 +812,8 @@ export function AgentsPage() {
               ) : dossierTab === "statement" ? (
                 <div className="flex flex-col gap-3">
                   <p className="m-0 text-[13px] text-[var(--hos-ink-2)]">
-                    Print pack builds the client statement (unpaid / full archive). Date
-                    range on the list toolbar scopes the dossier bookings tab.
+                    The print pack builds the agent statement, either unpaid only or the
+                    full archive.
                   </p>
                   <Button size="sm" onClick={() => openStatement(selectedAgent.id)}>
                     Open print pack
@@ -806,9 +839,7 @@ export function AgentsPage() {
               ) : (
                 <div className="flex flex-col gap-3 text-[13px]">
                   <div className="rounded-xl border border-[var(--hos-line)] p-3">
-                    <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                      MoU / rate
-                    </div>
+                    <div className="text-[12px] text-[var(--hos-ink-3)]">MoU and rate</div>
                     <div className="mt-1 font-semibold text-[var(--hos-ink)]">
                       {selectedRow.mouStatus} · {selectedRow.rateCardCode}
                     </div>
@@ -824,7 +855,7 @@ export function AgentsPage() {
                   </div>
                   <AgentReceiptPanel agentId={selectedAgent.id} agentCode={selectedAgent.code} />
                   <div className="rounded-xl border border-[var(--hos-line)] p-3">
-                    <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                    <div className="text-[12px] text-[var(--hos-ink-3)]">
                       Partner change requests
                     </div>
                     {changeRequests.filter(
@@ -860,9 +891,7 @@ export function AgentsPage() {
                     )}
                   </div>
                   <div className="rounded-xl border border-[var(--hos-line)] p-3">
-                    <div className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                      Deposit proofs
-                    </div>
+                    <div className="text-[12px] text-[var(--hos-ink-3)]">Deposit proofs</div>
                     {depositSlips.filter(
                       (d) =>
                         d.agentId === selectedAgent.id && d.status === "awaiting_desk",

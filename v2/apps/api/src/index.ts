@@ -46,6 +46,7 @@ import {
   pickShiftForPunch,
   quoteNight,
   cleanAgentDisplayName,
+  isOwnerDeskRole,
 } from "@hos-v2/domain";
 import {
   closeDb,
@@ -261,6 +262,7 @@ const AUTH_RATE_MAX = 25;
 
 const RATE_LIMITED_AUTH_PATHS = new Set([
   "/v1/auth/pin",
+  "/v1/auth/pin/switch-hotel",
   "/v1/auth/verify-manager-pin",
   "/v1/auth/login",
   "/v1/auth/hotel/unlock",
@@ -341,7 +343,8 @@ app.addHook("onRequest", async (req, reply) => {
     typeof query.propertyId === "string" &&
     query.propertyId.trim().length > 0 &&
     claims.role !== "super_admin" &&
-    !(claims.role === "owner" && (path === "/v1/auth/staff" || path.startsWith("/v1/gst/")))
+    !(claims.role === "owner" && (path === "/v1/auth/staff" || path.startsWith("/v1/gst/"))) &&
+    !(path.startsWith("/v1/owner/") && claims.role === "staff" && isOwnerDeskRole(claims.deskRole))
   ) {
     if (query.propertyId !== claims.propertyId) {
       return reply.code(403).send({ ok: false, error: "Property does not match active session" });

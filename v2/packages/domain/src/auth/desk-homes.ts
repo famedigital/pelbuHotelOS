@@ -23,7 +23,8 @@ export function homeRouteForDeskRole(deskRole: string | null | undefined): strin
     return "/purchases";
   if (role === "accountant" || role === "finance" || role === "accounts")
     return "/finance";
-  if (role === "owner" || role === "gm") return "/owner";
+  if (role === "owner") return "/owner";
+  if (role === "gm") return "/desk";
   /* Property admin — full ops home (all modules on Simple rail). */
   if (role === "admin" || role === "property_admin") return "/desk";
   if (role === "hr" || role === "hr_admin") return "/hr";
@@ -109,6 +110,24 @@ export function resolveDeskHomeRoute(input: {
   return "/desk";
 }
 
+export function isOwnerDeskRole(deskRole: string | null | undefined): boolean {
+  return String(deskRole ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_") === "owner";
+}
+
+/**
+ * Hard gate applied on top of Simple rail and Show all: the Owner dashboard is
+ * owner-PIN only, and the platform console only appears for a platform-admin login.
+ */
+export function deskModuleAllowed(
+  moduleId: string,
+  deskRole: string | null | undefined,
+  opts: { platformAdmin: boolean },
+): boolean {
+  if (moduleId === "owner") return isOwnerDeskRole(deskRole);
+  if (moduleId === "superadmin") return opts.platformAdmin;
+  return true;
+}
+
 /**
  * Module ids visible on Simple rail (without Show all).
  * Sentinel `"*"` = every sidebar module (Property Admin).
@@ -128,7 +147,7 @@ export function simpleRailItems(deskRole: string | null | undefined): readonly s
   if (role === "accountant" || role === "finance")
     return ["finance", "bank-recon", "reports", "agents", "compliance"];
   if (role === "owner") return ["owner", "finance", "reports", "hr"];
-  if (role === "gm") return ["owner", "finance", "reports", "hr", "desk"];
+  if (role === "gm") return ["desk", "stayview", "finance", "reports", "hr"];
   if (role === "admin" || role === "property_admin") return ["*"];
   if (role === "fo_manager")
     return ["desk", "stayview", "guests", "reservations", "night-audit", "print"];

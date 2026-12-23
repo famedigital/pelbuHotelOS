@@ -422,7 +422,12 @@ export async function diningGuestOpen(token: string): Promise<
           category: string;
           netPrice: number;
           station: string | null;
+          description: string | null;
         }>;
+        /** Running table check (null when the tab could not be read). */
+        openLines: Array<{ id: string; name: string; qty: number; lineNet: number; status: string }> | null;
+        dueNu: number;
+        billRequested: boolean;
       };
     }
   | { ok: false; error: string; code?: string }
@@ -450,6 +455,52 @@ export async function diningGuestOpen(token: string): Promise<
   if (propMem?.name) propertyName = propMem.name;
 
   const orderable = dbGate.ok ? await guestOrderableIds(table.propertyId) : new Set<string>();
+  const descriptions = new Map<string, string>();
+  let openLines: Array<{ id: string; name: string; qty: number; lineNet: number; status: string }> | null =
+    null;
+  let billRequested = false;
+  if (dbGate.ok) {
+    const descRows = await queryParams<{ id: string; description: string | null }>(
+      `SELECT id::text, description FROM v2.menu_items
+       WHERE property_id = $1::uuid AND sell_online AND description IS NOT NULL AND description <> ''`,
+      [table.propertyId],
+    );
+    for (const r of descRows) if (r.description) descriptions.set(r.id, r.description.trim());
+    try {
+      const lines = await queryParams<{
+        id: string;
+        item_name: string;
+        qty: number;
+        line_net: string;
+        line_status: string;
+      }>(
+        `SELECT l.id::text, l.item_name, l.qty, l.line_net::text, l.line_status
+         FROM v2.pos_order_lines l
+         JOIN v2.pos_orders o ON o.id = l.order_id AND o.property_id = l.property_id
+         WHERE o.property_id = $1::uuid AND o.table_id = $2::uuid AND o.hosp_check
+           AND o.status IN ('open','fired')
+           AND l.line_status NOT IN ('cancelled','changed','voided')
+           AND coalesce(l.voided, false) = false
+         ORDER BY l.created_at`,
+        [table.propertyId, table.id],
+      );
+      openLines = lines.map((l) => ({
+        id: l.id,
+        name: l.item_name,
+        qty: Number(l.qty),
+        lineNet: Number(l.line_net),
+        status: l.line_status,
+      }));
+      const billRows = await queryParams<{ bill_requested_at: string | null }>(
+        `SELECT bill_requested_at::text FROM v2.dining_tables WHERE id = $1::uuid AND property_id = $2::uuid`,
+        [table.id, table.propertyId],
+      );
+      billRequested = Boolean(billRows[0]?.bill_requested_at);
+    } catch (e) {
+      console.error("[dining] guest table tab read failed", { tableId: table.id, err: e });
+      openLines = null;
+    }
+  }
   const menu = store.menuItems
     .filter(
       (m) =>
@@ -461,8 +512,10 @@ export async function diningGuestOpen(token: string): Promise<
       category: m.category || "restaurant",
       netPrice: m.netPrice,
       station: m.station ?? null,
+      description: descriptions.get(m.id) ?? null,
     }))
     .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  const dueNu = Math.round((openLines ?? []).reduce((n, l) => n + l.lineNet, 0) * 100) / 100;
 
   return {
     ok: true,
@@ -471,6 +524,9 @@ export async function diningGuestOpen(token: string): Promise<
       propertyId: table.propertyId,
       propertyName,
       menu,
+      openLines,
+      dueNu,
+      billRequested,
     },
   };
 }

@@ -32,6 +32,7 @@ import {
   syncReleaseRoomBlockRemote,
   syncRevertCheckInRemote,
   syncSetBillingModeRemote,
+  syncChangeRoomTypeRemote,
   syncUpdateBookingLineRemote,
   syncUpdateGuestRosterRemote,
   syncUpdateStayNotesRemote,
@@ -544,6 +545,12 @@ type FrontOfficeState = UiState & {
     pinConfirmed: boolean,
     actor?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Pre-arrival category change — server first; refuses when an assigned room is another category. */
+  changeStayRoomType: (
+    stayId: string,
+    typeCode: RoomTypeCode,
+    actor?: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   updateStayRate: (
     stayId: string,
     patch: { mealPlan?: MealPlan; nightlyNet?: number; dailyPlans?: DailyStayPlan[] },
@@ -972,6 +979,27 @@ function packageLineAlreadyReversed(
 }
 
 /** Build room + meal (+ extra bed) folio lines from stay / daily plans. */
+/**
+ * Pre-arrival value of a stay (room + meals, incl. SC/GST) from its booked rate lines.
+ * Package charges only post to the folio at check-in, so folio balance reads Nu 0 until then.
+ */
+export function stayQuotedTotal(rooms: Room[], stay: Stay, stream?: FolioStream): number {
+  const room = stay.roomId ? rooms.find((r) => r.id === stay.roomId) : undefined;
+  const typeName = room?.typeName ?? roomTypeNameForStay(rooms, stay);
+  const total = buildStayPackageFolioLines(stay, typeName)
+    .filter((l) => !stream || l.stream === stream)
+    .reduce((sum, l) => sum + l.totalAmount, 0);
+  return Math.round(total * 100) / 100;
+}
+
+/** Folio has nothing posted yet and the stay has not arrived — show the quote instead of Nu 0. */
+export function stayShowsQuote(stay: Stay): boolean {
+  return (
+    ["confirmed", "held"].includes(stay.status) &&
+    !stay.folioLines.some((l) => !l.voided && l.kind !== "payment")
+  );
+}
+
 export function buildStayPackageFolioLines(
   stay: Pick<
     Stay,
@@ -1341,17 +1369,21 @@ function roomOccupiedOn(
   });
 }
 
+/** Room is not OOO and no other live stay holds it on any night of `stay` (any category). */
+export function roomOpenForStay(stays: Stay[], room: Room, stay: Stay): boolean {
+  if (room.hkStatus === "ooo") return false;
+  for (const d of datesBetween(stay.checkIn, stay.checkOut)) {
+    if (roomOccupiedOn(stays, room.id, d, stay.id)) return false;
+  }
+  return true;
+}
+
 function roomFreeForStay(
   stays: Stay[],
   room: Room,
   stay: Stay,
 ): boolean {
-  if (room.hkStatus === "ooo") return false;
-  if (room.typeCode !== stay.typeCode) return false;
-  for (const d of datesBetween(stay.checkIn, stay.checkOut)) {
-    if (roomOccupiedOn(stays, room.id, d, stay.id)) return false;
-  }
-  return true;
+  return room.typeCode === stay.typeCode && roomOpenForStay(stays, room, stay);
 }
 
 /** Count 1-night orphan free gaps on a room after hypothetically placing `stay`. */
@@ -1503,13 +1535,11 @@ export function rankRoomsForStay(
   const allowUpgrade = opts?.allowUpgrade ?? false;
   const limit = opts?.limit ?? 8;
   const { groupFloorHint, groupNumbers } = groupHints(stays, rooms, stay);
+  const typeAtHotel = rooms.some((r) => r.typeCode === stay.typeCode);
   const pool = rooms.filter((r) => {
     if (r.hkStatus === "ooo") return false;
     if (r.id === stay.roomId) return true;
-    if (!allowUpgrade && r.typeCode !== stay.typeCode) return false;
-    if (allowUpgrade && r.typeCode !== stay.typeCode) {
-      /* allow only same family or any when upgrading */
-    }
+    if (!allowUpgrade && typeAtHotel && r.typeCode !== stay.typeCode) return false;
     for (const d of datesBetween(stay.checkIn, stay.checkOut)) {
       if (roomOccupiedOn(stays, r.id, d, stay.id)) return false;
     }
@@ -2040,11 +2070,12 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         .map((s) => Number(s.roomNumber))
         .filter((n) => Number.isFinite(n));
 
+      const typeAtHotel = state.rooms.some((r) => r.typeCode === stay.typeCode);
       const freeRooms = state.rooms.filter((r) =>
-        roomFreeForStay(workingStays, r, stay),
+        typeAtHotel ? roomFreeForStay(workingStays, r, stay) : roomOpenForStay(workingStays, r, stay),
       );
       if (freeRooms.length === 0) {
-        conflicts.push(`${stay.guestName}: no free ${stay.typeCode}`);
+        conflicts.push(`${stay.guestName}: no free ${typeAtHotel ? stay.typeCode : "room"}`);
         continue;
       }
 
@@ -2805,6 +2836,17 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       const pinGate = verifyDeskManagerPin(opts.dirtyOverridePin);
       if (!pinGate.ok) return { ok: false, error: pinGate.error, code: "DIRTY_PIN_INVALID" };
       actor = `${pinGate.name} (dirty override)`;
+    }
+
+    if (
+      room.typeCode !== stay.typeCode &&
+      !state.rooms.some((r) => r.typeCode === stay.typeCode) &&
+      ["confirmed", "held"].includes(stay.status)
+    ) {
+      /* Booking carries a category this hotel does not sell — correct it to the room's category first. */
+      const moved = await get().changeStayRoomType(stayId, room.typeCode, actor);
+      if (!moved.ok) return { ok: false, error: moved.error };
+      return get().assignRoom(stayId, roomId, actor, opts);
     }
 
     const typeMismatch = room.typeCode !== stay.typeCode;
@@ -3875,6 +3917,41 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           ],
         };
       }),
+      liveRevision: s.liveRevision + 1,
+    }));
+    return { ok: true };
+  },
+
+  changeStayRoomType: async (stayId, typeCode, actor = ACTOR_DEFAULT) => {
+    const stay = get().stays.find((s) => s.id === stayId);
+    if (!stay) return { ok: false, error: "Stay not found" };
+    if (!["confirmed", "held"].includes(stay.status)) {
+      return { ok: false, error: "Category can only change before check-in — use room move" };
+    }
+    if (stay.typeCode === typeCode) return { ok: true };
+    const assigned = stay.roomId ? get().rooms.find((r) => r.id === stay.roomId) : null;
+    if (assigned && assigned.typeCode !== typeCode) {
+      return { ok: false, error: `Room ${assigned.number} is a different category — unassign it first` };
+    }
+    if (!isApiUuid(stay.apiBookingId) || !isApiUuid(stay.apiBookingLineId)) {
+      return { ok: false, error: "Booking not synced yet — wait for Live sync, then retry" };
+    }
+    const synced = await syncChangeRoomTypeRemote({
+      bookingId: stay.apiBookingId,
+      lineId: stay.apiBookingLineId,
+      typeCode,
+    });
+    if (!synced.ok) return { ok: false, error: synced.error };
+    set((s) => ({
+      stays: s.stays.map((st) =>
+        st.id === stayId
+          ? {
+              ...st,
+              typeCode,
+              audit: [audit(`Category ${stay.typeCode || "—"} → ${typeCode}`, actor), ...st.audit],
+            }
+          : st,
+      ),
       liveRevision: s.liveRevision + 1,
     }));
     return { ok: true };

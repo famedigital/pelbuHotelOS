@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { SESSION_EXPIRED_FLAG } from "../lib/api";
 import {
   readHotelProperty,
   readHotelToken,
@@ -765,6 +766,13 @@ export function PinGateway() {
     },
     [properties],
   );
+
+  useEffect(() => {
+    if (sessionStorage.getItem(SESSION_EXPIRED_FLAG)) {
+      sessionStorage.removeItem(SESSION_EXPIRED_FLAG);
+      toast.info("Session expired", { description: "Enter your PIN again to continue." });
+    }
+  }, []);
 
   useEffect(() => {
     if (!readHotelToken()) {

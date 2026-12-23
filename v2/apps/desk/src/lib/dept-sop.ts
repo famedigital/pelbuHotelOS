@@ -166,7 +166,9 @@ export function saveDeptSop(patch: Partial<DeptSop>): DeptSop {
 }
 
 export {
+  deskModuleAllowed,
   homeRouteForDeskRole,
+  isOwnerDeskRole,
   simpleRailItems,
 } from "@hos-v2/domain";
 

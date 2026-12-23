@@ -84,7 +84,7 @@ const STAFF_PRESETS: Record<
     staffId: "3812d45d-606c-4e3b-a70f-7dbbbcc11173",
     fullName: "Meg Raj",
     deskRole: "gm",
-    homeRoute: "/owner",
+    homeRoute: "/desk",
     pin: "9999",
   },
 };

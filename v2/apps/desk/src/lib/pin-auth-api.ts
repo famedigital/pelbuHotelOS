@@ -572,6 +572,36 @@ export async function switchHotelProperty(input: {
   }
 }
 
+export type OwnerHotelSwitch = {
+  hotelToken: string;
+  token: string;
+  homeRoute: string;
+  staff: { id: string; fullName: string; deskRole: string | null; employeeCode: string | null };
+  property: AuthProperty;
+};
+
+/** Owner-only: re-authenticate at another org hotel with that hotel's owner PIN. */
+export async function switchHotelWithOwnerPin(input: {
+  propertyId: string;
+  pin: string;
+}): Promise<{ ok: true; data: OwnerHotelSwitch } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/v1/auth/pin/switch-hotel`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false || !data.token || !data.hotelToken || !data.property) {
+      return { ok: false, error: String(data.error ?? "Could not switch hotel") };
+    }
+    return { ok: true, data: data as unknown as OwnerHotelSwitch };
+  } catch (err) {
+    console.error("[pin-auth] owner hotel switch failed", err);
+    return { ok: false, error: err instanceof Error ? err.message : "Could not switch hotel" };
+  }
+}
+
 function localDemoStaffList(): AuthStaff[] {
   return LOCAL_DEMO_PINS.map((s) => ({
     id: s.staffId,

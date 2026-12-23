@@ -208,10 +208,14 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
       store.bookings = store.bookings.filter((b) => b.id !== bookingId);
       store.folios = store.folios.filter((f) => f.bookingId !== bookingId);
       if (createdGuestId) store.guests = store.guests.filter((g) => g.id !== createdGuestId);
+      const validation: Record<string, string> = {
+        AGENT_NOT_IN_PROPERTY: "Agent not found for this property",
+        ROOM_TYPE_NOT_IN_PROPERTY: "Room category belongs to another hotel — reload the desk",
+      };
       return {
         ok: false,
-        error: persisted.error === "AGENT_NOT_IN_PROPERTY" ? "Agent not found for this property" : persisted.error,
-        code: persisted.error === "AGENT_NOT_IN_PROPERTY" ? "VALIDATION" : "PERSIST",
+        error: validation[persisted.error] ?? persisted.error,
+        code: validation[persisted.error] ? "VALIDATION" : "PERSIST",
       };
     }
   }
@@ -1204,6 +1208,8 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
       lineId: z.string().uuid(),
       nightlyNet: z.number().finite().min(0).max(10_000_000).optional(),
       mealPlan: z.enum(["EP", "CP", "MAP", "AP"]).optional(),
+      /** Change room category before check-in (must belong to this property). */
+      roomTypeId: z.string().uuid().optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -1211,8 +1217,8 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("reservations", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  if (input.nightlyNet == null && input.mealPlan == null) {
-    return { ok: false, error: "nightlyNet or mealPlan required", code: "VALIDATION" };
+  if (input.nightlyNet == null && input.mealPlan == null && input.roomTypeId == null) {
+    return { ok: false, error: "nightlyNet, mealPlan or roomTypeId required", code: "VALIDATION" };
   }
 
   const booking = store.bookings.find(
@@ -1225,10 +1231,30 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
   const line = booking.lines.find((l) => l.id === input.lineId);
   if (!line) return { ok: false, error: "Booking line not found", code: "NOT_FOUND" };
 
+  if (input.roomTypeId != null && input.roomTypeId !== line.roomTypeId) {
+    if (!["confirmed", "held"].includes(booking.status)) {
+      return { ok: false, error: "Category can only change before check-in — use room move", code: "STATE" };
+    }
+    const target = store.roomTypes.find(
+      (t) => t.id === input.roomTypeId && t.propertyId === input.propertyId,
+    );
+    if (!target) return { ok: false, error: "Room category not found at this hotel", code: "NOT_FOUND" };
+    const assigned = line.roomId ? store.rooms.find((r) => r.id === line.roomId) : null;
+    if (assigned && assigned.roomTypeId !== input.roomTypeId) {
+      return {
+        ok: false,
+        error: `Room ${assigned.number} is a different category — unassign it first`,
+        code: "STATE",
+      };
+    }
+  }
+
   const priorNet = line.netAmount;
   const priorMeal = line.mealPlan;
+  const priorType = line.roomTypeId;
   if (input.nightlyNet != null) line.netAmount = input.nightlyNet;
   if (input.mealPlan != null) line.mealPlan = input.mealPlan;
+  if (input.roomTypeId != null) line.roomTypeId = input.roomTypeId;
 
   const dbLine = getDb();
   if (dbLine) {
@@ -1238,11 +1264,20 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
       lineId: line.id,
       netAmount: input.nightlyNet,
       mealPlan: input.mealPlan,
+      roomTypeId: input.roomTypeId,
     });
     if (!persisted.ok) {
       line.netAmount = priorNet;
       line.mealPlan = priorMeal;
-      return { ok: false, error: persisted.error, code: "PERSIST" };
+      line.roomTypeId = priorType;
+      return {
+        ok: false,
+        error:
+          persisted.error === "ROOM_TYPE_NOT_IN_PROPERTY"
+            ? "Room category not found at this hotel"
+            : persisted.error,
+        code: persisted.error === "ROOM_TYPE_NOT_IN_PROPERTY" ? "NOT_FOUND" : "PERSIST",
+      };
     }
   }
 
@@ -1250,9 +1285,11 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
     action: "reservations.updateBookingLine",
     entityType: "booking_line",
     entityId: line.id,
+    before: { nightlyNet: priorNet, mealPlan: priorMeal, roomTypeId: priorType },
     after: {
       nightlyNet: line.netAmount,
       mealPlan: line.mealPlan,
+      roomTypeId: line.roomTypeId,
     },
   });
   ctx.emit({
@@ -1263,6 +1300,7 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
       lineId: line.id,
       nightlyNet: line.netAmount,
       mealPlan: line.mealPlan,
+      roomTypeId: line.roomTypeId,
     },
   });
   return {
@@ -1272,6 +1310,7 @@ registerCommand("reservations.updateBookingLine", async (raw, ctx) => {
       lineId: line.id,
       nightlyNet: line.netAmount,
       mealPlan: line.mealPlan,
+      roomTypeId: line.roomTypeId,
     },
   };
 });

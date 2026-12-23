@@ -17,13 +17,17 @@ import {
   isDeferredPartyId,
   stayMealNet,
   rankRoomsForStay,
+  roomOpenForStay,
   stayBillingMode,
+  stayQuotedTotal,
+  stayShowsQuote,
   taxBreakdown,
   useFrontOfficeStore,
   type DailyStayPlan,
   type FolioLineKind,
   type FolioStream,
   type MealPlan,
+  type RoomTypeCode,
   type Stay,
   type StayBillingMode,
   type TenderMethod,
@@ -135,6 +139,14 @@ export function StayHubDrawer() {
   const postCharge = useFrontOfficeStore((s) => s.postCharge);
   const voidFolioLine = useFrontOfficeStore((s) => s.voidFolioLine);
   const updateStayRate = useFrontOfficeStore((s) => s.updateStayRate);
+  const changeStayRoomType = useFrontOfficeStore((s) => s.changeStayRoomType);
+  const roomCategories = useMemo(() => {
+    const byCode = new Map<string, string>();
+    for (const r of rooms) if (r.typeCode && !byCode.has(r.typeCode)) byCode.set(r.typeCode, r.typeName);
+    return [...byCode.entries()]
+      .map(([code, name]) => ({ code: code as RoomTypeCode, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [rooms]);
   const setStayNotes = useFrontOfficeStore((s) => s.setStayNotes);
   const setBillingMode = useFrontOfficeStore((s) => s.setBillingMode);
   const applyGroupMealPlan = useFrontOfficeStore((s) => s.applyGroupMealPlan);
@@ -192,6 +204,7 @@ export function StayHubDrawer() {
   const [natDraft, setNatDraft] = useState("");
   const [peerExpandId, setPeerExpandId] = useState<string | null>(null);
   const [peerRoomPick, setPeerRoomPick] = useState<Record<string, string>>({});
+  const [peerCategoryBusy, setPeerCategoryBusy] = useState<string | null>(null);
   /** Per-peer: include other types as upgrades in the assign list. */
   const [peerShowUpgrades, setPeerShowUpgrades] = useState<Record<string, boolean>>(
     {},
@@ -236,6 +249,22 @@ export function StayHubDrawer() {
       peers,
     };
   }, [stay?.groupId, groupMeta, stays, peers]);
+
+  /** Pre-arrival: folio is empty until check-in, so show the booked value instead of Nu 0. */
+  const preArrivalQuote = useMemo(() => {
+    if (!stay) return null;
+    const party = stay.groupId && peers.length > 0 ? peers : [stay];
+    if (!party.every(stayShowsQuote)) return null;
+    const sum = (list: Stay[], stream: FolioStream) =>
+      Math.round(list.reduce((acc, s) => acc + stayQuotedTotal(rooms, s, stream), 0) * 100) / 100;
+    return {
+      partyMaster: sum(party, "master"),
+      partyPersonal: sum(party, "personal"),
+      roomMaster: sum([stay], "master"),
+      roomPersonal: sum([stay], "personal"),
+      unpriced: party.filter((s) => stayQuotedTotal(rooms, s) <= 0).length,
+    };
+  }, [stay, peers, rooms]);
 
   const resolvedCardId = useMemo(() => {
     if (!stay) return "";
@@ -685,7 +714,7 @@ export function StayHubDrawer() {
     if (!target || !room) {
       return { ok: false as const, error: "Stay or room not found" };
     }
-    const allowUpgrade = room.typeCode !== target.typeCode;
+    const allowUpgrade = room.typeCode !== target.typeCode && rooms.some((r) => r.typeCode === target.typeCode);
     let res = await assignRoom(stayId, roomId, "StayHub", {
       allowUpgrade,
       moveReason: opts?.moveReason,
@@ -1432,18 +1461,40 @@ export function StayHubDrawer() {
                     ? `Agent / Master · ${peers.length || 1} rm`
                     : "Agent / Master (Later)"}
                 </div>
-                <div className="font-mono text-[14px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]">
-                  {formatNu(
-                    stay.groupId && groupRollup
-                      ? groupRollup.master
-                      : (master?.balance ?? 0),
-                  )}
-                </div>
-                {stay.groupId && groupRollup ? (
-                  <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
-                    This room {formatNu(master?.balance ?? 0)}
-                  </div>
-                ) : null}
+                {preArrivalQuote && (preArrivalQuote.partyMaster > 0 || preArrivalQuote.unpriced > 0) && (stay.groupId || preArrivalQuote.roomMaster > 0) ? (
+                  <>
+                    <div
+                      className="font-mono text-[14px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]"
+                      data-testid="stayhub-master-quote"
+                    >
+                      {formatNu(preArrivalQuote.partyMaster)}
+                      <span className="ml-1 font-sans text-[10px] font-medium text-[var(--hos-ink-3)]">quoted</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
+                      {stay.groupId ? `This room ${formatNu(preArrivalQuote.roomMaster)} · ` : ""}posts at check-in
+                    </div>
+                    {preArrivalQuote.unpriced > 0 ? (
+                      <div className="mt-0.5 text-[10px] font-semibold text-[var(--hos-ruby)]">
+                        No rate set on {preArrivalQuote.unpriced} room{preArrivalQuote.unpriced === 1 ? "" : "s"}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <div className="font-mono text-[14px] font-semibold tabular-nums tracking-tight text-[var(--hos-ink)]">
+                      {formatNu(
+                        stay.groupId && groupRollup
+                          ? groupRollup.master
+                          : (master?.balance ?? 0),
+                      )}
+                    </div>
+                    {stay.groupId && groupRollup ? (
+                      <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
+                        This room {formatNu(master?.balance ?? 0)}
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -1477,6 +1528,11 @@ export function StayHubDrawer() {
                 >
                   {due > PERSONAL_CHECKOUT_GATE_BTN ? formatNu(due) : "Cleared"}
                 </div>
+                {preArrivalQuote && preArrivalQuote.roomPersonal > 0 ? (
+                  <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
+                    Quoted {formatNu(preArrivalQuote.roomPersonal)} · posts at check-in
+                  </div>
+                ) : null}
                 {stay.groupId && groupRollup && groupRollup.personal > PERSONAL_CHECKOUT_GATE_BTN ? (
                   <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-2)]">
                     All rooms {formatNu(groupRollup.personal)}
@@ -1579,13 +1635,17 @@ export function StayHubDrawer() {
                             Agency master · all rooms
                           </div>
                           <div className="font-mono text-[16px] font-semibold tabular-nums text-[var(--hos-ink)]">
-                            {formatNu(groupRollup.master)}
+                            {formatNu(preArrivalQuote ? preArrivalQuote.partyMaster : groupRollup.master)}
+                            {preArrivalQuote ? (
+                              <span className="ml-1 font-sans text-[10px] font-medium text-[var(--hos-ink-3)]">quoted</span>
+                            ) : null}
                           </div>
                           <div className="mt-0.5 text-[10px] text-[var(--hos-ink-3)]">
                             {peers.length} × room+meals · this room{" "}
                             <span className="font-mono font-semibold text-[var(--hos-ink)]">
-                              {formatNu(master?.balance ?? 0)}
+                              {formatNu(preArrivalQuote ? preArrivalQuote.roomMaster : (master?.balance ?? 0))}
                             </span>
+                            {preArrivalQuote ? " · posts at check-in" : ""}
                           </div>
                           <div className="mt-0.5 text-[10px] font-medium text-[var(--hos-primary)]">
                             Open group bill →
@@ -1878,23 +1938,19 @@ export function StayHubDrawer() {
                         {peers.map((p) => {
                           const expanded = peerExpandId === p.id;
                           const allowUpgrade = Boolean(peerShowUpgrades[p.id]);
+                          const typeAtHotel = roomCategories.some((c) => c.code === p.typeCode);
+                          const pickedByOtherPeers = new Set(
+                            Object.entries(peerRoomPick)
+                              .filter(([peerId, roomId]) => peerId !== p.id && roomId)
+                              .map(([, roomId]) => roomId),
+                          );
                           const peerCandidates = rooms
                             .filter(
                               (r) =>
-                                r.hkStatus !== "ooo" &&
-                                r.hkStatus !== "occupied" &&
-                                (r.id === p.roomId ||
-                                  allowUpgrade ||
-                                  r.typeCode === p.typeCode) &&
-                                (r.id === p.roomId ||
-                                  !stays.some(
-                                    (s) =>
-                                      s.roomId === r.id &&
-                                      s.id !== p.id &&
-                                      ["confirmed", "held", "checked_in"].includes(
-                                        s.status,
-                                      ),
-                                  )),
+                                r.id === p.roomId ||
+                                (roomOpenForStay(stays, r, p) &&
+                                  !pickedByOtherPeers.has(r.id) &&
+                                  (allowUpgrade || !typeAtHotel || r.typeCode === p.typeCode)),
                             )
                             .sort((a, b) => {
                               const aMatch = a.typeCode === p.typeCode ? 0 : 1;
@@ -1984,6 +2040,42 @@ export function StayHubDrawer() {
                               <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-1.5">
                                 {canAssignRoom ? (
                                   <>
+                                    {["confirmed", "held"].includes(p.status) && roomCategories.length > 0 ? (
+                                      <select
+                                        aria-label={`Room category for ${p.guestName}`}
+                                        data-testid={`stayhub-peer-category-${p.id}`}
+                                        value={typeAtHotel ? p.typeCode : ""}
+                                        disabled={peerCategoryBusy === p.id}
+                                        onChange={(e) => {
+                                          const code = e.target.value as RoomTypeCode;
+                                          if (!code || code === p.typeCode) return;
+                                          setPeerCategoryBusy(p.id);
+                                          void changeStayRoomType(p.id, code, "StayHub").then((res) => {
+                                            setPeerCategoryBusy(null);
+                                            if (!res.ok) {
+                                              toast.error("Category not changed", { description: res.error });
+                                              return;
+                                            }
+                                            setPeerRoomPick((prev) => ({ ...prev, [p.id]: "" }));
+                                            toast.success(`Category → ${roomCategories.find((c) => c.code === code)?.name ?? code}`, {
+                                              description: p.guestName,
+                                            });
+                                          });
+                                        }}
+                                        className={`min-w-[6.5rem] rounded-lg border bg-[var(--hos-bg)] px-2 py-1 text-[11px] ${
+                                          typeAtHotel
+                                            ? "border-[var(--hos-line)]"
+                                            : "border-[var(--hos-ruby)] text-[var(--hos-ruby)]"
+                                        }`}
+                                      >
+                                        {typeAtHotel ? null : <option value="">Category not at hotel…</option>}
+                                        {roomCategories.map((c) => (
+                                          <option key={c.code} value={c.code}>
+                                            {c.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : null}
                                     <select
                                       value={pick}
                                       onChange={(e) =>
@@ -1995,7 +2087,7 @@ export function StayHubDrawer() {
                                       className="min-w-[7rem] flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-bg)] px-2 py-1 text-[11px]"
                                     >
                                       <option value="">
-                                        Select {p.typeCode}…
+                                        {typeAtHotel ? `Select ${p.typeCode}…` : "Select room…"}
                                         {peerCandidates.length === 0
                                           ? " (none free)"
                                           : ""}
@@ -2003,7 +2095,7 @@ export function StayHubDrawer() {
                                       {peerCandidates.map((r) => (
                                         <option key={r.id} value={r.id}>
                                           {r.number} · {r.typeName}
-                                          {r.typeCode !== p.typeCode
+                                          {typeAtHotel && r.typeCode !== p.typeCode
                                             ? " · upgrade"
                                             : ""}
                                           {" · "}

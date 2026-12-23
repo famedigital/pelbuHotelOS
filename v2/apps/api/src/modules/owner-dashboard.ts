@@ -5,6 +5,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { queryParams, requireDb } from "@hos-v2/db";
+import { isOwnerDeskRole } from "@hos-v2/domain";
 import { bearerToken, verifyDeskToken } from "../platform/desk-token.js";
 
 function guardOwner(req: { headers: { authorization?: string } }) {
@@ -13,6 +14,10 @@ function guardOwner(req: { headers: { authorization?: string } }) {
   const token = bearerToken(req.headers.authorization);
   const session = token ? verifyDeskToken(token) : null;
   if (!session) return { ok: false as const, code: 401, error: "Sign in required" };
+  const ownerPin = session.role === "staff" && isOwnerDeskRole(session.deskRole);
+  if (!ownerPin && session.role !== "super_admin") {
+    return { ok: false as const, code: 403, error: "Owner PIN required" };
+  }
   if (!session.organizationId) {
     return { ok: false as const, code: 403, error: "Organization scope required" };
   }

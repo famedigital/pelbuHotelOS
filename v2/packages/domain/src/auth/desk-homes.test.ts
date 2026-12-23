@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  deskModuleAllowed,
   homeRouteForDeskRole,
   resolveDeskHomeRoute,
   simpleRailItems,
@@ -13,7 +14,8 @@ describe("desk homes", () => {
     assert.equal(homeRouteForDeskRole("chef"), "/kds");
     assert.equal(homeRouteForDeskRole("reservations"), "/reservations");
     assert.equal(homeRouteForDeskRole("hk_supervisor"), "/housekeeping");
-    assert.equal(homeRouteForDeskRole("gm"), "/owner");
+    assert.equal(homeRouteForDeskRole("gm"), "/desk");
+    assert.equal(homeRouteForDeskRole("owner"), "/owner");
     assert.equal(homeRouteForDeskRole("night_auditor"), "/night-audit");
   });
 
@@ -30,6 +32,18 @@ describe("desk homes", () => {
     assert.equal(homeRouteForDeskRole("admin"), "/desk");
     assert.deepEqual([...simpleRailItems("admin")], ["*"]);
     assert.deepEqual([...simpleRailItems("property_admin")], ["*"]);
+  });
+
+  it("keeps the Owner dashboard owner-only and Super-admin platform-only", () => {
+    assert.equal(deskModuleAllowed("owner", "owner", { platformAdmin: false }), true);
+    assert.equal(deskModuleAllowed("owner", "Owner", { platformAdmin: false }), true);
+    for (const role of ["gm", "admin", "property_admin", "fo_agent", "cashier", null]) {
+      assert.equal(deskModuleAllowed("owner", role, { platformAdmin: false }), false, String(role));
+    }
+    assert.equal(deskModuleAllowed("superadmin", "owner", { platformAdmin: false }), false);
+    assert.equal(deskModuleAllowed("superadmin", "admin", { platformAdmin: true }), true);
+    assert.equal(deskModuleAllowed("desk", "fo_agent", { platformAdmin: false }), true);
+    assert.ok(!simpleRailItems("gm").includes("owner"));
   });
 
   it("resolveDeskHomeRoute prefers role, then DEPT code, then DB home", () => {

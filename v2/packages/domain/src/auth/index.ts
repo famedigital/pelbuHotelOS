@@ -4,7 +4,9 @@
  */
 
 export {
+  deskModuleAllowed,
   homeRouteForDeskRole,
+  isOwnerDeskRole,
   resolveDeskHomeRoute,
   simpleRailItems,
 } from "./desk-homes.js";

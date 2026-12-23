@@ -19,6 +19,7 @@ import {
   ChevronRight,
   CloudOff,
   Contrast,
+  Building2,
   KeyRound,
   LogOut,
   Moon,
@@ -102,10 +103,14 @@ import { readDeskHomeRoute, readDeskStaff } from "../lib/desk-session";
 import { endSession, type SessionEndKind } from "../lib/end-session";
 import { SessionEndDialog } from "../modules/SessionEndDialog";
 import {
+  deskModuleAllowed,
+  isOwnerDeskRole,
   readNavPro,
   simpleRailItems,
   writeNavPro,
 } from "../lib/dept-sop";
+import { readPlatformToken } from "../lib/registry-remote";
+import { SwitchHotelPanel } from "./SwitchHotelPanel";
 import { apiGet, HOS_PROPERTY_CHANGED_EVENT, runCommandRaw, sessionPropertyId } from "../lib/api";
 import { hydratePartnersRemote } from "../lib/partners-remote";
 import { useCommercialStore } from "../lib/commercial-store";
@@ -406,6 +411,30 @@ const TITLE: Record<string, string> = {
 /** Every sidebar module has a deep page — ModulePage stubs are retired. */
 const DEEP = new Set(Object.keys(TITLE));
 
+function OwnerOnly({ children }: { children: React.ReactNode }) {
+  const navigate = useNavigate();
+  const staff = readDeskStaff();
+  if (isOwnerDeskRole(staff?.deskRole)) return <>{children}</>;
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-16 text-center">
+      <h1 className="m-0 text-[18px] font-medium text-[var(--hos-ink)]">Owner PIN required</h1>
+      <p className="m-0 text-[13px] text-[var(--hos-ink-3)]">
+        The owner dashboard opens only for the hotel owner. Switch staff and enter the owner PIN.
+      </p>
+      <button
+        type="button"
+        className="rounded-xl bg-[var(--hos-primary)] px-4 py-2 text-[13px] font-medium text-white"
+        onClick={() => {
+          endSession("staff");
+          navigate("/pin", { replace: true });
+        }}
+      >
+        Switch staff
+      </button>
+    </div>
+  );
+}
+
 function navBadge(
   id: string,
   arrivalsLeft: number,
@@ -424,6 +453,7 @@ function ProfileMenuPortal({
   theme,
   onClose,
   onSwitchStaff,
+  onSwitchHotel,
   onToggleTheme,
   onLogoutHotel,
 }: {
@@ -432,6 +462,8 @@ function ProfileMenuPortal({
   theme: DeskTheme;
   onClose: () => void;
   onSwitchStaff: () => void;
+  /** Owner PIN sessions only. */
+  onSwitchHotel?: () => void;
   onToggleTheme: () => void;
   onLogoutHotel: () => void;
 }) {
@@ -514,6 +546,18 @@ function ProfileMenuPortal({
         <KeyRound className="size-3.5" />
         Switch staff
       </button>
+      {onSwitchHotel ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="profile-switch-hotel"
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-semibold text-[var(--hos-ink)] hover:bg-[var(--hos-canvas-2)]"
+          onClick={onSwitchHotel}
+        >
+          <Building2 className="size-3.5" />
+          Switch hotel
+        </button>
+      ) : null}
       <button
         type="button"
         role="menuitem"
@@ -558,6 +602,7 @@ export function App() {
   const [printOpen, setPrintOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [switchHotelOpen, setSwitchHotelOpen] = useState(false);
   const [sessionEnd, setSessionEnd] = useState<SessionEndKind | null>(null);
   const profileAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [offlineSnap, setOfflineSnap] = useState<OfflineBufferSnapshot>({
@@ -622,17 +667,19 @@ export function App() {
   }, [businessDate]);
 
   const deskStaff = useMemo(() => readDeskStaff(), [location.pathname, navPro]);
+  const platformAdmin = useMemo(() => Boolean(readPlatformToken()), [location.pathname]);
   const visibleSidebarGroups = useMemo(() => {
-    if (navPro) return SIDEBAR_GROUPS;
-    const allow = new Set(simpleRailItems(deskStaff?.deskRole));
-    /* Property Admin (`*`) — every module without toggling Show all. */
-    if (allow.has("*")) return SIDEBAR_GROUPS;
+    const role = deskStaff?.deskRole;
+    const gate = (id: string) => deskModuleAllowed(id, role, { platformAdmin });
+    const allow = new Set(simpleRailItems(role));
+    /* Show all, or Property Admin (`*`) — every module the hard gate permits. */
+    const everything = navPro || allow.has("*");
     allow.add("settings");
     return SIDEBAR_GROUPS.map((g) => ({
       ...g,
-      items: g.items.filter((id) => allow.has(id)),
+      items: g.items.filter((id) => gate(id) && (everything || allow.has(id))),
     })).filter((g) => g.items.length > 0);
-  }, [deskStaff?.deskRole, navPro]);
+  }, [deskStaff?.deskRole, navPro, platformAdmin]);
 
   const [theme, setTheme] = useState<DeskTheme>(() => {
     if (typeof window === "undefined") return "brass-day";
@@ -1096,8 +1143,10 @@ export function App() {
         group: "Navigate",
         onSelect: () => navigate("/"),
       },
-    ],
-    [navigate, openFastBook, auditReady.blockers],
+    ].filter((item) =>
+      deskModuleAllowed(item.id, deskStaff?.deskRole, { platformAdmin }),
+    ),
+    [navigate, openFastBook, auditReady.blockers, deskStaff?.deskRole, platformAdmin],
   );
 
   const toggleTheme = () => setTheme((t) => nextDeskTheme(t));
@@ -1758,9 +1807,20 @@ export function App() {
           theme={theme}
           onClose={closeProfile}
           onSwitchStaff={onProfileSwitchStaff}
+          onSwitchHotel={
+            isOwnerDeskRole(deskStaff?.deskRole)
+              ? () => {
+                  setProfileOpen(false);
+                  setSwitchHotelOpen(true);
+                }
+              : undefined
+          }
           onToggleTheme={onProfileToggleTheme}
           onLogoutHotel={onProfileLogoutHotel}
         />
+        {switchHotelOpen ? (
+          <SwitchHotelPanel onClose={() => setSwitchHotelOpen(false)} />
+        ) : null}
 
         <main
           className={[
@@ -1927,8 +1987,11 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/loyalty" element={<LoyaltyPage />} />
       <Route path="/registry" element={<RegistryPage />} />
       <Route path="/staff-portal" element={<StaffPortalPage />} />
-      <Route path="/owner" element={<OwnerPage />} />
-      <Route path="/owner/command" element={<OwnerCommandPage />} />
+      <Route path="/owner" element={<OwnerOnly><OwnerPage /></OwnerOnly>} />
+      <Route
+        path="/owner/command"
+        element={<OwnerOnly><OwnerCommandPage /></OwnerOnly>}
+      />
       <Route path="/events" element={<EventsPage />} />
       <Route path="/services" element={<ServicesPage />} />
       <Route path="/cms" element={<CmsPage />} />

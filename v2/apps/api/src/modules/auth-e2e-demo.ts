@@ -42,7 +42,7 @@ const DEMO_STAFF = {
     pin: "9999",
     fullName: "Tenzin Norbu",
     deskRole: "gm",
-    homeRoute: "/owner",
+    homeRoute: "/desk",
     employeeCode: "E2E-GM",
   },
 } as const;

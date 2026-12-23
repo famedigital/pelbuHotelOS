@@ -114,6 +114,14 @@ export async function createReservationPersist(
         .limit(1);
       if (!agent[0]) return { ok: false, error: "AGENT_NOT_IN_PROPERTY" };
     }
+    const typeOwner = await db
+      .select({ propertyId: roomTypes.propertyId })
+      .from(roomTypes)
+      .where(eq(roomTypes.id, input.roomTypeId))
+      .limit(1);
+    if (typeOwner[0] && typeOwner[0].propertyId !== input.propertyId) {
+      return { ok: false, error: "ROOM_TYPE_NOT_IN_PROPERTY" };
+    }
     await db.transaction(async (tx) => {
       await tx
         .insert(roomTypes)
@@ -259,28 +267,43 @@ export async function updateBookingLinePersist(
     lineId: string;
     netAmount?: number;
     mealPlan?: string;
+    roomTypeId?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    if (input.netAmount == null && input.mealPlan == null) {
+    if (input.netAmount == null && input.mealPlan == null && input.roomTypeId == null) {
       return { ok: true };
     }
-    await db
-      .update(bookingLines)
-      .set({
-        ...(input.netAmount != null && Number.isFinite(input.netAmount)
-          ? { netAmount: money(input.netAmount) }
-          : {}),
-        ...(input.mealPlan != null ? { mealPlan: input.mealPlan } : {}),
-        version: sql`${bookingLines.version} + 1`,
-      })
-      .where(
-        and(
-          eq(bookingLines.id, input.lineId),
-          eq(bookingLines.bookingId, input.bookingId),
-          eq(bookingLines.propertyId, input.propertyId),
-        ),
-      );
+    const result = await db.transaction(async (tx) => {
+      if (input.roomTypeId != null) {
+        const owned = await tx
+          .select({ id: roomTypes.id })
+          .from(roomTypes)
+          .where(and(eq(roomTypes.id, input.roomTypeId), eq(roomTypes.propertyId, input.propertyId)))
+          .limit(1);
+        if (!owned[0]) return "ROOM_TYPE_NOT_IN_PROPERTY" as const;
+      }
+      const updated = await tx
+        .update(bookingLines)
+        .set({
+          ...(input.netAmount != null && Number.isFinite(input.netAmount)
+            ? { netAmount: money(input.netAmount) }
+            : {}),
+          ...(input.mealPlan != null ? { mealPlan: input.mealPlan } : {}),
+          ...(input.roomTypeId != null ? { roomTypeId: input.roomTypeId } : {}),
+          version: sql`${bookingLines.version} + 1`,
+        })
+        .where(
+          and(
+            eq(bookingLines.id, input.lineId),
+            eq(bookingLines.bookingId, input.bookingId),
+            eq(bookingLines.propertyId, input.propertyId),
+          ),
+        )
+        .returning({ id: bookingLines.id });
+      return updated[0] ? ("ok" as const) : ("BOOKING_LINE_NOT_FOUND" as const);
+    });
+    if (result !== "ok") return { ok: false, error: result };
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

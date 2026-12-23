@@ -6,7 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getDb, queryParams, requireDb } from "@hos-v2/db";
-import { resolveDeskHomeRoute } from "@hos-v2/domain";
+import { isOwnerDeskRole, resolveDeskHomeRoute } from "@hos-v2/domain";
 import { bearerToken, issueDeskToken, verifyDeskToken } from "../platform/desk-token.js";
 
 const PIN_PREFIX = "scrypt$";
@@ -133,8 +133,12 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
       if (!claims || (claims.role !== "hotel_desk" && claims.role !== "staff" && claims.role !== "owner" && claims.role !== "super_admin")) {
         return reply.code(401).send({ ok: false, error: "Hotel desk unlock required" });
       }
+      const orgWide =
+        claims.role === "owner" ||
+        claims.role === "super_admin" ||
+        (claims.role === "staff" && isOwnerDeskRole(claims.deskRole) && Boolean(claims.organizationId));
       const rows =
-        claims.role === "owner" || claims.role === "super_admin"
+        orgWide
           ? await queryParams<PropertyRow>(
               `SELECT id, slug, name, organization_id FROM v2.properties
                WHERE organization_id = $1::uuid
@@ -413,6 +417,109 @@ export async function registerAuthPinRoutes(app: FastifyInstance) {
       const status = (err as { statusCode?: number }).statusCode ?? 500;
       const message = err instanceof Error ? err.message : "PIN verification failed";
       req.log.error({ err }, "[auth/pin]");
+      return reply.code(status).send({ ok: false, error: message });
+    }
+  });
+
+  const switchHotelBody = z.object({
+    propertyId: z.string().uuid(),
+    pin: z.string().regex(/^\d{4,8}$/),
+  });
+
+  /**
+   * Owner hotel switch from inside the desk: the current owner PIN session proves the
+   * organization, and the owner PIN at the target hotel authenticates that hotel.
+   * Issues a fresh hotel gate + staff token for the target; never widens to non-owners.
+   */
+  app.post("/v1/auth/pin/switch-hotel", async (req, reply) => {
+    try {
+      assertDb();
+      const claims = verifyDeskToken(bearerToken(req.headers.authorization));
+      if (!claims || claims.role !== "staff" || !isOwnerDeskRole(claims.deskRole)) {
+        return reply.code(403).send({ ok: false, error: "Owner PIN session required to switch hotels" });
+      }
+      if (!claims.organizationId) {
+        return reply.code(403).send({ ok: false, error: "Organization scope required" });
+      }
+      const body = switchHotelBody.parse(req.body ?? {});
+      const property = await resolveProperty(body.propertyId);
+      if (property.organization_id !== claims.organizationId) {
+        return reply.code(403).send({ ok: false, error: "Hotel is outside your organization" });
+      }
+      if (property.id === claims.propertyId) {
+        return reply.code(400).send({ ok: false, error: "Already signed in to this hotel" });
+      }
+      const owners = await queryParams<StaffRow>(
+        `SELECT id, property_id, display_name, role, desk_role, employee_code, home_route,
+                pin_hash, pin_reset_required, can_login, active
+         FROM v2.staff
+         WHERE property_id = $1::uuid
+           AND active = true AND can_login = true
+           AND pin_hash IS NOT NULL AND pin_reset_required = false
+           AND lower(coalesce(desk_role, role)) = 'owner'`,
+        [property.id],
+      );
+      const staff = (owners ?? []).find((row) => verifyPin(body.pin, row.pin_hash));
+      if (!staff) {
+        req.log.warn(
+          { fromPropertyId: claims.propertyId, toPropertyId: property.id, staffId: claims.staffId },
+          "[auth/pin/switch-hotel] owner PIN rejected",
+        );
+        return reply.code(401).send({ ok: false, error: "Incorrect owner PIN for this hotel" });
+      }
+      const deskRole = staff.desk_role ?? staff.role;
+      const homeRoute = homeRouteForStaff({
+        deskRole,
+        homeRoute: staff.home_route,
+        employeeCode: staff.employee_code,
+      });
+      const hotelToken = issueDeskToken({
+        sub: `hotel:${property.id}`,
+        propertyId: property.id,
+        organizationId: property.organization_id,
+        role: "hotel_desk",
+        homeRoute: "/pin",
+      });
+      const token = issueDeskToken({
+        sub: staff.id,
+        role: "staff",
+        propertyId: property.id,
+        staffId: staff.id,
+        staffName: staff.display_name,
+        deskRole,
+        employeeCode: staff.employee_code,
+        organizationId: property.organization_id,
+        homeRoute,
+      });
+      req.log.info(
+        {
+          fromPropertyId: claims.propertyId,
+          toPropertyId: property.id,
+          fromStaffId: claims.staffId,
+          toStaffId: staff.id,
+        },
+        "[auth/pin/switch-hotel] owner switched hotel",
+      );
+      return {
+        ok: true,
+        hotelToken,
+        token,
+        homeRoute,
+        staff: {
+          id: staff.id,
+          fullName: staff.display_name,
+          deskRole,
+          employeeCode: staff.employee_code,
+        },
+        property,
+      };
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return reply.code(400).send({ ok: false, error: err.issues[0]?.message ?? "Invalid switch request" });
+      }
+      const status = (err as { statusCode?: number }).statusCode ?? 500;
+      const message = err instanceof Error ? err.message : "Hotel switch failed";
+      req.log.error({ err }, "[auth/pin/switch-hotel]");
       return reply.code(status).send({ ok: false, error: message });
     }
   });

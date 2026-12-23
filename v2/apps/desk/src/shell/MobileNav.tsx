@@ -12,6 +12,9 @@ import {
 import { SIDEBAR_GROUPS, springButter, springPress } from "@hos-v2/ui";
 import { ModuleIcon } from "./module-icons";
 import { openPosTillTab, posTillHref, writePosTabHandoff } from "../lib/open-pos-till";
+import { deskModuleAllowed } from "../lib/dept-sop";
+import { readDeskStaff } from "../lib/desk-session";
+import { readPlatformToken } from "../lib/registry-remote";
 
 const TITLE: Record<string, string> = {
   desk: "Desk",
@@ -197,7 +200,18 @@ export function MobileNav({ moreOpen, onMoreOpenChange }: MobileNavProps) {
                   <span className="text-[var(--hos-ink-3)]">›</span>
                 </button>
               </div>
-              {SIDEBAR_GROUPS.map((g) => (
+              {SIDEBAR_GROUPS.map((group) => {
+                const deskRole = readDeskStaff()?.deskRole;
+                const platformAdmin = Boolean(readPlatformToken());
+                return {
+                  ...group,
+                  items: group.items.filter((id) =>
+                    deskModuleAllowed(id, deskRole, { platformAdmin }),
+                  ),
+                };
+              })
+                .filter((g) => g.items.length > 0)
+                .map((g) => (
                 <div key={g.id} className="mb-4">
                   <h3 className="hos-rail-section mx-4 mb-2" data-tone={g.tone}>
                     {g.label}
