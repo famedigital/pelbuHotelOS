@@ -48,6 +48,7 @@ import { useOpsStore } from "../lib/ops-store";
 import { useSettingsStore } from "../lib/settings-store";
 import { useExtrasStore } from "../lib/extras-store";
 import { stayPax } from "../lib/stay-pax";
+import { HK_BOARD_META, HK_BOARD_ORDER, buildHkBoard } from "../lib/hk-print-board";
 
 type PrintLogistics = {
   nationality: string;
@@ -201,33 +202,6 @@ function dietForStay(stay: Stay): string | null {
   if (diets.length) return diets.join(" · ");
   if (stay.vip && flags.includes("vip_nut_free")) return DIET_FLAG_LABEL.diet_nut_free;
   return null;
-}
-
-function occupancyLabel(
-  roomHk: string,
-  stay: Stay | undefined,
-  businessDate: string,
-): string {
-  if (roomHk === "ooo") return "OOO";
-  if (!stay) {
-    if (roomHk === "dirty") return "Vacant Dirty";
-    if (roomHk === "clean" || roomHk === "inspected") return "Vacant Ready";
-    return "Vacant";
-  }
-  if (stay.status === "checked_in" && stay.checkOut === businessDate) return "Departing";
-  if (stay.status === "checked_in") return "Stayover";
-  if (stay.checkIn === businessDate) return "Arriving";
-  return "Assigned";
-}
-
-/** HK run order: departures, then arrivals to turn, dirty vacants, stayovers, ready, OOO. */
-function hkPriority(roomHk: string, stay: Stay | undefined, businessDate: string): number {
-  if (roomHk === "ooo") return 9;
-  if (stay?.status === "checked_in" && stay.checkOut === businessDate) return 0;
-  if (stay && stay.status !== "checked_in" && stay.checkIn === businessDate) return stay.vip ? 1 : 2;
-  if (!stay && roomHk === "dirty") return 3;
-  if (stay?.status === "checked_in") return stay.vip ? 4 : 5;
-  return 6;
 }
 
 function relativePrintTime(iso: string | null): string {
@@ -610,14 +584,9 @@ export function DepartmentPrintModal({
     return m;
   }, [stays, businessDate]);
 
-  const hkStats = useMemo(
-    () => ({
-      dirty: rooms.filter((r) => r.hkStatus === "dirty").length,
-      ready: rooms.filter((r) => r.hkStatus === "clean" || r.hkStatus === "inspected")
-        .length,
-      ooo: rooms.filter((r) => r.hkStatus === "ooo").length,
-    }),
-    [rooms],
+  const hkBoard = useMemo(
+    () => buildHkBoard(filteredHkRooms, (id) => hkStayForRoom.get(id), businessDate),
+    [filteredHkRooms, hkStayForRoom, businessDate],
   );
 
   const passKpi = useMemo(() => {
@@ -641,10 +610,10 @@ export function DepartmentPrintModal({
         ];
       case "hk":
         return [
-          { label: "Dirty", value: hkStats.dirty },
-          { label: "Ready", value: hkStats.ready },
-          { label: "OOO", value: hkStats.ooo },
-          { label: "Shown", value: filteredHkRooms.length },
+          { label: "To clean", value: hkBoard.counts.departure + hkBoard.counts.dirty },
+          { label: "Arriving", value: hkBoard.counts.arrival },
+          { label: "Stayover", value: hkBoard.counts.stayover },
+          { label: "Ready", value: hkBoard.counts.ready },
         ];
       case "fo":
         return [
@@ -666,7 +635,7 @@ export function DepartmentPrintModal({
     inHouse.length,
     orders.length,
     fbOrder?.total,
-    hkStats,
+    hkBoard,
     filteredHkRooms.length,
     handoverDeltas,
     immigrationRows.length,
@@ -1679,86 +1648,106 @@ export function DepartmentPrintModal({
             ) : null}
 
             {pass === "hk" ? (
-              <section className="space-y-3">
-                <div className="flex flex-wrap gap-3 text-[11px] font-bold">
-                  <span>Dirty: {hkStats.dirty}</span>
-                  <span>Vacant ready: {hkStats.ready}</span>
-                  <span>OOO: {hkStats.ooo}</span>
-                  <span>Listed: {filteredHkRooms.length}</span>
+              <section className="hos-hk-board space-y-3">
+                <div className="grid grid-cols-3 gap-1.5 text-center sm:grid-cols-6">
+                  {HK_BOARD_ORDER.map((c) => (
+                    <div key={c} className="rounded border border-black/60 px-1 py-1">
+                      <div className="text-[15px] font-black leading-none tabular-nums">
+                        {hkBoard.counts[c]}
+                      </div>
+                      <div className="mt-0.5 text-[9px] font-bold uppercase tracking-wide">
+                        {HK_BOARD_META[c].title}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  <h3 className="mb-1 text-[11px] font-black uppercase">
-                    Ground · Public areas
-                  </h3>
-                  <p className="m-0 text-[11px]">
-                    Lobby · Restaurant · Bar · Spa · Lift · Stairs — amenity check ☐
-                  </p>
-                </div>
-                {floors
-                  .map((floor) => {
-                    const floorRooms = filteredHkRooms
-                      .filter((r) => r.floor === floor)
-                      .sort(
-                        (a, b) =>
-                          hkPriority(a.hkStatus, hkStayForRoom.get(a.id), businessDate) -
-                            hkPriority(b.hkStatus, hkStayForRoom.get(b.id), businessDate) ||
-                          a.number.localeCompare(b.number, undefined, { numeric: true }),
-                      );
-                    if (floorRooms.length === 0) return null;
+
+                {hkBoard.groups.map(({ category, rooms: groupRooms }) => {
+                  const meta = HK_BOARD_META[category];
+                  const heading = (
+                    <h3 className="m-0 flex items-baseline justify-between gap-2 border-b-2 border-black pb-0.5 text-[12px] font-black uppercase">
+                      <span>
+                        {meta.title} · {groupRooms.length}
+                      </span>
+                      <span className="text-[10px] font-semibold normal-case">{meta.task}</span>
+                    </h3>
+                  );
+                  if (category === "ready" || category === "ooo") {
                     return (
-                      <div key={floor}>
-                        <h3 className="mb-1 text-[11px] font-black uppercase">
-                          {floorLabel(floor)} Floor
-                        </h3>
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Room</th>
-                              <th>Type</th>
-                              <th>Occupancy</th>
-                              <th>Linen ☐</th>
-                              <th>VIP / timing</th>
-                              <th>Maid</th>
-                              <th>Sup. ☐</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {floorRooms.map((r) => {
-                              const stay = hkStayForRoom.get(r.id);
-                              const maidId = assignments[r.id];
-                              const maid = maids.find((m) => m.id === maidId);
-                              const lg = stay?.logistics;
-                              const timing =
-                                stay && stay.checkIn === businessDate && stay.status !== "checked_in"
-                                  ? lg?.arrivalTime
-                                    ? `Arr ${lg.arrivalTime}`
-                                    : "Arr today"
-                                  : stay && stay.checkOut === businessDate && lg?.departureTime
-                                    ? `Dep ${lg.departureTime}`
-                                    : "";
-                              return (
-                                <tr key={r.id}>
-                                  <td className="font-mono font-bold">{r.number}</td>
-                                  <td>{r.typeCode}</td>
-                                  <td>
-                                    {occupancyLabel(r.hkStatus, stay, businessDate)}
-                                  </td>
-                                  <td className="text-center">☐</td>
-                                  <td>
-                                    {[stay?.vip ? "VIP tray" : "", timing].filter(Boolean).join(" · ") || "—"}
-                                  </td>
-                                  <td>{maid?.name ?? "—"}</td>
-                                  <td className="text-center">☐</td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
+                      <div key={category} className="break-inside-avoid">
+                        {heading}
+                        <p className="m-0 mt-1 font-mono text-[11px] leading-relaxed">
+                          {groupRooms.map((r) => r.number).join("  ·  ")}
+                        </p>
                       </div>
                     );
-                  })}
+                  }
+                  return (
+                    <div key={category} className="break-inside-avoid">
+                      {heading}
+                      <table className="mt-1 w-full table-fixed">
+                        <colgroup>
+                          <col style={{ width: "15%" }} />
+                          <col style={{ width: "17%" }} />
+                          <col style={{ width: "34%" }} />
+                          <col style={{ width: "24%" }} />
+                          <col style={{ width: "10%" }} />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th>Room</th>
+                            <th>Type</th>
+                            <th>Guest · note</th>
+                            <th>Maid</th>
+                            <th className="text-center">Done</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {groupRooms.map((r) => {
+                            const stay = hkStayForRoom.get(r.id);
+                            const maid = maids.find((m) => m.id === assignments[r.id]);
+                            const lg = stay?.logistics;
+                            const time =
+                              category === "arrival"
+                                ? lg?.arrivalTime
+                                  ? `arr ${lg.arrivalTime}`
+                                  : ""
+                                : category === "departure" && lg?.departureTime
+                                  ? `dep ${lg.departureTime}`
+                                  : "";
+                            const note = [
+                              stay ? `${stayPax(stay)} pax` : "",
+                              stay?.vip ? "VIP" : "",
+                              time,
+                              category === "dirty" || r.hkStatus !== "dirty" ? "" : "dirty",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            return (
+                              <tr key={r.id}>
+                                <td className="font-mono font-bold">{r.number}</td>
+                                <td className="truncate">{r.typeName || r.typeCode}</td>
+                                <td className="truncate">
+                                  {stay ? <strong>{stay.guestName}</strong> : null}
+                                  {stay && note ? " · " : ""}
+                                  {note || (stay ? "" : "—")}
+                                </td>
+                                <td className="truncate">{maid?.name ?? ""}</td>
+                                <td className="text-center text-[14px]">☐</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })}
+
+                <p className="m-0 border-t border-black/60 pt-1 text-[10px]">
+                  Public areas — Lobby ☐ · Restaurant ☐ · Bar ☐ · Spa ☐ · Stairs ☐ · Supervisor sign: ____________
+                </p>
                 {filteredHkRooms.length === 0 ? (
-                  <p className="m-0 text-[11px]">No rooms match floor / dirty filters.</p>
+                  <p className="m-0 text-[11px]">No rooms match the floor / dirty filter.</p>
                 ) : null}
               </section>
             ) : null}
