@@ -3,7 +3,7 @@
  * reservations.* commands. Money + lifecycle are fail-closed (ACK then cache).
  */
 import { create } from "zustand";
-import { assertGuestIdDocument } from "@hos-v2/domain";
+import { assertGuestIdDocument, earlyDeparturePlan, moveFromDatePlan } from "@hos-v2/domain";
 import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "./api";
 import { verifyDeskManagerPin } from "./desk-pin";
 import { SC_GST_GROSS_FACTOR } from "./property-tax-policy";
@@ -39,6 +39,13 @@ import {
   syncUpdateGuestRosterRemote,
   syncUpdateStayNotesRemote,
   syncVoidLineRemote,
+  syncRebillNightsRemote,
+  syncEarlyDepartureRemote,
+  syncJoinGroupRemote,
+  mapApiFolioKind,
+  type RebillLineAck,
+  type RebillNightInput,
+  type RebillNightsAck,
 } from "./fo-remote";
 import { allocateFolioNo, allocateReceiptNo } from "./doc-numbers";
 import { initialExtraBedPlans, roomGetsExtraBed } from "./extra-bed-plans";
@@ -74,6 +81,11 @@ export type FolioLineKind =
   | "fb"
   | "laundry"
   | "minibar"
+  | "transport"
+  | "fee_early_departure"
+  | "damage"
+  | "lost_key"
+  | "paid_out"
   | "sc"
   | "bst"
   | "payment"
@@ -124,6 +136,10 @@ export type DailyStayPlan = {
   nightlyNet: number;
   mealPlan: MealPlan;
   extraBed?: boolean;
+  /** Free night (FOC) — room Nu 0 with a required reason; meals still follow mealPlan. */
+  focReason?: string;
+  /** API room type billed this night (room move / upgrade from a date). Not persisted in the plan. */
+  roomTypeId?: string;
 };
 
 /** Sharing guest on the same room (max 3 companions in roster UI). */
@@ -296,6 +312,8 @@ type AssignRoomOpts = {
   allowUpgrade?: boolean;
   /** Server audit reason when mode is move. */
   moveReason?: MoveRoomInput["reason"];
+  /** Mid-stay move from this night; nights before it keep their room. */
+  fromDate?: string;
 };
 
 export type RoomBlock = {
@@ -546,11 +564,14 @@ type FrontOfficeState = UiState & {
     kind: FolioLineKind,
     actor?: string,
     stream?: FolioStream,
+    /** Fresh per user action by default; pass a stable key only for one-shot sources (a laundry bag). */
+    idempotencyKey?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Server checks the manager PIN (manager role) — the desk never decides it. */
   voidFolioLine: (
     stayId: string,
     lineId: string,
-    pinConfirmed: boolean,
+    approval: { managerPin: string; reason: string },
     actor?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Pre-arrival category change — server first; refuses when an assigned room is another category. */
@@ -561,9 +582,35 @@ type FrontOfficeState = UiState & {
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   updateStayRate: (
     stayId: string,
-    patch: { mealPlan?: MealPlan; nightlyNet?: number; dailyPlans?: DailyStayPlan[] },
+    patch: {
+      mealPlan?: MealPlan;
+      nightlyNet?: number;
+      dailyPlans?: DailyStayPlan[];
+      /** Shown on reversal lines (e.g. "Upgrade from 24 Dec", "FOC · AC broken"). */
+      reason?: string;
+    },
     actor?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Guest leaves before booked check-out: bill + dates fixed on the server, then normal checkout. */
+  earlyDeparture: (
+    stayId: string,
+    input: { reason: string; feeNet: number },
+    actor?: string,
+  ) => Promise<{ ok: true; checkOut: string; nightsDropped: number } | { ok: false; error: string }>;
+  /**
+   * Extra room for the same party from a night: new booking in the same group (created for a solo
+   * stay), same agency, meal plan, billing mode and check-out.
+   */
+  addRoomToParty: (
+    stayId: string,
+    input: {
+      fromDate: string;
+      typeCode: RoomTypeCode;
+      roomId: string | null;
+      guestName: string;
+      nightlyNet: number;
+    },
+  ) => Promise<{ ok: true; stay: Stay; warning?: string } | { ok: false; error: string }>;
   upsertGroupMeta: (meta: GroupMeta) => void;
   /** Rename a tour group on the server; local labels change only after the ACK. */
   renameGroup: (groupId: string, name: string) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -631,6 +678,7 @@ type FrontOfficeState = UiState & {
    * re-post the same net under current tax policy (SC only). Payments untouched.
    */
   stripGstFromOpenBills: (
+    managerPin: string,
     actor?: string,
   ) => Promise<
     | { ok: true; stays: number; linesReposted: number }
@@ -972,11 +1020,19 @@ function dateFromPackageDesc(desc: string): string | null {
 function isPackageFolioLine(l: FolioLine): boolean {
   return (
     !l.voided &&
+    !l.description.startsWith("Reversal · ") &&
     (isMealPlanFolioLine(l) || isRoomNightFolioLine(l) || isExtraBedFolioLine(l))
   );
 }
 
 /** API void is append-only (original stays; reversal nets it). Skip already-reversed. */
+export function folioLineIsReversed(
+  lines: FolioLine[],
+  line: FolioLine,
+): boolean {
+  return packageLineAlreadyReversed(lines, line);
+}
+
 function packageLineAlreadyReversed(
   lines: FolioLine[],
   line: FolioLine,
@@ -1030,7 +1086,7 @@ export function buildStayPackageFolioLines(
 ): FolioLine[] {
   const stream = packageStreamForStay(stay);
   const dates = datesBetween(stay.checkIn, stay.checkOut);
-  const schedule =
+  const schedule: DailyStayPlan[] =
     plans ??
     stay.dailyPlans ??
     dates.map((date) => ({
@@ -1043,7 +1099,7 @@ export function buildStayPackageFolioLines(
   const lines: FolioLine[] = [];
   for (const d of dates) {
     const plan = byDate.get(d);
-    const nightly = plan?.nightlyNet ?? stay.nightlyNet;
+    const nightly = plan?.focReason ? 0 : plan?.nightlyNet ?? stay.nightlyNet;
     const meal = plan?.mealPlan ?? stay.mealPlan;
     const mealNet = stayMealNet(stay, meal);
     /* Skip Nu 0 package lines — FOC / complementary must leave folio empty. */
@@ -1064,6 +1120,64 @@ export function buildStayPackageFolioLines(
     }
   }
   return lines;
+}
+
+/** Full per-night schedule for `stay.rebillNights` (room net · meal net · extra bed · FOC). */
+export function rebillNightsForStay(
+  stay: Pick<Stay, "checkIn" | "checkOut" | "adults" | "children" | "agencyName" | "typeCode">,
+  plans: DailyStayPlan[] | undefined,
+  nightlyNet: number,
+  mealPlan: MealPlan,
+): RebillNightInput[] {
+  const byDate = new Map((plans ?? []).map((p) => [p.date, p]));
+  return datesBetween(stay.checkIn, stay.checkOut).map((date) => {
+    const p = byDate.get(date);
+    const meal = p?.mealPlan ?? mealPlan;
+    return {
+      date,
+      mealPlan: meal,
+      nightlyNet: p?.focReason ? 0 : Math.max(0, p?.nightlyNet ?? nightlyNet),
+      mealNet: stayMealNet(stay, meal),
+      ...(p?.extraBed ? { extraBed: true, extraBedNet: EXTRA_BED_NIGHTLY_NET } : {}),
+      ...(p?.focReason ? { focReason: p.focReason } : {}),
+      ...(p?.roomTypeId ? { roomTypeId: p.roomTypeId } : {}),
+    };
+  });
+}
+
+/** Append server-acked rebill lines; originals stay active (API reversal nets them). */
+function stayWithRebill(st: Stay, ack: RebillNightsAck, entry: Stay["audit"][number]): Stay {
+  const existing = new Set(st.folioLines.map((l) => l.id));
+  const toLine = (l: RebillLineAck, kind: FolioLineKind): FolioLine => ({
+    id: l.id,
+    postedAt: nowIso(),
+    kind,
+    description: l.description,
+    netAmount: l.netAmount,
+    scAmount: l.scAmount,
+    bstAmount: l.gstAmount,
+    totalAmount: l.totalAmount,
+    voided: false,
+    stream: l.stream,
+  });
+  const added = [
+    ...ack.reversed.map((r) => toLine(r, "adjustment")),
+    ...ack.posted.map((p) => toLine(p, mapApiFolioKind(p.kind))),
+  ].filter((l) => !existing.has(l.id));
+  const folioLines = [...st.folioLines, ...added];
+  return {
+    ...st,
+    checkOut: ack.checkOut,
+    dailyPlans: ack.dailyPlans.map((d) => ({
+      date: d.date,
+      mealPlan: d.mealPlan,
+      nightlyNet: d.nightlyNet,
+      ...(d.extraBed ? { extraBed: true } : {}),
+      ...(d.focReason ? { focReason: d.focReason } : {}),
+    })),
+    ...withSyncedFolioBalances(st, folioLines),
+    audit: [entry, ...st.audit],
+  };
 }
 
 /** Void package lines and append rebuilt room/meal/extra-bed charges (append-only). */
@@ -2839,11 +2953,19 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     if (!stay || !room) return { ok: false, error: "Stay or room not found" };
     if (room.hkStatus === "ooo") return { ok: false, error: "Room is out of order" };
 
+    const split = moveFromDatePlan({
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
+      businessDate: state.businessDate,
+      inHouse: stay.status === "checked_in",
+      ...(opts?.fromDate ? { fromDate: opts.fromDate } : {}),
+    });
+    if (!split.ok) return { ok: false, error: split.error };
     const blockHit = state.roomBlocks.find(
       (b) =>
         b.roomId === roomId &&
         b.fromDate < stay.checkOut &&
-        b.toDate > stay.checkIn,
+        b.toDate > split.fromDate,
     );
     if (blockHit) {
       return {
@@ -2886,7 +3008,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       };
     }
 
-    for (const d of datesBetween(stay.checkIn, stay.checkOut)) {
+    for (const d of split.movedNights) {
       const clash = roomOccupiedOn(state.stays, roomId, d, stayId);
       if (clash) {
         return {
@@ -2916,34 +3038,34 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       : opts?.allowUpgrade && typeMismatch
         ? "upgrade"
         : "assign";
-    let remote = await syncAssignRoomRemote({
+    const fromDate = split.keptNights.length > 0 ? split.fromDate : undefined;
+    const remoteInput = {
       bookingLineId: lineId,
       deskRoomId: roomId,
       mode,
       reason: opts?.moveReason,
       dirtyOverridePin: opts?.dirtyOverridePin,
-    });
+      ...(fromDate ? { fromDate } : {}),
+    } as const;
+    let remote = await syncAssignRoomRemote(remoteInput);
     /* Retry once after full inventory push if API never saw the room. */
     if (
       !remote.ok &&
       /room not found|not found/i.test(remote.error)
     ) {
       await ensureInventoryRemote(get().rooms);
-      remote = await syncAssignRoomRemote({
-        bookingLineId: lineId,
-        deskRoomId: roomId,
-        mode,
-        reason: opts?.moveReason,
-        dirtyOverridePin: opts?.dirtyOverridePin,
-      });
+      remote = await syncAssignRoomRemote(remoteInput);
     }
     if (!remote.ok) return { ok: false, error: remote.error };
 
+    /* A move that starts on a later night leaves the guest in the current room until then. */
+    const movesNow = !fromDate || fromDate <= get().businessDate;
+    const fromLabel = fromDate ? ` from ${fromDate}` : "";
     const auditMsg =
       mode === "upgrade"
-        ? `Complimentary upgrade → Rm ${room.number} (${stay.typeCode}→${room.typeCode}, rate kept)`
+        ? `Upgrade → Rm ${room.number}${fromLabel} (${stay.typeCode}→${room.typeCode}, rate kept)`
         : mode === "move"
-          ? `Room move → ${room.number} (${(opts?.moveReason ?? "operations").replace("_", " ")})`
+          ? `Room move → ${room.number}${fromLabel} (${(opts?.moveReason ?? "operations").replace("_", " ")})`
           : `Assigned room ${room.number}`;
 
     set((s) => ({
@@ -2952,14 +3074,18 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           ? st
           : {
               ...st,
-              roomId: room.id,
-              roomNumber: room.number,
-              typeCode: mode === "upgrade" ? room.typeCode : st.typeCode,
+              ...(movesNow
+                ? {
+                    roomId: room.id,
+                    roomNumber: room.number,
+                    typeCode: mode === "upgrade" ? room.typeCode : st.typeCode,
+                  }
+                : {}),
               audit: [audit(auditMsg, actor), ...st.audit],
             },
       ),
       rooms: s.rooms.map((r) =>
-        r.id === roomId && stay.status === "checked_in"
+        r.id === roomId && stay.status === "checked_in" && movesNow
           ? { ...r, hkStatus: "occupied" as const }
           : r,
       ),
@@ -3202,12 +3328,11 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           : {
               ...st,
               checkOut: newCheckOut,
-              folioLines: [
-                ...st.folioLines.map((l) =>
-                  voidedIds.has(l.id) ? { ...l, voided: true } : l,
-                ),
-                ...reverseLines,
-              ],
+              /* Originals stay active — each server reversal nets its line. */
+              ...withSyncedFolioBalances(st, [
+                ...st.folioLines,
+                ...reverseLines.filter((r) => !st.folioLines.some((l) => l.id === r.id)),
+              ]),
               audit: [
                 audit(
                   `Stay shortened to ${newCheckOut} (−${remote.data.removedNights.length} night${remote.data.removedNights.length === 1 ? "" : "s"})${reverseLines.length ? ` · ${reverseLines.length} reversal(s)` : ""}`,
@@ -3552,7 +3677,6 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         reason: "Revert check-in · package reversal",
       });
       if (!voided.ok) return { ok: false, error: voided.error };
-      voidedIds.add(line.id);
       if (!fresh.folioLines.some((l) => l.id === voided.data.reversalId)) {
         reverseLines.push({
           id: voided.data.reversalId,
@@ -3818,7 +3942,15 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     return { ok: true, receiptNo };
   },
 
-  postCharge: async (stayId, description, netAmount, kind, actor = ACTOR_DEFAULT, stream) => {
+  postCharge: async (
+    stayId,
+    description,
+    netAmount,
+    kind,
+    actor = ACTOR_DEFAULT,
+    stream,
+    idempotencyKey = crypto.randomUUID(),
+  ) => {
     if (get().apiOffline) {
       return { ok: false, error: "API offline — cannot post charge" };
     }
@@ -3838,20 +3970,13 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     if (!isApiUuid(folioId)) {
       return { ok: false, error: "API folio missing — cannot post charge" };
     }
-    const bookingKey = stay.apiBookingId ?? stayId;
     const remote = await syncPostChargeRemote({
       folioId,
       description,
       netAmount,
       kind,
       stream: resolved,
-      idempotencyKey: commandIdempotencyKey(
-        "charge",
-        bookingKey,
-        kind,
-        description,
-        String(Math.round(netAmount * 100)),
-      ),
+      idempotencyKey,
     });
     if (!remote.ok) return { ok: false, error: remote.error };
     if (stay.folioLines.some((l) => l.id === remote.data.id)) {
@@ -3890,10 +4015,13 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     return { ok: true };
   },
 
-  voidFolioLine: async (stayId, lineId, pinConfirmed, actor = ACTOR_DEFAULT) => {
-    if (!pinConfirmed) {
-      return { ok: false, error: "Manager PIN required to void folio line" };
+  voidFolioLine: async (stayId, lineId, approval, actor = ACTOR_DEFAULT) => {
+    const managerPin = approval.managerPin.trim();
+    const reason = approval.reason.trim();
+    if (!/^\d{4,8}$/.test(managerPin)) {
+      return { ok: false, error: "Manager PIN must be 4–8 digits" };
     }
+    if (reason.length < 2) return { ok: false, error: "Say why this line is reversed" };
     const stay = get().stays.find((s) => s.id === stayId);
     if (!stay) return { ok: false, error: "Stay not found" };
     const line = stay.folioLines.find((l) => l.id === lineId);
@@ -3909,20 +4037,17 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     if (!isApiUuid(folioId) || !isApiUuid(lineId)) {
       return { ok: false, error: "API folio/line required for append-only void" };
     }
-    const remote = await syncVoidLineRemote({
-      folioId,
-      lineId,
-      reason: "Desk void with manager PIN",
-    });
+    const remote = await syncVoidLineRemote({ folioId, lineId, reason, managerPin });
     if (!remote.ok) return { ok: false, error: remote.error };
+    /* Original stays active; the reversal nets it (marking it voided too double-credited the bill). */
     const reversal: FolioLine = {
       id: remote.data.reversalId,
       postedAt: remote.data.postedAt ?? nowIso(),
       kind: "adjustment",
       description: remote.data.description,
-      netAmount: remote.data.netAmount,
-      scAmount: 0,
-      bstAmount: 0,
+      netAmount: -line.netAmount,
+      scAmount: -line.scAmount,
+      bstAmount: -line.bstAmount,
       totalAmount: remote.data.totalAmount,
       voided: false,
       stream: line.stream,
@@ -3930,18 +4055,14 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     set((s) => ({
       stays: s.stays.map((st) => {
         if (st.id !== stayId) return st;
-        const folioLines = [
-          ...st.folioLines.map((l) =>
-            l.id === lineId ? { ...l, voided: true } : l,
-          ),
-          reversal,
-        ];
+        if (st.folioLines.some((l) => l.id === reversal.id)) return st;
+        const folioLines = [...st.folioLines, reversal];
         return {
           ...st,
           ...withSyncedFolioBalances(st, folioLines),
           audit: [
             audit(
-              `Reversal · ${line.description} (${formatNu(line.totalAmount)}) · PIN audit`,
+              `Reversal · ${line.description} (${formatNu(line.totalAmount)}) · ${reason} · manager PIN`,
               actor,
             ),
             ...st.audit,
@@ -3999,76 +4120,44 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       return { ok: false, error: "Nightly net must be ≥ 0" };
     }
 
-    /* In-house + departed: void package lines remotely, then rebuild. */
+    /* In-house + departed: server reverses and reposts only the nights that changed (atomic). */
     if (stay.status === "checked_in" || stay.status === "checked_out") {
-      const reverseLines: FolioLine[] = [];
-      const existingIds = new Set(stay.folioLines.map((l) => l.id));
-      for (const line of stay.folioLines) {
-        if (!isPackageFolioLine(line) || !isApiUuid(line.id)) continue;
-        if (packageLineAlreadyReversed(stay.folioLines, line)) continue;
-        const folioId =
-          line.stream === "master" && isApiUuid(stay.apiAgencyFolioId)
-            ? stay.apiAgencyFolioId
-            : stay.apiFolioId;
-        if (!isApiUuid(folioId)) continue;
-        const voided = await syncVoidLineRemote({
-          folioId,
-          lineId: line.id,
-          reason: "Package rebuild · rate/meal change",
-        });
-        if (!voided.ok) return { ok: false, error: voided.error };
-        if (existingIds.has(voided.data.reversalId)) continue;
-        existingIds.add(voided.data.reversalId);
-        /* Mirror original tax totals — API quoteNight can disagree with sheet-quote nets (−280 FOC leak). */
-        reverseLines.push({
-          id: voided.data.reversalId,
-          postedAt: voided.data.postedAt ?? nowIso(),
-          kind: "adjustment",
-          description: voided.data.description,
-          netAmount: -line.netAmount,
-          scAmount: -line.scAmount,
-          bstAmount: -line.bstAmount,
-          totalAmount: -line.totalAmount,
-          voided: false,
-          stream: line.stream,
-        });
+      if (!isApiUuid(stay.apiBookingId)) {
+        return { ok: false, error: "Stay is not saved on the server — cannot change the bill" };
       }
+      const nextMeal = patch.mealPlan ?? stay.mealPlan;
+      const nextNet = patch.nightlyNet ?? stay.nightlyNet;
+      const nextPlans =
+        patch.dailyPlans ??
+        stay.dailyPlans?.map((d) => ({
+          ...d,
+          mealPlan: patch.mealPlan ?? d.mealPlan,
+          nightlyNet: patch.nightlyNet ?? d.nightlyNet,
+        }));
+      const res = await syncRebillNightsRemote({
+        bookingId: stay.apiBookingId,
+        reason: patch.reason?.trim() || "Rate/meal change",
+        nights: rebillNightsForStay(stay, nextPlans, nextNet, nextMeal),
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!res.ok) return { ok: false, error: res.error };
       set((s) => ({
-        stays: s.stays.map((st) => {
-          if (st.id !== stayId) return st;
-          const nextMeal = patch.mealPlan ?? st.mealPlan;
-          const nextNet = patch.nightlyNet ?? st.nightlyNet;
-          const nextPlans =
-            patch.dailyPlans ??
-            (st.dailyPlans
-              ? st.dailyPlans.map((d) => ({
-                  ...d,
-                  mealPlan: patch.mealPlan ?? d.mealPlan,
-                  nightlyNet: patch.nightlyNet ?? d.nightlyNet,
-                }))
-              : undefined);
-          /* Keep originals active — API void is append-only reversal (net → 0).
-             Marking voided + adding reversal double-credits (FOC showed Nu −5,880). */
-          const folioLines = [...st.folioLines, ...reverseLines];
-          return {
-            ...st,
-            mealPlan: nextMeal,
-            nightlyNet: nextNet,
-            dailyPlans: nextPlans,
-            ...withSyncedFolioBalances(st, folioLines),
-            audit: [
-              audit(
-                `Rate/meal → ledger rebuild · ${nextMeal} · ${formatNu(nextNet)}/night`,
-                actor,
+        stays: s.stays.map((st) =>
+          st.id !== stayId
+            ? st
+            : stayWithRebill(
+                { ...st, mealPlan: nextMeal, nightlyNet: nextNet },
+                res.data,
+                audit(
+                  res.data.changedDates.length > 0
+                    ? `Re-billed ${res.data.changedDates.length} night(s) · ${res.data.changedDates.join(", ")}`
+                    : "Night schedule saved · bill unchanged",
+                  actor,
+                ),
               ),
-              ...st.audit,
-            ],
-          };
-        }),
+        ),
         liveRevision: s.liveRevision + 1,
       }));
-      const posted = await get().ensurePackageChargesPosted(stayId, actor);
-      if (!posted.ok) return { ok: false, error: posted.error };
       return { ok: true };
     }
 
@@ -4126,6 +4215,127 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       liveRevision: s.liveRevision + 1,
     }));
     return { ok: true };
+  },
+
+  earlyDeparture: async (stayId, input, actor = ACTOR_DEFAULT) => {
+    const state = get();
+    const stay = state.stays.find((s) => s.id === stayId);
+    if (!stay) return { ok: false, error: "Stay not found" };
+    if (stay.status !== "checked_in") {
+      return { ok: false, error: "Only an in-house stay can leave early" };
+    }
+    if (!isApiUuid(stay.apiBookingId)) {
+      return { ok: false, error: "Stay is not saved on the server — cannot change the bill" };
+    }
+    const reason = input.reason.trim();
+    if (reason.length < 2) return { ok: false, error: "Say why the guest is leaving early" };
+    if (!(input.feeNet >= 0)) return { ok: false, error: "Fee must be Nu 0 or more" };
+    const plan = earlyDeparturePlan(stay.checkIn, stay.checkOut, state.businessDate);
+    if (!plan.ok) return { ok: false, error: plan.error };
+    const newCheckOut = plan.checkOut;
+    const res = await syncEarlyDepartureRemote({
+      bookingId: stay.apiBookingId,
+      reason,
+      nights: rebillNightsForStay(
+        { ...stay, checkOut: newCheckOut },
+        stay.dailyPlans,
+        stay.nightlyNet,
+        stay.mealPlan,
+      ),
+      feeNet: Math.round(input.feeNet * 100) / 100,
+      idempotencyKey: newIdempotencyKey(),
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    const dropped = plan.unusedNights.length;
+    set((s) => ({
+      stays: s.stays.map((st) =>
+        st.id !== stayId
+          ? st
+          : stayWithRebill(
+              st,
+              res.data,
+              audit(
+                `Leaving early · check-out ${res.data.checkOut} · ${dropped} night(s) removed${
+                  input.feeNet > 0 ? ` · fee ${formatNu(input.feeNet)}` : ""
+                } · ${reason}`,
+                actor,
+              ),
+            ),
+      ),
+      liveRevision: s.liveRevision + 1,
+    }));
+    return { ok: true, checkOut: res.data.checkOut, nightsDropped: dropped };
+  },
+
+  addRoomToParty: async (stayId, input) => {
+    const state = get();
+    const lead = state.stays.find((s) => s.id === stayId);
+    if (!lead) return { ok: false, error: "Stay not found" };
+    if (!["confirmed", "held", "checked_in"].includes(lead.status)) {
+      return { ok: false, error: "Only a live stay can add a room" };
+    }
+    const split = moveFromDatePlan({
+      checkIn: lead.checkIn,
+      checkOut: lead.checkOut,
+      businessDate: state.businessDate,
+      inHouse: lead.status === "checked_in",
+      fromDate: input.fromDate,
+    });
+    if (!split.ok) return { ok: false, error: split.error };
+    const guestName = input.guestName.trim();
+    if (guestName.length < 2) return { ok: false, error: "Enter the guest name for the new room" };
+    if (!(input.nightlyNet >= 0)) return { ok: false, error: "Rate must be Nu 0 or more" };
+    if (!isApiUuid(lead.apiBookingId)) {
+      return { ok: false, error: "Stay is not saved on the server yet" };
+    }
+    const soloLead = !isApiUuid(lead.groupId);
+    const groupId = soloLead ? crypto.randomUUID() : lead.groupId!;
+    const groupName = lead.groupName?.trim() || `${lead.guestName} party`;
+
+    const created = await get().createBooking({
+      guestName,
+      typeCode: input.typeCode,
+      checkIn: split.fromDate,
+      checkOut: lead.checkOut,
+      mealPlan: lead.mealPlan,
+      source: lead.source,
+      roomId: input.roomId,
+      groupId,
+      groupName,
+      agencyName: lead.agencyName,
+      uniformNightlyNet: input.nightlyNet,
+      ...(lead.adults ? { adults: lead.adults } : {}),
+    });
+    if (!created.ok) return created;
+
+    const warnings: string[] = created.assignWarning ? [created.assignWarning] : [];
+    if (soloLead) {
+      const joined = await syncJoinGroupRemote({ bookingId: lead.apiBookingId!, groupId });
+      if (!joined.ok) {
+        warnings.push(`New room booked, but ${lead.guestName} was not linked to the party (${joined.error})`);
+      } else {
+        set((s) => ({
+          stays: s.stays.map((st) =>
+            st.id === stayId
+              ? {
+                  ...st,
+                  groupId,
+                  groupName: joined.groupName,
+                  audit: [audit(`Joined party · ${joined.groupName}`), ...st.audit],
+                }
+              : st,
+          ),
+          liveRevision: s.liveRevision + 1,
+        }));
+      }
+    }
+    const mode = stayBillingMode(lead);
+    if (mode !== "standard") {
+      const billed = await get().setBillingMode(created.stay.id, mode);
+      if (!billed.ok) warnings.push(`Billing mode not copied (${billed.error})`);
+    }
+    const stay = get().stays.find((s) => s.id === created.stay.id) ?? created.stay;
+    return { ok: true, stay, ...(warnings.length ? { warning: warnings.join(" · ") } : {}) };
   },
 
   upsertGroupMeta: (meta) => {
@@ -4461,7 +4671,10 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     return { ok: true, settled, totalAmount, blocked };
   },
 
-  stripGstFromOpenBills: async (actor = ACTOR_DEFAULT) => {
+  stripGstFromOpenBills: async (managerPin, actor = ACTOR_DEFAULT) => {
+    if (!/^\d{4,8}$/.test(managerPin.trim())) {
+      return { ok: false, error: "Manager PIN must be 4–8 digits" };
+    }
     const open = get().stays.filter(
       (s) => !["checked_out", "cancelled", "no_show"].includes(s.status),
     );
@@ -4475,7 +4688,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           l.kind !== "payment" &&
           l.kind !== "adjustment" &&
           l.bstAmount > 0 &&
-          isApiUuid(l.id),
+          isApiUuid(l.id) &&
+          !folioLineIsReversed(st.folioLines, l),
       );
       if (withGst.length === 0) continue;
 
@@ -4498,6 +4712,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           folioId,
           lineId: line.id,
           reason: "GST strip · SC-only tax policy",
+          managerPin,
         });
         if (!voided.ok) return { ok: false, error: voided.error };
         voidedIds.add(line.id);
@@ -4506,9 +4721,9 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           postedAt: voided.data.postedAt ?? nowIso(),
           kind: "adjustment",
           description: voided.data.description,
-          netAmount: voided.data.netAmount,
-          scAmount: 0,
-          bstAmount: 0,
+          netAmount: -line.netAmount,
+          scAmount: -line.scAmount,
+          bstAmount: -line.bstAmount,
           totalAmount: voided.data.totalAmount,
           voided: false,
           stream: line.stream,
@@ -4551,13 +4766,11 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
             ? x
             : {
                 ...x,
-                folioLines: [
-                  ...x.folioLines.map((l) =>
-                    voidedIds.has(l.id) ? { ...l, voided: true } : l,
-                  ),
-                  ...reverseLines,
-                  ...rebuilt,
-                ],
+                ...withSyncedFolioBalances(x, [
+                  ...x.folioLines,
+                  ...reverseLines.filter((r) => !x.folioLines.some((l) => l.id === r.id)),
+                  ...rebuilt.filter((r) => !x.folioLines.some((l) => l.id === r.id)),
+                ]),
                 audit: [
                   audit(
                     `GST stripped from ${withGst.length} folio line(s) · SC-only (API ACK)`,

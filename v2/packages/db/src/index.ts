@@ -35,8 +35,10 @@ export {
   closeBusinessDayPersist,
   type CloseBusinessDayResult,
   assignRoomsPersist,
+  currentRoomForLine,
   blockRoomPersist,
   changeBookingDatesPersist,
+  setBookingGroupPersist,
   createReservationPersist,
   createRoomPersist,
   updateRoomPersist,
@@ -54,6 +56,10 @@ export {
   upsertRoomTypePersist,
   voidLineWithReversalPersist,
   type FoHydrateSnapshot,
+  type FoDailyPlan,
+  parseDailyPlans,
+  rebillNightsPersist,
+  type RebillLegInput,
 } from "./fo-persist.js";
 export {
   issueFiscalDocPersist,

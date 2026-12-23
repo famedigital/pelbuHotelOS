@@ -3,7 +3,7 @@
  * Memory store remains the fast path; these functions dual-write for restart survival.
  * SOURCE-MAP: REINVENT — schema v2 bookings/folios/folio_lines/payments.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "./client.js";
 import {
   agents,
@@ -729,6 +729,22 @@ export async function closeBusinessDayPersist(
   }
 }
 
+/**
+ * The room a line is "in" when a stay spans rooms (moved from a date): tonight's room, else the
+ * next night ahead (not arrived yet), else the last night (departed).
+ */
+export function currentRoomForLine(
+  assigns: readonly { stayDate: string; roomId: string }[],
+  businessDate: string,
+): string | null {
+  if (assigns.length === 0) return null;
+  const sorted = [...assigns].sort((a, b) => a.stayDate.localeCompare(b.stayDate));
+  const tonight = sorted.find((a) => a.stayDate === businessDate);
+  if (tonight) return tonight.roomId;
+  const ahead = sorted.find((a) => a.stayDate > businessDate);
+  return (ahead ?? sorted[sorted.length - 1]!).roomId;
+}
+
 export async function assignRoomsPersist(
   db: Db,
   input: {
@@ -737,6 +753,8 @@ export async function assignRoomsPersist(
     roomId: string;
     stayDates: string[];
     assignmentIds: string[];
+    /** Move from this night only — earlier nights keep their room. */
+    fromDate?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -749,6 +767,7 @@ export async function assignRoomsPersist(
             eq(roomAssignments.propertyId, input.propertyId),
             eq(roomAssignments.bookingLineId, input.bookingLineId),
             eq(roomAssignments.active, true),
+            ...(input.fromDate ? [gte(roomAssignments.stayDate, input.fromDate)] : []),
           ),
         );
       for (let i = 0; i < input.stayDates.length; i++) {
@@ -769,6 +788,34 @@ export async function assignRoomsPersist(
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[fo-persist] assignRoomsPersist failed", { err: msg });
     return { ok: false, error: "FO_ASSIGN_PERSIST_FAILED" };
+  }
+}
+
+/** Put a solo booking into an existing group of the same property (add a room to the party). */
+export async function setBookingGroupPersist(
+  db: Db,
+  input: { propertyId: string; bookingId: string; groupId: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [group] = await tx
+        .select({ id: groups.id })
+        .from(groups)
+        .where(and(eq(groups.id, input.groupId), eq(groups.propertyId, input.propertyId)))
+        .limit(1);
+      if (!group) return { ok: false as const, error: "GROUP_NOT_FOUND" };
+      const updated = await tx
+        .update(bookings)
+        .set({ groupId: input.groupId, version: sql`${bookings.version} + 1` })
+        .where(and(eq(bookings.id, input.bookingId), eq(bookings.propertyId, input.propertyId)))
+        .returning({ id: bookings.id });
+      if (updated.length === 0) return { ok: false as const, error: "BOOKING_NOT_FOUND" };
+      return { ok: true as const };
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] setBookingGroupPersist failed", { err: msg });
+    return { ok: false, error: "FO_GROUP_PERSIST_FAILED" };
   }
 }
 
@@ -990,6 +1037,152 @@ export async function voidLineWithReversalPersist(
   }
 }
 
+export type RebillLegInput = {
+  id: string;
+  folioId: string;
+  kind: string;
+  description: string;
+  netAmount: number;
+  scAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+  idempotencyKey: string;
+  serviceDate: string | null;
+};
+
+/**
+ * Atomic per-night rebill: lock the booking's folios + line, append reversals for changed
+ * nights, append the new night lines, and save the schedule — all or nothing.
+ */
+export async function rebillNightsPersist(
+  db: Db,
+  input: {
+    propertyId: string;
+    bookingId: string;
+    bookingLineId: string;
+    folioIds: string[];
+    reversals: (RebillLegInput & { originalLineId: string })[];
+    posts: RebillLegInput[];
+    dailyPlans: FoDailyPlan[];
+    mealPlan: string;
+    /** When set, the booking moves to this check-out date (early departure). */
+    checkOut?: string | null;
+    postedByStaffId?: string | null;
+  },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await db.transaction(async (tx) => {
+      for (const folioId of [...input.folioIds].sort()) {
+        const locked = await tx
+          .select({ id: folios.id, status: folios.status })
+          .from(folios)
+          .where(and(eq(folios.id, folioId), eq(folios.propertyId, input.propertyId)))
+          .for("update");
+        if (locked[0]?.status !== "open") throw new Error("REBILL_FOLIO_NOT_OPEN");
+      }
+      const line = await tx
+        .select({ id: bookingLines.id })
+        .from(bookingLines)
+        .where(
+          and(
+            eq(bookingLines.id, input.bookingLineId),
+            eq(bookingLines.bookingId, input.bookingId),
+            eq(bookingLines.propertyId, input.propertyId),
+          ),
+        )
+        .for("update");
+      if (line.length === 0) throw new Error("REBILL_LINE_NOT_FOUND");
+
+      for (const r of input.reversals) {
+        const original = await tx
+          .select({ serviceDate: folioLines.serviceDate })
+          .from(folioLines)
+          .where(
+            and(
+              eq(folioLines.id, r.originalLineId),
+              eq(folioLines.propertyId, input.propertyId),
+              eq(folioLines.folioId, r.folioId),
+            ),
+          );
+        if (original.length === 0) throw new Error("REBILL_ORIGINAL_NOT_FOUND");
+        await tx.insert(folioLines).values({
+          id: r.id,
+          propertyId: input.propertyId,
+          folioId: r.folioId,
+          kind: "adjustment",
+          description: r.description,
+          netAmount: money(r.netAmount),
+          scAmount: money(r.scAmount),
+          gstAmount: money(r.gstAmount),
+          totalAmount: money(r.totalAmount),
+          idempotencyKey: r.idempotencyKey,
+          serviceDate: original[0]?.serviceDate ?? r.serviceDate,
+          postedByStaffId: input.postedByStaffId ?? null,
+        });
+      }
+      for (const p of input.posts) {
+        await tx.insert(folioLines).values({
+          id: p.id,
+          propertyId: input.propertyId,
+          folioId: p.folioId,
+          kind: p.kind,
+          description: p.description,
+          netAmount: money(p.netAmount),
+          scAmount: money(p.scAmount),
+          gstAmount: money(p.gstAmount),
+          totalAmount: money(p.totalAmount),
+          idempotencyKey: p.idempotencyKey,
+          serviceDate: p.serviceDate,
+          postedByStaffId: input.postedByStaffId ?? null,
+        });
+      }
+      await tx
+        .update(bookingLines)
+        .set({
+          dailyPlans: input.dailyPlans,
+          mealPlan: input.mealPlan,
+          version: sql`${bookingLines.version} + 1`,
+        })
+        .where(
+          and(
+            eq(bookingLines.id, input.bookingLineId),
+            eq(bookingLines.propertyId, input.propertyId),
+          ),
+        );
+      if (input.checkOut) {
+        await tx
+          .update(bookings)
+          .set({ checkOut: input.checkOut, version: sql`${bookings.version} + 1` })
+          .where(and(eq(bookings.id, input.bookingId), eq(bookings.propertyId, input.propertyId)));
+        /* Nights from the new check-out on no longer hold the room. */
+        await tx
+          .update(roomAssignments)
+          .set({ active: false, version: sql`${roomAssignments.version} + 1` })
+          .where(
+            and(
+              eq(roomAssignments.propertyId, input.propertyId),
+              eq(roomAssignments.bookingLineId, input.bookingLineId),
+              eq(roomAssignments.active, true),
+              sql`${roomAssignments.stayDate} >= ${input.checkOut}`,
+            ),
+          );
+      }
+    });
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.startsWith("REBILL_")) return { ok: false, error: msg };
+    if (/unique|duplicate/i.test(msg)) {
+      console.error("[fo-persist] rebillNightsPersist idempotency collision", {
+        bookingId: input.bookingId,
+      });
+      return { ok: false, error: "IDEMPOTENCY_KEY_CONFLICT" };
+    }
+    console.error("[fo-persist] rebillNightsPersist failed", { err: msg });
+    return { ok: false, error: "FO_REBILL_PERSIST_FAILED" };
+  }
+}
+
 /** Dual-write room type so StayView inventory survives API restart. */
 export async function upsertRoomTypePersist(
   db: Db,
@@ -1111,6 +1304,43 @@ export async function updateRoomPersist(
   }
 }
 
+/** One stay night on `booking_lines.daily_plans` — room net only (meals post separately). */
+export type FoDailyPlan = {
+  date: string;
+  mealPlan: "EP" | "CP" | "MAP" | "AP";
+  nightlyNet: number;
+  extraBed?: boolean;
+  /** Set when this night is free of charge (FOC) — required reason, nightlyNet 0. */
+  focReason?: string;
+};
+
+const DAILY_PLAN_MEALS = new Set(["EP", "CP", "MAP", "AP"]);
+
+/** Validate stored jsonb; malformed rows return null so callers fall back to the line rate. */
+export function parseDailyPlans(raw: unknown): FoDailyPlan[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: FoDailyPlan[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return null;
+    const r = item as Record<string, unknown>;
+    if (typeof r.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) return null;
+    if (typeof r.mealPlan !== "string" || !DAILY_PLAN_MEALS.has(r.mealPlan)) return null;
+    if (typeof r.nightlyNet !== "number" || !Number.isFinite(r.nightlyNet) || r.nightlyNet < 0) {
+      return null;
+    }
+    out.push({
+      date: r.date,
+      mealPlan: r.mealPlan as FoDailyPlan["mealPlan"],
+      nightlyNet: r.nightlyNet,
+      ...(r.extraBed === true ? { extraBed: true } : {}),
+      ...(typeof r.focReason === "string" && r.focReason.trim()
+        ? { focReason: r.focReason.trim() }
+        : {}),
+    });
+  }
+  return out;
+}
+
 export type FoHydrateSnapshot = {
   properties: {
     id: string;
@@ -1181,6 +1411,7 @@ export type FoHydrateSnapshot = {
       netAmount: number | null;
       mealPlan: string;
       roomId: string | null;
+      dailyPlans?: FoDailyPlan[];
     }[];
   }[];
   assignments: {
@@ -1222,6 +1453,7 @@ export type FoHydrateSnapshot = {
     sourceType: string;
     sourceId: string;
     postedAt: string;
+    idempotencyKey: string;
   }[];
 };
 
@@ -1253,9 +1485,24 @@ export async function loadFrontOfficeSnapshot(
     const agentNameById = new Map(agentRows.map((a) => [a.id, a.name]));
     const bookingIdByLine = new Map(lineRows.map((l) => [l.id, l.bookingId]));
 
+    const businessDateByProperty = new Map(
+      propRows.map((p) => [p.id, String(p.currentBusinessDate)]),
+    );
+    const activeAssignsByLine = new Map<string, { stayDate: string; roomId: string }[]>();
+    for (const a of assignRows) {
+      if (!a.active) continue;
+      const arr = activeAssignsByLine.get(a.bookingLineId) ?? [];
+      arr.push({ stayDate: String(a.stayDate), roomId: a.roomId });
+      activeAssignsByLine.set(a.bookingLineId, arr);
+    }
     const activeRoomByLine = new Map<string, string>();
     for (const a of assignRows) {
-      if (a.active) activeRoomByLine.set(a.bookingLineId, a.roomId);
+      if (activeRoomByLine.has(a.bookingLineId)) continue;
+      const roomId = currentRoomForLine(
+        activeAssignsByLine.get(a.bookingLineId) ?? [],
+        businessDateByProperty.get(a.propertyId) ?? "",
+      );
+      if (roomId) activeRoomByLine.set(a.bookingLineId, roomId);
     }
 
     const balanceByFolio = new Map<string, number>();
@@ -1275,6 +1522,10 @@ export async function loadFrontOfficeSnapshot(
         netAmount: l.netAmount != null ? num(l.netAmount) : null,
         mealPlan: l.mealPlan,
         roomId: activeRoomByLine.get(l.id) ?? null,
+        ...(() => {
+          const plans = parseDailyPlans(l.dailyPlans);
+          return plans ? { dailyPlans: plans } : {};
+        })(),
       });
       linesByBooking.set(l.bookingId, arr);
     }
@@ -1384,6 +1635,7 @@ export async function loadFrontOfficeSnapshot(
           sourceType: c.kind,
           sourceId: c.id,
           postedAt: c.createdAt ? new Date(c.createdAt).toISOString() : new Date().toISOString(),
+          idempotencyKey: c.idempotencyKey,
         })),
       },
     };

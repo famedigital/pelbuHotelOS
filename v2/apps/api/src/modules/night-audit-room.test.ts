@@ -4,6 +4,7 @@ import {
   bookingLinesNeedingRoomNight,
   nightAuditRoomIdempotencyKey,
   roomNightNetForDate,
+  scheduledRoomNet,
 } from "./night-audit-room.js";
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -64,5 +65,48 @@ describe("nightAuditRoomIdempotencyKey", () => {
     assert.equal(k, nightAuditRoomIdempotencyKey("line-1", "2026-11-11"));
     assert.notEqual(k, nightAuditRoomIdempotencyKey("line-1", "2026-11-12"));
     assert.notEqual(k, nightAuditRoomIdempotencyKey("line-2", "2026-11-11"));
+  });
+
+  it("keeps generation 0 identical to the legacy key and gives each generation its own", () => {
+    const k0 = nightAuditRoomIdempotencyKey("line-1", "2026-11-11");
+    assert.equal(nightAuditRoomIdempotencyKey("line-1", "2026-11-11", 0), k0);
+    const k1 = nightAuditRoomIdempotencyKey("line-1", "2026-11-11", 1);
+    assert.match(k1, UUID_V4);
+    assert.notEqual(k1, k0);
+    assert.notEqual(k1, nightAuditRoomIdempotencyKey("line-1", "2026-11-11", 2));
+  });
+});
+
+describe("scheduledRoomNet", () => {
+  const line = {
+    netAmount: 4000,
+    dailyPlans: [
+      { date: "2026-12-24", nightlyNet: 0 },
+      { date: "2026-12-25", nightlyNet: 5500 },
+    ],
+  };
+
+  it("uses the saved night plan over the line rate", () => {
+    assert.equal(scheduledRoomNet(line, "2026-12-24", "standard"), 0);
+    assert.equal(scheduledRoomNet(line, "2026-12-25", "standard"), 5500);
+  });
+
+  it("falls back to the line rate for nights without a plan", () => {
+    assert.equal(scheduledRoomNet(line, "2026-12-26", "standard"), 4000);
+    assert.equal(scheduledRoomNet({ netAmount: null }, "2026-12-26", undefined), 0);
+  });
+
+  it("skips a free (FOC) night even when the plan keeps its rate", () => {
+    const foc = {
+      netAmount: 4000,
+      dailyPlans: [{ date: "2026-12-24", nightlyNet: 4000, focReason: "AC broken" }],
+    };
+    assert.equal(scheduledRoomNet(foc, "2026-12-24", "standard"), 0);
+  });
+
+  it("never charges the room on FOC, room-FOC or no-bill stays", () => {
+    for (const mode of ["complementary", "room_foc", "no_bill"]) {
+      assert.equal(scheduledRoomNet(line, "2026-12-25", mode), 0);
+    }
   });
 });

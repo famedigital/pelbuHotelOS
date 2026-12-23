@@ -138,6 +138,8 @@ export function quoteNight(
   return calculateFromNet(typedAmountBtn, rates);
 }
 
+export * from "./charge-kinds.js";
+
 export function effectiveGstRate(
   source: { gst_enabled?: boolean | null; gst_rate?: number | null } | null | undefined,
   fallback = DEFAULT_GST_RATE,

@@ -482,6 +482,8 @@ export const bookingLines = v2.table("booking_lines", {
   ratePlanId: uuid("rate_plan_id").references(() => ratePlans.id),
   netAmount: numeric("net_amount", { precision: 12, scale: 2 }),
   mealPlan: text("meal_plan").notNull().default("EP"),
+  /** Per-night schedule (FoDailyPlan[]); null = every night at net_amount. */
+  dailyPlans: jsonb("daily_plans"),
   version: integer("version").notNull().default(1),
 });
 

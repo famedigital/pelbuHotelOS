@@ -926,23 +926,3 @@ registerCommand("housekeeping.setStatus", async (raw, ctx) => {
   });
   return { ok: true, data: { roomId: input.roomId, status: input.status } };
 });
-
-registerCommand("laundry.deliver", async (raw, ctx) => {
-  const input = z
-    .object({
-      propertyId: z.string().uuid(),
-      orderId: z.string().uuid(),
-      folioId: z.string().uuid(),
-      idempotencyKey: idempotencyKeySchema,
-    })
-    .parse(raw);
-  const denied =
-    assertPermission(ctx.actor, permission("laundry", "write")) ??
-    assertProperty(ctx.actor, input.propertyId);
-  if (denied) return denied;
-  return {
-    ok: false,
-    error: "Laundry delivery folio posting is not yet implemented — post via StayHub folio charge.",
-    code: "NOT_IMPLEMENTED",
-  };
-});

@@ -3,6 +3,7 @@ import {
   permission,
   formatConfirmationNo,
   hotelDocPrefix,
+  moveFromDatePlan,
   nightsBetween,
 } from "@hos-v2/domain";
 import {
@@ -11,10 +12,12 @@ import {
   blockRoomPersist,
   changeBookingDatesPersist,
   createReservationPersist,
+  currentRoomForLine,
   ensureAgencyFolioPersist,
   getDb,
   queryParams,
   releaseRoomBlockPersist,
+  setBookingGroupPersist,
   updateBookingGuestRosterPersist,
   updateBookingBillingModePersist,
   updateBookingLinePersist,
@@ -34,7 +37,11 @@ import {
   bookingLinesNeedingRoomNight,
   nightAuditRoomIdempotencyKey,
   roomNightNetForDate,
+  scheduledRoomNet,
 } from "./night-audit-room.js";
+import { derivedIdempotencyKey, findReversalOf, isReversalLine } from "../platform/folio-lines.js";
+import { nightComponentOf } from "./stay-rebill.js";
+import { voidLineWithReversalCore } from "./wave-c.js";
 import { commandHandlers, registerCommand } from "./registry.js";
 
 registerCommand("reservations.createReservation", async (raw, ctx) => {
@@ -334,6 +341,56 @@ registerCommand("reservations.ensureAgencyFolio", async (raw, ctx) => {
   return { ok: true, data: { agencyFolioId, created: true } };
 });
 
+/** Solo booking joins a party (extra room added from a later night). Group must be on this property. */
+registerCommand("reservations.joinGroup", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      bookingId: z.string().uuid(),
+      groupId: z.string().uuid(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("stayview", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  const booking = store.bookings.find(
+    (b) => b.id === input.bookingId && b.propertyId === input.propertyId,
+  );
+  if (!booking) return { ok: false, error: "Booking not found", code: "NOT_FOUND" };
+  const group = store.groups.find(
+    (g) => g.id === input.groupId && g.propertyId === input.propertyId,
+  );
+  if (!group) return { ok: false, error: "Group not found", code: "NOT_FOUND" };
+  if (booking.groupId === input.groupId) {
+    return { ok: true, data: { bookingId: booking.id, groupId: group.id, groupName: group.name } };
+  }
+  if (booking.groupId) {
+    return { ok: false, error: "Booking is already in another group", code: "STATE" };
+  }
+  if (["cancelled", "no_show", "checked_out"].includes(booking.status)) {
+    return { ok: false, error: "Only a live booking can join a group", code: "STATE" };
+  }
+  const db = getDb();
+  if (db) {
+    const persisted = await setBookingGroupPersist(db, {
+      propertyId: input.propertyId,
+      bookingId: booking.id,
+      groupId: group.id,
+    });
+    if (!persisted.ok) return { ok: false, error: persisted.error, code: "PERSIST" };
+  }
+  booking.groupId = group.id;
+  ctx.audit({
+    action: "reservations.joinGroup",
+    entityType: "booking",
+    entityId: booking.id,
+    after: { groupId: group.id },
+  });
+  return { ok: true, data: { bookingId: booking.id, groupId: group.id, groupName: group.name } };
+});
+
 registerCommand("stayview.assignRooms", async (raw, ctx) => {
   const input = z
     .object({
@@ -345,6 +402,11 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       reason: z.string().max(200).optional(),
       /** Manager PIN attested by desk for dirty-room override (audit only). */
       dirtyOverridePin: z.string().min(4).max(8).optional(),
+      /** Move from this night only (mid-stay); earlier nights keep their room. */
+      fromDate: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -358,6 +420,19 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
   );
   const line = booking?.lines.find((l) => l.id === input.bookingLineId);
   if (!booking || !line) return { ok: false, error: "Booking line not found", code: "NOT_FOUND" };
+
+  const businessDate = store.ensureDemoProperty(input.propertyId).currentBusinessDate;
+  /* In-house without a date = move from tonight; nights already slept keep their room. */
+  const split = moveFromDatePlan({
+    checkIn: booking.checkIn,
+    checkOut: booking.checkOut,
+    businessDate,
+    inHouse: booking.status === "checked_in",
+    ...(input.fromDate ? { fromDate: input.fromDate } : {}),
+  });
+  if (!split.ok) return { ok: false, error: split.error, code: "VALIDATION" };
+  const fromDate = split.keptNights.length > 0 ? split.fromDate : undefined;
+  const windowFrom = split.fromDate;
 
   const room = store.rooms.find(
     (r) => r.id === input.roomId && r.propertyId === input.propertyId,
@@ -373,7 +448,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       b.roomId === input.roomId &&
       b.releasedAt == null &&
       b.fromDate < booking.checkOut &&
-      b.toDate > booking.checkIn,
+      b.toDate > windowFrom,
   );
   if (activeBlock) {
     return {
@@ -383,7 +458,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
     };
   }
 
-  const dates = store.datesBetween(booking.checkIn, booking.checkOut);
+  const dates = split.movedNights;
   for (const stayDate of dates) {
     const clash = store.assignments.find(
       (a) =>
@@ -401,30 +476,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
     }
   }
 
-  for (const a of store.assignments) {
-    if (a.bookingLineId === input.bookingLineId && a.active) a.active = false;
-  }
-
-  const assignmentIds: string[] = [];
-  for (const stayDate of dates) {
-    const id = crypto.randomUUID();
-    assignmentIds.push(id);
-    store.assignments.push({
-      id,
-      propertyId: input.propertyId,
-      bookingLineId: input.bookingLineId,
-      bookingId: booking.id,
-      roomId: input.roomId,
-      stayDate,
-      active: true,
-    });
-  }
-  line.roomId = input.roomId;
-  if (input.mode === "upgrade") {
-    /* Keep commercial rate; only inventory type changes. */
-    line.roomTypeId = room.roomTypeId;
-  }
-
+  const assignmentIds = dates.map(() => crypto.randomUUID());
   const dbAssign = getDb();
   if (dbAssign) {
     const persisted = await assignRoomsPersist(dbAssign, {
@@ -433,14 +485,38 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       roomId: input.roomId,
       stayDates: dates,
       assignmentIds,
+      ...(fromDate ? { fromDate } : {}),
     });
-    if (!persisted.ok) {
-      for (const id of assignmentIds) {
-        store.assignments = store.assignments.filter((a) => a.id !== id);
-      }
-      line.roomId = null;
-      return { ok: false, error: persisted.error, code: "PERSIST" };
+    if (!persisted.ok) return { ok: false, error: persisted.error, code: "PERSIST" };
+  }
+
+  for (const a of store.assignments) {
+    if (
+      a.bookingLineId === input.bookingLineId &&
+      a.active &&
+      (!fromDate || a.stayDate >= fromDate)
+    ) {
+      a.active = false;
     }
+  }
+  dates.forEach((stayDate, i) => {
+    store.assignments.push({
+      id: assignmentIds[i]!,
+      propertyId: input.propertyId,
+      bookingLineId: input.bookingLineId,
+      bookingId: booking.id,
+      roomId: input.roomId,
+      stayDate,
+      active: true,
+    });
+  });
+  line.roomId = currentRoomForLine(
+    store.assignments.filter((a) => a.bookingLineId === input.bookingLineId && a.active),
+    businessDate,
+  );
+  if (input.mode === "upgrade" && line.roomId === input.roomId) {
+    /* Keep commercial rate; only inventory type changes (rate from a date = stay.rebillNights). */
+    line.roomTypeId = room.roomTypeId;
   }
 
   ctx.audit({
@@ -475,7 +551,13 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
   });
   return {
     ok: true,
-    data: { assigned: dates.length, roomNumber: room.number, mode: input.mode },
+    data: {
+      assigned: dates.length,
+      roomNumber: room.number,
+      mode: input.mode,
+      fromDate: fromDate ?? booking.checkIn,
+      currentRoomId: line.roomId,
+    },
   };
 });
 
@@ -578,6 +660,39 @@ registerCommand("stayview.changeDates", async (raw, ctx) => {
     if (!persisted.ok) {
       booking.checkOut = prevOut;
       return { ok: false, error: persisted.error, code: "PERSIST" };
+    }
+  }
+
+  /* Dropped nights leave the bill too: reverse their room / meal / extra-bed lines (append-only). */
+  if (removedNights.length > 0) {
+    const bookingFolioIds = new Set(
+      store.folios
+        .filter((f) => f.bookingId === booking.id && f.propertyId === input.propertyId)
+        .map((f) => f.id),
+    );
+    const dropped = store.folioLines.filter(
+      (l) =>
+        bookingFolioIds.has(l.folioId) &&
+        !isReversalLine(l) &&
+        !findReversalOf(store.folioLines, l) &&
+        removedNights.some((d) => nightComponentOf(l.description, d) !== null),
+    );
+    for (const l of dropped) {
+      const night = removedNights.find((d) => nightComponentOf(l.description, d) !== null)!;
+      const reversed = await voidLineWithReversalCore(
+        {
+          propertyId: input.propertyId,
+          folioId: l.folioId,
+          lineId: l.id,
+          reason: `Shorten stay · drop ${night}`,
+          idempotencyKey: derivedIdempotencyKey(input.idempotencyKey, `drop:${l.id}`),
+        },
+        ctx,
+      );
+      if (!reversed.ok) return reversed;
+    }
+    if (line?.dailyPlans) {
+      line.dailyPlans = line.dailyPlans.filter((p) => p.date < input.checkOut);
     }
   }
 
@@ -859,12 +974,11 @@ registerCommand("reservations.revertCheckIn", async (raw, ctx) => {
     };
   }
 
-  const voidFn = commandHandlers.get("finance.voidLineWithReversal");
   const isPackageDesc = (desc: string) =>
     /^Room ·/i.test(desc) || /meal plan/i.test(desc) || /extra bed/i.test(desc);
   const folios = store.folios.filter((f) => f.bookingId === booking.id);
   let packageReversals = 0;
-  if (voidFn) {
+  {
     for (const folio of folios) {
       const lines = store.folioLines.filter(
         (l) =>
@@ -878,7 +992,7 @@ registerCommand("reservations.revertCheckIn", async (raw, ctx) => {
           (l) => l.sourceType === "reversal" && l.sourceId === line.id,
         );
         if (already) continue;
-        const voided = await voidFn(
+        const voided = await voidLineWithReversalCore(
           {
             propertyId: input.propertyId,
             folioId: folio.id,
@@ -1752,17 +1866,29 @@ registerCommand("night_audit.run", async (raw, ctx) => {
     );
     const alreadyNet = roomNightNetForDate(store.folioLines, bookingFolioIds, businessDate);
     const desc = `Night audit room · ${businessDate}`;
-    for (const line of bookingLinesNeedingRoomNight(booking.lines, alreadyNet)) {
+    const scheduled = booking.lines.map((l) => ({
+      id: l.id,
+      netAmount: scheduledRoomNet(l, businessDate, booking.billingMode),
+    }));
+    for (const line of bookingLinesNeedingRoomNight(scheduled, alreadyNet)) {
+      /* A reversed earlier audit post for this night must not block a fresh one. */
+      let generation = 0;
+      for (;;) {
+        const key = nightAuditRoomIdempotencyKey(line.id, businessDate, generation);
+        const prior = store.folioLines.find((l) => l.idempotencyKey === key);
+        if (!prior || !findReversalOf(store.folioLines, prior)) break;
+        generation += 1;
+      }
       const charged = await financeFn(
         {
           propertyId: input.propertyId,
           folioId: folio.id,
           description: desc,
-          netAmount: line.netAmount ?? 0,
+          netAmount: line.netAmount,
           kind: "room",
           stream,
           serviceDate: businessDate,
-          idempotencyKey: nightAuditRoomIdempotencyKey(line.id, businessDate),
+          idempotencyKey: nightAuditRoomIdempotencyKey(line.id, businessDate, generation),
         },
         ctx,
       );
@@ -1844,6 +1970,17 @@ registerCommand("night_audit.run", async (raw, ctx) => {
   }
 
   prop.currentBusinessDate = nextDate;
+  /* Stays moved from a date: the line follows tonight's room after the roll. */
+  for (const b of store.bookings) {
+    if (b.propertyId !== input.propertyId || b.status !== "checked_in") continue;
+    for (const l of b.lines) {
+      const roomId = currentRoomForLine(
+        store.assignments.filter((a) => a.bookingLineId === l.id && a.active),
+        nextDate,
+      );
+      if (roomId) l.roomId = roomId;
+    }
+  }
   store.auditRuns.push({
     propertyId: input.propertyId,
     businessDate,

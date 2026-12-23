@@ -1,4 +1,5 @@
 /** Dev-time in-memory tenant store until Postgres schema v2 is wired. No mock seed rows. */
+import type { FoDailyPlan } from "@hos-v2/db";
 
 export type RoomTypeRow = {
   id: string;
@@ -83,6 +84,8 @@ export type BookingLineRow = {
   netAmount: number | null;
   mealPlan: string;
   roomId: string | null;
+  /** Per-night schedule from booking_lines.daily_plans (room net only). */
+  dailyPlans?: FoDailyPlan[];
 };
 
 export type BookingRow = {
@@ -402,6 +405,8 @@ class MemoryStore {
     sourceId: string;
     /** Desk stream: agency folio lines are always master. */
     stream?: "master" | "personal";
+    /** Client idempotency key (unique per line in v2.folio_lines). */
+    idempotencyKey?: string;
   }[] = [];
   telegramPairTokens: TelegramPairTokenRow[] = [];
   telegramChats: TelegramChatRow[] = [];
@@ -594,6 +599,7 @@ class MemoryStore {
       totalAmount?: number;
       sourceType: string;
       sourceId: string;
+      idempotencyKey?: string;
     }[];
   }): { bookings: number; folios: number; lines: number; blocks: number; groups: number } {
     for (const p of snap.properties) {

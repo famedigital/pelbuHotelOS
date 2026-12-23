@@ -13,6 +13,7 @@ import { runCoreHandlers } from "./modules/handlers.js";
 import "./modules/wave-a.js";
 import "./modules/wave-b.js";
 import "./modules/wave-c.js";
+import "./modules/stay-rebill.js";
 import "./modules/wave-d.js";
 import "./modules/wave-menu.js";
 import "./modules/wave-dining.js";

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { newIdempotencyKey, runCommand } from "./api";
+import { commandIdempotencyKey } from "./fo-remote";
 import { useFrontOfficeStore, type HkStatus } from "./front-office-store";
 import {
   GARMENT_LABEL,
@@ -264,23 +264,23 @@ export const useOpsStore = create<OpsState>((set, get) => ({
       return { ok: false, error: "Mark ready/delivered before posting" };
     }
     const stay = useFrontOfficeStore.getState().stays.find((s) => s.id === bag.stayId);
-    const folioId = stay?.apiFolioId;
-    if (!folioId) {
+    if (!stay?.apiFolioId) {
       return { ok: false, error: "Stay missing API folio — cannot post laundry" };
     }
     const desc = laundryBagDescription(bag);
+    /* One key per bag: a retry after a dropped response replays instead of billing twice. */
     const posted = await useFrontOfficeStore
       .getState()
-      .postCharge(bag.stayId, desc, bag.netAmount, "laundry", "Laundry Desk");
+      .postCharge(
+        bag.stayId,
+        desc,
+        bag.netAmount,
+        "laundry",
+        "Laundry Desk",
+        "personal",
+        commandIdempotencyKey("laundry-bag", bag.id),
+      );
     if (!posted.ok) return posted;
-    const deliver = await runCommand("laundry.deliver", {
-      orderId: bag.id,
-      folioId,
-      idempotencyKey: newIdempotencyKey(),
-    });
-    if (!deliver.ok) {
-      return { ok: false, error: deliver.error };
-    }
     set((s) => ({
       bags: s.bags.map((b) => (b.id === id ? { ...b, status: "posted" } : b)),
     }));

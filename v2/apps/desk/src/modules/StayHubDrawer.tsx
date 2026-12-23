@@ -16,6 +16,7 @@ import {
   formatNu,
   folioBalance,
   folioTotals,
+  folioLineIsReversed,
   groupMasterBalance,
   groupMembers,
   groupPersonalBalance,
@@ -56,12 +57,18 @@ import {
 import { Sparkles } from "lucide-react";
 import {
   assertGuestIdDocument,
+  CHARGE_KIND_LABEL,
+  chargeKindTaxPolicy,
+  isFolioChargeKind,
+  moveFromDatePlan,
   PERSONAL_CHECKOUT_GATE_BTN,
 } from "@hos-v2/domain";
 import { verifyDeskManagerPin } from "../lib/desk-pin";
 import { deskCan } from "../lib/desk-auth";
 import { fnbOrdersByFolioLine, useStayFnb } from "../lib/stay-logistics-remote";
 import { StayTripPanel } from "./stayhub/StayTripPanel";
+import { canLeaveEarly, LeaveEarlyPanel } from "./stayhub/LeaveEarlyPanel";
+import { AddPartyRoomPanel } from "./stayhub/AddPartyRoomPanel";
 import { NationalityCombobox } from "../components/NationalityCombobox";
 import { printRegistrationCardForStay } from "../lib/registration-card-stay";
 import { FnbOrderItems, StayFnbPanel } from "./stayhub/StayFnbPanel";
@@ -120,17 +127,48 @@ const MOVE_REASONS = [
   { id: "guest_request" as const, label: "Noise / Guest" },
 ];
 
-/** Fixed-price guest extras only — laundry / POS / service use the amount form. */
-const ADDONS = [
-  { id: "shuttle", label: "Airport Shuttle", net: 1500, kind: "adjustment" as const },
-  { id: "bath", label: "Hot Stone Bath", net: 2000, kind: "fb" as const },
-];
+/** Fixed-price guest extras only — laundry / POS / service / cabs use the amount form. */
+const ADDONS = [{ id: "bath", label: "Hot Stone Bath", net: 2000, kind: "fb" as const }];
 
-const GUEST_BILL_KINDS: { id: FolioLineKind; label: string; hint: string }[] = [
-  { id: "fb", label: "POS / F&B", hint: "Restaurant, bar, room service" },
-  { id: "laundry", label: "Laundry", hint: "Enter actual slip total" },
-  { id: "minibar", label: "Minibar", hint: "In-room consumption" },
-  { id: "adjustment", label: "Service / other", hint: "Misc guest charge" },
+const GUEST_BILL_KINDS: {
+  id: FolioLineKind;
+  label: string;
+  hint: string;
+  defaultDesc: string;
+  /** Required note on the bill (what was damaged, which key, receipt no.). */
+  noteLabel?: string;
+}[] = [
+  { id: "fb", label: "POS / F&B", hint: "Restaurant, bar, room service", defaultDesc: "POS / F&B" },
+  { id: "laundry", label: "Laundry", hint: "Enter actual slip total", defaultDesc: "Laundry" },
+  { id: "minibar", label: "Minibar", hint: "In-room consumption", defaultDesc: "Minibar" },
+  { id: "adjustment", label: "Service / other", hint: "Misc guest charge", defaultDesc: "Service charge" },
+  {
+    id: "transport",
+    label: "Hotel cab",
+    hint: "Hotel vehicle — service charge + GST",
+    defaultDesc: "Hotel cab",
+  },
+  {
+    id: "paid_out",
+    label: "Paid out",
+    hint: "Hotel paid a taxi / shop for the guest — exact amount, no SC or GST",
+    defaultDesc: "Taxi paid for guest",
+    noteLabel: "Receipt / who was paid",
+  },
+  {
+    id: "damage",
+    label: "Damage",
+    hint: "Room damage — no service charge; GST per property",
+    defaultDesc: "Room damage",
+    noteLabel: "What was damaged",
+  },
+  {
+    id: "lost_key",
+    label: "Lost key",
+    hint: "Lost key / key card — no service charge; GST per property",
+    defaultDesc: "Lost key card",
+    noteLabel: "Which key / note",
+  },
 ];
 
 export function StayHubDrawer() {
@@ -188,13 +226,32 @@ export function StayHubDrawer() {
   const [cashGiven, setCashGiven] = useState<number | null>(null);
   const [pin, setPin] = useState("");
   const [voidPin, setVoidPin] = useState("");
+  const [voidReason, setVoidReason] = useState("");
+  const [voidBusy, setVoidBusy] = useState(false);
   const [voidTarget, setVoidTarget] = useState<string | null>(null);
+  const [leaveEarlyOpen, setLeaveEarlyOpen] = useState(false);
+  const businessDate = useFrontOfficeStore((s) => s.businessDate);
+  /** Mid-stay move: first night in the new room ("" = tonight / whole stay). */
+  const [moveFrom, setMoveFrom] = useState("");
+  /** Optional new room rate (Nu net) from the move night — raw digits while typing. */
+  const [moveRateRaw, setMoveRateRaw] = useState("");
+  const [addPartyOpen, setAddPartyOpen] = useState(false);
+  /** Inline reason ask for a free (FOC) night — in-sheet, never a dialog. */
+  const [focEdit, setFocEdit] = useState<{ date: string; reason: string } | null>(null);
+  useEffect(() => {
+    setFocEdit(null);
+    setLeaveEarlyOpen(false);
+    setMoveFrom("");
+    setMoveRateRaw("");
+    setAddPartyOpen(false);
+  }, [selectedStayId]);
   const [dirtyAssignPrompt, setDirtyAssignPrompt] = useState<{
     stayId: string;
     roomId: string;
     roomNumber: string;
     allowUpgrade: boolean;
     moveReason?: "maintenance" | "upgrade" | "guest_request" | "operations";
+    fromDate?: string;
   } | null>(null);
   const [dirtyAssignPin, setDirtyAssignPin] = useState("");
   const [partyDirtyPrompt, setPartyDirtyPrompt] = useState<{
@@ -232,6 +289,7 @@ export function StayHubDrawer() {
   const [guestBillKind, setGuestBillKind] = useState<FolioLineKind>("fb");
   const [guestBillDesc, setGuestBillDesc] = useState("");
   const [guestBillNet, setGuestBillNet] = useState("");
+  const [guestBillNote, setGuestBillNote] = useState("");
   const [guestBillBusy, setGuestBillBusy] = useState(false);
   const [guestDocsDrafts, setGuestDocsDrafts] = useState<GuestDocsRowDraft[]>([]);
   const [guestDocsBusyId, setGuestDocsBusyId] = useState<string | null>(null);
@@ -542,6 +600,7 @@ export function StayHubDrawer() {
           nightlyNet: ex?.nightlyNet ?? stay.nightlyNet,
           mealPlan: ex?.mealPlan ?? stay.mealPlan,
           extraBed: Boolean(ex?.extraBed),
+          ...(ex?.focReason ? { focReason: ex.focReason } : {}),
         };
       }),
     );
@@ -591,6 +650,7 @@ export function StayHubDrawer() {
           dailyPlans: plans,
           nightlyNet: plans[0]?.nightlyNet ?? stay.nightlyNet,
           mealPlan: plans[0]?.mealPlan ?? stay.mealPlan,
+          ...(label ? { reason: label } : {}),
         });
         if (!res.ok) {
           toast.error(res.error, { id: toastId });
@@ -626,6 +686,18 @@ export function StayHubDrawer() {
       (r.id === stay.roomId || r.hkStatus !== "occupied") &&
       (r.typeCode === stay.typeCode || moveReason === "upgrade"),
   );
+
+  /** Nights a move can start on: first is tonight (in-house) or arrival; later ones split the stay. */
+  const moveNightOptions = useMemo(() => {
+    if (!stay) return [];
+    const split = moveFromDatePlan({
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
+      businessDate,
+      inHouse: stay.status === "checked_in",
+    });
+    return split.ok ? split.movedNights : [];
+  }, [stay, businessDate]);
 
   const smartSuggestions = useMemo(() => {
     if (!stay || stay.roomId) return [];
@@ -717,11 +789,52 @@ export function StayHubDrawer() {
     });
   };
 
+  /** After a move: bill the new room rate from the move night only (earlier nights untouched). */
+  const applyMoveRate = async (stayId: string, roomNumber: string, fromDate?: string) => {
+    const rate = moveRateRaw === "" ? NaN : Number(moveRateRaw);
+    if (!Number.isFinite(rate) || rate <= 0) return;
+    const target = useFrontOfficeStore.getState().stays.find((s) => s.id === stayId);
+    if (!target) return;
+    const split = moveFromDatePlan({
+      checkIn: target.checkIn,
+      checkOut: target.checkOut,
+      businessDate,
+      inHouse: target.status === "checked_in",
+      ...(fromDate ? { fromDate } : {}),
+    });
+    if (!split.ok) {
+      toast.error(split.error);
+      return;
+    }
+    const byDate = new Map((target.dailyPlans ?? []).map((p) => [p.date, p]));
+    const plans: DailyStayPlan[] = datesBetween(target.checkIn, target.checkOut).map((date) => {
+      const p = byDate.get(date) ?? {
+        date,
+        nightlyNet: target.nightlyNet,
+        mealPlan: target.mealPlan,
+      };
+      return date >= split.fromDate && !p.focReason ? { ...p, nightlyNet: rate } : p;
+    });
+    const res = await updateStayRate(stayId, {
+      dailyPlans: plans,
+      reason: `Room move → ${roomNumber} from ${split.fromDate}`,
+    });
+    if (!res.ok) {
+      toast.error("Room moved, but the new rate did not post", { description: res.error });
+      return;
+    }
+    setMoveRateRaw("");
+    toast.success(`New rate ${formatNu(rate)}/night from ${split.fromDate}`);
+  };
+
   /** Group / Room tab assign — upgrade + dirty PIN so picks actually stick. */
   const assignPeerRoom = async (
     stayId: string,
     roomId: string,
-    opts?: { moveReason?: "maintenance" | "upgrade" | "guest_request" | "operations" },
+    opts?: {
+      moveReason?: "maintenance" | "upgrade" | "guest_request" | "operations";
+      fromDate?: string;
+    },
   ) => {
     const target = stays.find((s) => s.id === stayId);
     const room = rooms.find((r) => r.id === roomId);
@@ -729,9 +842,11 @@ export function StayHubDrawer() {
       return { ok: false as const, error: "Stay or room not found" };
     }
     const allowUpgrade = room.typeCode !== target.typeCode && rooms.some((r) => r.typeCode === target.typeCode);
+    const from = opts?.fromDate ? { fromDate: opts.fromDate } : {};
     let res = await assignRoom(stayId, roomId, "StayHub", {
       allowUpgrade,
       moveReason: opts?.moveReason,
+      ...from,
     });
     if (!res.ok && res.code === "DIRTY_PIN_REQUIRED") {
       setDirtyAssignPin("");
@@ -741,6 +856,7 @@ export function StayHubDrawer() {
         roomNumber: room.number,
         allowUpgrade,
         moveReason: opts?.moveReason,
+        ...from,
       });
       return res;
     }
@@ -748,6 +864,7 @@ export function StayHubDrawer() {
       res = await assignRoom(stayId, roomId, "StayHub", {
         allowUpgrade: true,
         moveReason: opts?.moveReason ?? "upgrade",
+        ...from,
       });
     }
     return res;
@@ -765,6 +882,7 @@ export function StayHubDrawer() {
       allowUpgrade: prompt.allowUpgrade,
       moveReason: prompt.moveReason,
       dirtyOverridePin: pinValue,
+      ...(prompt.fromDate ? { fromDate: prompt.fromDate } : {}),
     }).then((res) => {
       if (!res.ok) {
         toast.error(res.error);
@@ -775,6 +893,9 @@ export function StayHubDrawer() {
       });
       setDirtyAssignPrompt(null);
       setDirtyAssignPin("");
+      if (prompt.stayId === stay?.id) {
+        void applyMoveRate(prompt.stayId, prompt.roomNumber, prompt.fromDate);
+      }
     });
   };
 
@@ -1152,7 +1273,26 @@ export function StayHubDrawer() {
           ) : null
         }
         footer={
-          stay ? (
+          stay && leaveEarlyOpen && !isGroupHub ? (
+            <LeaveEarlyPanel
+              stay={stay}
+              onCancel={() => setLeaveEarlyOpen(false)}
+              onDone={() => {
+                setLeaveEarlyOpen(false);
+                void checkOut(stay.id).then((res) => {
+                  if (res.ok) {
+                    toast.success("Checked out early — bill updated");
+                    return;
+                  }
+                  setStreamFocus("personal");
+                  setTab("streams");
+                  toast.message("Bill updated — settle the balance, then check out", {
+                    description: res.error,
+                  });
+                });
+              }}
+            />
+          ) : stay ? (
             <div className="flex items-center gap-2">
               {isGroupHub ? (
                 <>
@@ -1251,6 +1391,17 @@ export function StayHubDrawer() {
                       onClick={tryCheckout}
                     >
                       Check out
+                    </Button>
+                  ) : null}
+                  {canLeaveEarly(stay, businessDate) && deskCan("finance", "write") ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="stayhub-leave-early"
+                      className="!h-9 !rounded-xl !px-2.5 text-[12px]"
+                      onClick={() => setLeaveEarlyOpen(true)}
+                    >
+                      Leaving early
                     </Button>
                   ) : null}
                   {["confirmed", "held"].includes(stay.status) ? (
@@ -2512,7 +2663,7 @@ export function StayHubDrawer() {
                                     );
                                   })()}
                                   <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
-                                    {l.kind}
+                                    {isFolioChargeKind(l.kind) ? CHARGE_KIND_LABEL[l.kind] : l.kind}
                                     <span className="mx-1 opacity-40">·</span>
                                     {new Date(l.postedAt).toLocaleString("en-GB", {
                                       day: "2-digit",
@@ -2541,7 +2692,16 @@ export function StayHubDrawer() {
                                   {formatNu(l.totalAmount)}
                                 </td>
                                 <td className="px-1 py-1.5">
-                                  {!l.voided && l.kind !== "payment" ? (
+                                  {l.voided ||
+                                  l.kind === "payment" ||
+                                  l.description.startsWith("Reversal · ") ? null : folioLineIsReversed(
+                                      stay.folioLines,
+                                      l,
+                                    ) ? (
+                                    <span className="px-1.5 text-[10px] font-medium text-[var(--hos-ink-3)]">
+                                      Reversed
+                                    </span>
+                                  ) : (
                                     <Button
                                       size="sm"
                                       variant="ghost"
@@ -2549,11 +2709,12 @@ export function StayHubDrawer() {
                                       onClick={() => {
                                         setVoidTarget(l.id);
                                         setVoidPin("");
+                                        setVoidReason("");
                                       }}
                                     >
                                       Void
                                     </Button>
-                                  ) : null}
+                                  )}
                                 </td>
                               </tr>
                             ))}
@@ -2631,37 +2792,53 @@ export function StayHubDrawer() {
                     {voidTarget ? (
                       <div className="grid gap-2 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
                         <strong className="text-[12px] font-semibold text-[var(--hos-ink)]">
-                          Manager PIN to void
+                          Reverse this line
                         </strong>
-                        <input
-                          type="password"
-                          inputMode="numeric"
-                          maxLength={4}
-                          value={voidPin}
-                          onChange={(e) => setVoidPin(e.target.value)}
-                          placeholder="····"
-                          className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm tracking-[0.35em]"
-                        />
+                        <label className="grid gap-1 text-[11px] font-medium text-[var(--hos-ink-2)]">
+                          Reason (shown on the bill)
+                          <input
+                            type="text"
+                            maxLength={200}
+                            value={voidReason}
+                            onChange={(e) => setVoidReason(e.target.value)}
+                            className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm"
+                          />
+                        </label>
+                        <label className="grid gap-1 text-[11px] font-medium text-[var(--hos-ink-2)]">
+                          Manager PIN (4–8 digits)
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            maxLength={8}
+                            value={voidPin}
+                            onChange={(e) => setVoidPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                            className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm tracking-[0.35em]"
+                          />
+                        </label>
                         <div className="flex gap-2">
                           <Button
                             size="sm"
+                            disabled={voidBusy || voidReason.trim().length < 2 || voidPin.length < 4}
                             onClick={() => {
                               void (async () => {
-                                const res = await voidFolioLine(
-                                  stay.id,
-                                  voidTarget,
-                                  verifyDeskManagerPin(voidPin).ok,
-                                );
+                                setVoidBusy(true);
+                                const res = await voidFolioLine(stay.id, voidTarget, {
+                                  managerPin: voidPin,
+                                  reason: voidReason,
+                                });
+                                setVoidBusy(false);
                                 if (!res.ok) toast.error(res.error);
                                 else {
-                                  toast.success("Line reversed · PIN audit logged");
+                                  toast.success("Line reversed · manager approval logged");
                                   setVoidTarget(null);
                                   setVoidPin("");
+                                  setVoidReason("");
                                 }
                               })();
                             }}
                           >
-                            Confirm void
+                            {voidBusy ? "Reversing…" : "Confirm void"}
                           </Button>
                           <Button
                             size="sm"
@@ -2953,6 +3130,48 @@ export function StayHubDrawer() {
                       ))}
                     </div>
 
+                    {stay.roomId &&
+                    ["checked_in", "confirmed", "held"].includes(stay.status) &&
+                    moveNightOptions.length > 1 ? (
+                      <div
+                        className="grid grid-cols-2 gap-2"
+                        data-testid="stayhub-move-from"
+                      >
+                        <label className="grid gap-1 text-xs font-medium text-[var(--hos-ink-2)]">
+                          Move from night
+                          <select
+                            value={moveFrom}
+                            onChange={(e) => setMoveFrom(e.target.value)}
+                            className="rounded-[10px] border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm"
+                          >
+                            <option value="">
+                              {stay.status === "checked_in" ? "Tonight" : "Whole stay"}
+                            </option>
+                            {moveNightOptions.slice(1).map((d) => (
+                              <option key={d} value={d}>
+                                {d}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="grid gap-1 text-xs font-medium text-[var(--hos-ink-2)]">
+                          New rate from then · Nu (optional)
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            value={moveRateRaw}
+                            placeholder={String(stay.nightlyNet)}
+                            onChange={(e) => {
+                              const v = e.target.value.replace(/[^\d.]/g, "");
+                              if (/^\d*(\.\d{0,2})?$/.test(v)) setMoveRateRaw(v);
+                            }}
+                            className="hos-num rounded-[10px] border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm"
+                          />
+                        </label>
+                      </div>
+                    ) : null}
+
                     <Button
                       size="sm"
                       disabled={!roomPick}
@@ -2960,26 +3179,45 @@ export function StayHubDrawer() {
                         if (!roomPick) return;
                         void (async () => {
                           const room = rooms.find((r) => r.id === roomPick);
+                          const isMove = Boolean(stay.roomId && stay.roomId !== roomPick);
+                          const fromDate = isMove && moveFrom ? moveFrom : undefined;
                           const res = await assignPeerRoom(stay.id, roomPick, {
-                            moveReason:
-                              stay.roomId && stay.roomId !== roomPick
-                                ? moveReason
-                                : undefined,
+                            moveReason: isMove ? moveReason : undefined,
+                            ...(fromDate ? { fromDate } : {}),
                           });
                           if (!res.ok) {
                             toast.error(res.error);
                             return;
                           }
                           toast.success(
-                            stay.roomId && stay.roomId !== roomPick
-                              ? `Moved · Rm ${room?.number ?? roomPick}`
+                            isMove
+                              ? `Moved · Rm ${room?.number ?? roomPick}${fromDate ? ` from ${fromDate}` : ""}`
                               : `Assigned · Rm ${room?.number ?? roomPick}`,
                           );
+                          if (isMove) {
+                            await applyMoveRate(stay.id, room?.number ?? roomPick, fromDate);
+                            setMoveFrom("");
+                          }
                         })();
                       }}
                     >
                       {stay.roomId ? "Apply room move" : "Assign room"}
                     </Button>
+
+                    {["confirmed", "held", "checked_in"].includes(stay.status) ? (
+                      addPartyOpen ? (
+                        <AddPartyRoomPanel stay={stay} onClose={() => setAddPartyOpen(false)} />
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          data-testid="stayhub-add-party-room-open"
+                          onClick={() => setAddPartyOpen(true)}
+                        >
+                          Add room to party
+                        </Button>
+                      )
+                    ) : null}
 
                     {/* Night-by-Night Daily Meal Plan & Rate Schedule Matrix */}
                     <div className="hos-cell grid gap-3 rounded-xl p-3 border border-[var(--hos-line)] bg-[var(--hos-cell)]">
@@ -3040,7 +3278,7 @@ export function StayHubDrawer() {
                         {dailyDraft.map((plan, idx) => {
                           const mealAdd = stay ? stayMealNet(stay, plan.mealPlan) : 0;
                           const bedAdd = plan.extraBed ? EXTRA_BED_NIGHTLY_NET : 0;
-                          const nightNet = plan.nightlyNet + mealAdd + bedAdd;
+                          const nightNet = (plan.focReason ? 0 : plan.nightlyNet) + mealAdd + bedAdd;
                           const tax = taxBreakdown(nightNet);
 
                           return (
@@ -3145,6 +3383,78 @@ export function StayHubDrawer() {
                                   SC {formatNu(tax.scAmount)} · GST {formatNu(tax.bstAmount)}
                                 </span>
                               </div>
+
+                              <div
+                                className="grid gap-1.5 border-t border-[var(--hos-line)]/50 pt-1.5 text-[10px]"
+                                data-testid={`stayhub-foc-night-${plan.date}`}
+                              >
+                                <label className="flex items-center gap-1.5 cursor-pointer text-[var(--hos-ink-2)]">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(plan.focReason) || focEdit?.date === plan.date}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setFocEdit({ date: plan.date, reason: "" });
+                                        return;
+                                      }
+                                      if (focEdit?.date === plan.date) {
+                                        setFocEdit(null);
+                                        return;
+                                      }
+                                      commitDailyPlans(
+                                        dailyDraft.map((d, i) => {
+                                          if (i !== idx) return d;
+                                          const { focReason: _drop, ...rest } = d;
+                                          return rest;
+                                        }),
+                                        `Room charged again · N${idx + 1}`,
+                                      );
+                                    }}
+                                    className="rounded border-[var(--hos-line)]"
+                                  />
+                                  <span className="font-semibold">Free night (FOC) — room Nu 0</span>
+                                  {plan.focReason ? (
+                                    <span className="truncate text-[var(--hos-ink-3)]">· {plan.focReason}</span>
+                                  ) : null}
+                                </label>
+                                {focEdit?.date === plan.date ? (
+                                  <div className="flex gap-1.5">
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      maxLength={200}
+                                      placeholder="Why is this night free?"
+                                      value={focEdit.reason}
+                                      onChange={(e) =>
+                                        setFocEdit({ date: plan.date, reason: e.target.value })
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Escape") setFocEdit(null);
+                                      }}
+                                      className="min-w-0 flex-1 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs"
+                                    />
+                                    <Button
+                                      size="sm"
+                                      disabled={focEdit.reason.trim().length < 2}
+                                      onClick={() => {
+                                        const reason = focEdit.reason.trim();
+                                        setFocEdit(null);
+                                        commitDailyPlans(
+                                          dailyDraft.map((d, i) =>
+                                            i === idx ? { ...d, focReason: reason } : d,
+                                          ),
+                                          `FOC · ${reason}`,
+                                        );
+                                      }}
+                                    >
+                                      Make free
+                                    </Button>
+                                  </div>
+                                ) : null}
+                                <span className="text-[var(--hos-ink-3)]">
+                                  Meals that night are still charged unless the stay is full FOC.
+                                </span>
+                              </div>
                             </div>
                           );
                         })}
@@ -3198,7 +3508,7 @@ export function StayHubDrawer() {
                           Guest bill · personal
                         </strong>
                         <p className="m-0 mt-0.5 text-[11px] text-[var(--hos-ink-3)]">
-                          POS, laundry, minibar, service — posts to this room’s guest
+                          POS, laundry, minibar, cabs, damage, lost key — posts to this room’s guest
                           folio (not agency master).
                         </p>
                       </div>
@@ -3209,19 +3519,12 @@ export function StayHubDrawer() {
                             type="button"
                             disabled={!folioEditable}
                             title={k.hint}
+                            data-testid={`stayhub-guest-bill-kind-${k.id}`}
                             onClick={() => {
+                              const prev = GUEST_BILL_KINDS.find((x) => x.id === guestBillKind);
                               setGuestBillKind(k.id);
-                              if (!guestBillDesc.trim()) {
-                                setGuestBillDesc(
-                                  k.id === "fb"
-                                    ? "POS / F&B"
-                                    : k.id === "laundry"
-                                      ? "Laundry"
-                                      : k.id === "minibar"
-                                        ? "Minibar"
-                                        : "Service charge",
-                                );
-                              }
+                              const cur = guestBillDesc.trim();
+                              if (!cur || cur === prev?.defaultDesc) setGuestBillDesc(k.defaultDesc);
                             }}
                             className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                               guestBillKind === k.id
@@ -3244,16 +3547,18 @@ export function StayHubDrawer() {
                           className="w-full rounded-xl border border-[var(--hos-line)] bg-[var(--hos-bg)] px-3 py-2 text-[13px] text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]"
                         />
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          min={0}
-                          step={1}
+                          autoComplete="off"
                           value={guestBillNet}
                           disabled={!folioEditable || guestBillBusy}
-                          onChange={(e) => setGuestBillNet(e.target.value)}
-                          placeholder="Net Nu"
+                          onChange={(e) => {
+                            const v = e.target.value.replace(/[^\d.]/g, "");
+                            if (/^\d*(\.\d{0,2})?$/.test(v)) setGuestBillNet(v);
+                          }}
+                          placeholder={guestBillKind === "paid_out" ? "Exact Nu" : "Net Nu"}
                           data-testid="stayhub-guest-bill-net"
-                          className="w-full rounded-xl border border-[var(--hos-line)] bg-[var(--hos-bg)] px-3 py-2 font-mono text-[13px] tabular-nums text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]"
+                          className="hos-num w-full rounded-xl border border-[var(--hos-line)] bg-[var(--hos-bg)] px-3 py-2 font-mono text-[13px] tabular-nums text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]"
                         />
                         <Button
                           size="sm"
@@ -3261,32 +3566,42 @@ export function StayHubDrawer() {
                           data-testid="stayhub-guest-bill-post"
                           disabled={!folioEditable || guestBillBusy}
                           onClick={() => {
-                            const net = Number(guestBillNet);
+                            const net = Math.round(Number(guestBillNet) * 100) / 100;
                             const desc = guestBillDesc.trim();
+                            const kindMeta = GUEST_BILL_KINDS.find((k) => k.id === guestBillKind);
+                            const note = guestBillNote.trim();
                             if (!desc) {
                               toast.error("Enter a description");
                               return;
                             }
-                            if (!Number.isFinite(net) || net <= 0) {
-                              toast.error("Enter a net amount (Nu)");
+                            if (kindMeta?.noteLabel && note.length < 2) {
+                              toast.error(`${kindMeta.noteLabel} is required`);
                               return;
                             }
+                            if (!Number.isFinite(net) || net <= 0) {
+                              toast.error("Enter an amount (Nu)");
+                              return;
+                            }
+                            const lineDesc = note ? `${desc} · ${note}` : desc;
                             setGuestBillBusy(true);
+                            /* Fresh idempotency key per click: two real charges both post. */
                             void postCharge(
                               stay.id,
-                              desc,
-                              Math.round(net),
+                              lineDesc,
+                              net,
                               guestBillKind,
                               undefined,
                               "personal",
+                              crypto.randomUUID(),
                             )
                               .then((res) => {
                                 if (!res.ok) {
                                   toast.error(res.error);
                                   return;
                                 }
-                                toast.success(`${desc} · Nu. ${Math.round(net)} · personal`);
+                                toast.success(`${lineDesc} · ${formatNu(net)} · personal`);
                                 setGuestBillNet("");
+                                setGuestBillNote("");
                                 setTab("streams");
                                 setStreamFocus("personal");
                               })
@@ -3296,6 +3611,33 @@ export function StayHubDrawer() {
                           {guestBillBusy ? "Posting…" : "Post"}
                         </Button>
                       </div>
+                      {(() => {
+                        const kindMeta = GUEST_BILL_KINDS.find((k) => k.id === guestBillKind);
+                        const policy = chargeKindTaxPolicy(guestBillKind);
+                        return (
+                          <>
+                            {kindMeta?.noteLabel ? (
+                              <input
+                                type="text"
+                                maxLength={160}
+                                value={guestBillNote}
+                                disabled={!folioEditable || guestBillBusy}
+                                onChange={(e) => setGuestBillNote(e.target.value)}
+                                placeholder={`${kindMeta.noteLabel} (required)`}
+                                data-testid="stayhub-guest-bill-note"
+                                className="w-full rounded-xl border border-[var(--hos-line)] bg-[var(--hos-bg)] px-3 py-2 text-[13px] text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]"
+                              />
+                            ) : null}
+                            <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
+                              {kindMeta?.hint ?? ""}
+                              {" · "}
+                              {policy.scApplicable ? "Service charge" : "No service charge"}
+                              {" · "}
+                              {policy.gstApplicable ? "GST if the hotel charges GST" : "No GST"}
+                            </p>
+                          </>
+                        );
+                      })()}
                       {!folioEditable ? (
                         <p className="m-0 text-[11px] text-[var(--hos-ruby)]">
                           Cancelled / no-show — folio locked.

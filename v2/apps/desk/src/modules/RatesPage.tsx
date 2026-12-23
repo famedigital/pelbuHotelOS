@@ -27,8 +27,8 @@ import {
   formatNu,
   ymd,
   addDays,
-  useFrontOfficeStore,
 } from "../lib/front-office-store";
+import { StripGstPinPanel } from "./rates/StripGstPinPanel";
 import {
   cellBandNet,
   cellsForCard,
@@ -152,18 +152,10 @@ export function RatesPage() {
   const quoteDisplay = useCommercialStore((s) => s.quoteDisplay);
   const shownFromNet = useCommercialStore((s) => s.shownFromNet);
   const netFromShown = useCommercialStore((s) => s.netFromShown);
-  const stripGstFromOpenBills = useFrontOfficeStore((s) => s.stripGstFromOpenBills);
-
+  const [stripGstAsk, setStripGstAsk] = useState(false);
   const runStripGstBills = () => {
-    void stripGstFromOpenBills().then((res) => {
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(`GST removed from ${res.stays} stay bill(s)`, {
-        description: `${res.linesReposted} line(s) re-posted · SC only · API ACK`,
-      });
-    });
+    setTaxOpen(true);
+    setStripGstAsk(true);
   };
 
   const [showNew, setShowNew] = useState(false);
@@ -717,6 +709,7 @@ export function RatesPage() {
                   </Button>
                 </div>
               ) : null}
+              {stripGstAsk ? <StripGstPinPanel onClose={() => setStripGstAsk(false)} /> : null}
               <div className="flex flex-wrap gap-2">
                 <TaxToggle
                   label="Service charge"

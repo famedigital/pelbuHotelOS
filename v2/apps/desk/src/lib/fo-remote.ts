@@ -2,7 +2,7 @@
  * FO board ↔ Fastify commands. Zustand is a cache; money/inventory mutations
  * sync through idempotent commands (memory store today, Postgres when DATABASE_URL).
  */
-import type { SettlementChannel } from "@hos-v2/domain";
+import { isFolioChargeKind, type SettlementChannel } from "@hos-v2/domain";
 import {
   API_BASE,
   apiGet,
@@ -440,6 +440,8 @@ export async function syncVoidLineRemote(input: {
   folioId: string;
   lineId: string;
   reason: string;
+  /** Required unless the server already reversed this line (undo check-in / shorten stay replay). */
+  managerPin?: string;
 }): Promise<
   | {
       ok: true;
@@ -472,6 +474,7 @@ export async function syncVoidLineRemote(input: {
     folioId: input.folioId,
     lineId: input.lineId,
     reason: input.reason,
+    ...(input.managerPin ? { managerPin: input.managerPin } : {}),
     idempotencyKey: commandIdempotencyKey(
       "void",
       input.folioId,
@@ -481,6 +484,96 @@ export async function syncVoidLineRemote(input: {
   });
   if (!res.ok) return { ok: false, error: res.error };
   return { ok: true, data: res.data };
+}
+
+export type RebillNightInput = {
+  date: string;
+  mealPlan: MealPlan;
+  nightlyNet: number;
+  mealNet: number;
+  extraBed?: boolean;
+  extraBedNet?: number;
+  focReason?: string;
+  roomTypeId?: string;
+};
+
+export type RebillLineAck = {
+  id: string;
+  folioId: string;
+  kind: string;
+  description: string;
+  netAmount: number;
+  scAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+  stream: "master" | "personal";
+  serviceDate: string | null;
+};
+
+export type RebillNightsAck = {
+  bookingId: string;
+  bookingLineId: string;
+  changedDates: string[];
+  reversed: (RebillLineAck & { originalLineId: string })[];
+  posted: RebillLineAck[];
+  balances: { folioId: string; balance: number }[];
+  dailyPlans: { date: string; mealPlan: MealPlan; nightlyNet: number; extraBed?: boolean; focReason?: string }[];
+  checkOut: string;
+};
+
+/** Atomic per-night rebill on the server (only changed nights are reversed + reposted). */
+export async function syncRebillNightsRemote(input: {
+  bookingId: string;
+  reason: string;
+  nights: RebillNightInput[];
+  idempotencyKey: string;
+}): Promise<{ ok: true; data: RebillNightsAck } | { ok: false; error: string }> {
+  if (!isApiUuid(input.bookingId)) return { ok: false, error: "BOOKING_ID_REQUIRED" };
+  const res = await runCommand<RebillNightsAck>("stay.rebillNights", {
+    bookingId: input.bookingId,
+    reason: input.reason,
+    nights: input.nights,
+    idempotencyKey: input.idempotencyKey,
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, data: res.data };
+}
+
+/** Leave early: check-out → today, unused nights reversed, optional fee — one server transaction. */
+export async function syncEarlyDepartureRemote(input: {
+  bookingId: string;
+  reason: string;
+  nights: RebillNightInput[];
+  feeNet: number;
+  idempotencyKey: string;
+}): Promise<{ ok: true; data: RebillNightsAck } | { ok: false; error: string }> {
+  if (!isApiUuid(input.bookingId)) return { ok: false, error: "BOOKING_ID_REQUIRED" };
+  const res = await runCommand<RebillNightsAck>("reservations.earlyDeparture", {
+    bookingId: input.bookingId,
+    reason: input.reason,
+    nights: input.nights,
+    feeNet: input.feeNet,
+    idempotencyKey: input.idempotencyKey,
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, data: res.data };
+}
+
+/** Solo booking joins an existing party group (add a room to the party). */
+export async function syncJoinGroupRemote(input: {
+  bookingId: string;
+  groupId: string;
+}): Promise<{ ok: true; groupName: string } | { ok: false; error: string }> {
+  if (!isApiUuid(input.bookingId) || !isApiUuid(input.groupId)) {
+    return { ok: false, error: "BOOKING_OR_GROUP_ID_REQUIRED" };
+  }
+  const res = await runCommand<{ groupName: string }>("reservations.joinGroup", {
+    bookingId: input.bookingId,
+    groupId: input.groupId,
+    idempotencyKey: commandIdempotencyKey("join-group", input.bookingId, input.groupId),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, groupName: res.data.groupName };
 }
 
 export async function syncCheckoutGateRemote(
@@ -502,29 +595,44 @@ export async function syncAssignRoomRemote(input: {
   mode?: "assign" | "upgrade" | "move";
   reason?: string;
   dirtyOverridePin?: string;
-}): Promise<{ ok: true; roomNumber: string; mode: string } | { ok: false; error: string }> {
+  /** Move from this night only; earlier nights keep their room. */
+  fromDate?: string;
+}): Promise<
+  | { ok: true; roomNumber: string; mode: string; fromDate: string | null }
+  | { ok: false; error: string }
+> {
   const mode = input.mode ?? "assign";
   const roomId = await resolveApiRoomId(input.deskRoomId);
   if (!roomId) {
     return { ok: false, error: `Room not found for ${input.deskRoomId}` };
   }
-  const res = await runCommand<{ roomNumber: string; mode: string }>("stayview.assignRooms", {
-    bookingLineId: input.bookingLineId,
-    roomId,
-    mode,
-    reason: input.reason,
-    dirtyOverridePin: input.dirtyOverridePin,
-    idempotencyKey: commandIdempotencyKey(
-      "assign",
-      input.bookingLineId,
+  const res = await runCommand<{ roomNumber: string; mode: string; fromDate?: string }>(
+    "stayview.assignRooms",
+    {
+      bookingLineId: input.bookingLineId,
       roomId,
       mode,
-      input.reason ?? "",
-      input.dirtyOverridePin ? "dirty" : "clean",
-    ),
-  });
+      reason: input.reason,
+      dirtyOverridePin: input.dirtyOverridePin,
+      ...(input.fromDate ? { fromDate: input.fromDate } : {}),
+      idempotencyKey: commandIdempotencyKey(
+        "assign",
+        input.bookingLineId,
+        roomId,
+        mode,
+        input.reason ?? "",
+        input.dirtyOverridePin ? "dirty" : "clean",
+        input.fromDate ?? "",
+      ),
+    },
+  );
   if (!res.ok) return { ok: false, error: res.error };
-  return { ok: true, roomNumber: res.data.roomNumber, mode: res.data.mode };
+  return {
+    ok: true,
+    roomNumber: res.data.roomNumber,
+    mode: res.data.mode,
+    fromDate: res.data.fromDate ?? null,
+  };
 }
 
 export async function syncGuestIdentityRemote(input: {
@@ -859,7 +967,13 @@ export async function syncUpdateBookingLineRemote(input: {
 export async function syncSaveDailyPlansRemote(input: {
   bookingId: string;
   lineId: string;
-  dailyPlans: { date: string; nightlyNet: number; mealPlan: MealPlan; extraBed?: boolean }[];
+  dailyPlans: {
+    date: string;
+    nightlyNet: number;
+    mealPlan: MealPlan;
+    extraBed?: boolean;
+    focReason?: string;
+  }[];
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!isApiUuid(input.bookingId) || !isApiUuid(input.lineId)) {
     return { ok: false, error: "BOOKING_LINE_IDS_REQUIRED" };
@@ -877,8 +991,9 @@ export async function syncSaveDailyPlansRemote(input: {
           dailyPlans: input.dailyPlans.map((d) => ({
             date: d.date,
             mealPlan: d.mealPlan,
-            nightlyNet: Math.max(0, d.nightlyNet),
+            nightlyNet: d.focReason ? 0 : Math.max(0, d.nightlyNet),
             extraBed: Boolean(d.extraBed),
+            ...(d.focReason ? { focReason: d.focReason } : {}),
           })),
         }),
       },
@@ -1006,7 +1121,13 @@ type ApiFolioLine = {
   stream?: "master" | "personal";
 };
 
-type ApiDailyPlan = { date: string; nightlyNet: number; mealPlan: MealPlan; extraBed?: boolean };
+type ApiDailyPlan = {
+  date: string;
+  nightlyNet: number;
+  mealPlan: MealPlan;
+  extraBed?: boolean;
+  focReason?: string;
+};
 
 type ApiBooking = {
   /** Joined client-side from `/v1/bookings/daily-plans` (first line). */
@@ -1048,12 +1169,9 @@ type ApiBooking = {
   folioLines?: ApiFolioLine[];
 };
 
-function mapApiFolioKind(kind: string): Stay["folioLines"][number]["kind"] {
+export function mapApiFolioKind(kind: string): Stay["folioLines"][number]["kind"] {
+  if (isFolioChargeKind(kind)) return kind;
   if (
-    kind === "room" ||
-    kind === "fb" ||
-    kind === "laundry" ||
-    kind === "minibar" ||
     kind === "sc" ||
     kind === "bst" ||
     kind === "payment" ||

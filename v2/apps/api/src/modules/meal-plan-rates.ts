@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { queryParams, requireDb } from "@hos-v2/db";
 import { bearerToken, verifyDeskToken } from "../platform/desk-token.js";
+import { store } from "../platform/memory-store.js";
 
 function authGuard(req: { headers: { authorization?: string } }) {
   const gate = requireDb();
@@ -31,6 +32,7 @@ const dailyPlansBody = z.object({
         mealPlan: z.enum(["EP", "CP", "MAP", "AP"]),
         nightlyNet: z.number().min(0).max(10_000_000),
         extraBed: z.boolean().optional(),
+        focReason: z.string().trim().min(2).max(200).optional(),
       }),
     )
     .min(1),
@@ -127,6 +129,14 @@ export async function registerMealPlanRatesRoutes(app: FastifyInstance) {
     );
     if (rows.length === 0) {
       return reply.code(404).send({ ok: false, error: "Booking line not found" });
+    }
+    /* Night audit reads the schedule from memory — keep it in step with Postgres. */
+    const memLine = store.bookings
+      .find((b) => b.id === bookingId && b.propertyId === auth.session.propertyId)
+      ?.lines.find((l) => l.id === lineId);
+    if (memLine) {
+      memLine.dailyPlans = parsed.data.dailyPlans;
+      memLine.mealPlan = firstPlan;
     }
     return reply.send({ ok: true, lineId, daysSaved: parsed.data.dailyPlans.length });
   });

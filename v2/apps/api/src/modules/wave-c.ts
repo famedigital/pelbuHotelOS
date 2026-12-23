@@ -2,6 +2,7 @@ import {
   applySettlementPayment,
   assertNightAuditFiscalBoundary,
   buildGstSalesRows,
+  chargeKindTaxPolicy,
   formatFiscalDocNo,
   permission,
   quoteNight,
@@ -27,7 +28,11 @@ import {
   assertPermission,
   assertProperty,
   idempotencyKeySchema,
+  type CommandContext,
+  type CommandResult,
 } from "../platform/command.js";
+import { findReversalOf } from "../platform/folio-lines.js";
+import { verifyManagerPinForProperty } from "./auth-pin.js";
 import { store } from "../platform/memory-store.js";
 import { registerCommand } from "./registry.js";
 
@@ -41,19 +46,27 @@ function propertyQuoteRates(propertyId: string) {
   };
 }
 
-export function quoteLineNet(propertyId: string, absNet: number) {
-  return quoteNight(absNet, "net", propertyQuoteRates(propertyId));
+/** Folio-line tax: property SC/GST rates, narrowed by the charge kind's policy. */
+export function quoteLineNet(propertyId: string, absNet: number, kind = "room") {
+  const rates = propertyQuoteRates(propertyId);
+  const policy = chargeKindTaxPolicy(kind);
+  return quoteNight(absNet, "net", {
+    ...rates,
+    scApplicable: policy.scApplicable,
+    gstApplicable: rates.gstApplicable && policy.gstApplicable,
+  });
 }
 
 /**
  * Void must reverse the posted legs. Re-quoting with default GST caused a
  * −280 Nu leak on Pelbu sheet-quote rooms (5600 all-in SC-only → void −5880).
  */
-function reversePostedLine(original: {
+export function reversePostedLine(original: {
   net: number;
   scAmount?: number;
   gstAmount?: number;
   totalAmount?: number;
+  sourceType?: string;
 }, propertyId: string) {
   if (
     typeof original.totalAmount === "number" &&
@@ -66,7 +79,7 @@ function reversePostedLine(original: {
       totalAmount: -original.totalAmount,
     };
   }
-  const tax = quoteLineNet(propertyId, Math.abs(original.net));
+  const tax = quoteLineNet(propertyId, Math.abs(original.net), original.sourceType);
   const sign = original.net < 0 ? 1 : -1;
   return {
     netAmount: -original.net,
@@ -110,20 +123,33 @@ registerCommand("finance.postCharge", async (raw, ctx) => {
     return { ok: false, error: `Folio is ${folio.status}`, code: "STATE" };
   }
 
-  // Idempotent package re-post (desk may retry after local-only meal sync).
-  const prior = store.folioLines.find(
-    (l) =>
-      l.folioId === folio.id &&
-      l.description === input.description &&
-      Math.abs(l.net - input.netAmount) < 0.005,
-  );
+  /*
+   * Replay only by idempotency key. Matching by description + amount collapsed real repeat
+   * charges (two lost keys) and silently skipped re-posts of a night whose earlier line had
+   * been reversed, leaving that night at Nu 0.
+   */
+  const prior = store.folioLines.find((l) => l.idempotencyKey === input.idempotencyKey);
+  if (prior && prior.folioId !== folio.id) {
+    return {
+      ok: false,
+      error: "Idempotency key already used on another folio",
+      code: "IDEMPOTENCY_KEY_CONFLICT",
+    };
+  }
+  if (prior && findReversalOf(store.folioLines, prior)) {
+    return {
+      ok: false,
+      error: "This charge was reversed — post it again as a new charge",
+      code: "IDEMPOTENCY_REVERSED",
+    };
+  }
   if (prior) {
     const stream =
       prior.stream ?? (folio.payerType === "agent" ? "master" : "personal");
     const taxPrior =
       typeof prior.totalAmount === "number" && Number.isFinite(prior.totalAmount)
         ? null
-        : quoteLineNet(input.propertyId, Math.abs(prior.net));
+        : quoteLineNet(input.propertyId, Math.abs(prior.net), prior.sourceType);
     const signPrior = prior.net < 0 ? -1 : 1;
     return {
       ok: true,
@@ -154,7 +180,7 @@ registerCommand("finance.postCharge", async (raw, ctx) => {
     };
   }
 
-  const tax = quoteLineNet(input.propertyId, Math.abs(input.netAmount));
+  const tax = quoteLineNet(input.propertyId, Math.abs(input.netAmount), input.kind);
   const sign = input.netAmount < 0 ? -1 : 1;
   const line = {
     id: crypto.randomUUID(),
@@ -183,6 +209,7 @@ registerCommand("finance.postCharge", async (raw, ctx) => {
     sourceType: input.kind,
     sourceId: line.id,
     stream: line.stream,
+    idempotencyKey: input.idempotencyKey,
   });
   folio.balance = Math.round((folio.balance + line.totalAmount) * 100) / 100;
 
@@ -326,17 +353,63 @@ registerCommand("finance.postPayment", async (raw, ctx) => {
   };
 });
 
+const voidLineSchema = z.object({
+  propertyId: z.string().uuid(),
+  folioId: z.string().uuid(),
+  lineId: z.string().uuid(),
+  reason: z.string().trim().min(2).max(200),
+  idempotencyKey: idempotencyKeySchema,
+});
+
+type VoidLineInput = z.infer<typeof voidLineSchema>;
+
+/** Desk void: a manager approves with their own PIN (verified server-side, manager role only). */
 registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
-  const input = z
-    .object({
-      propertyId: z.string().uuid(),
-      folioId: z.string().uuid(),
-      lineId: z.string().uuid(),
-      reason: z.string().min(2).max(200),
-      managerPin: z.string().min(4).max(8).optional(),
-      idempotencyKey: idempotencyKeySchema,
+  const input = voidLineSchema
+    .extend({
+      managerPin: z.string().trim().regex(/^\d{4,8}$/, "Manager PIN must be 4–8 digits").optional(),
     })
     .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("finance", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  /* Already reversed (e.g. by undo check-in on the server) → pure replay, nothing moves. */
+  const original = store.folioLines.find(
+    (l) => l.id === input.lineId && l.folioId === input.folioId && l.propertyId === input.propertyId,
+  );
+  if (original && findReversalOf(store.folioLines, original)) {
+    return voidLineWithReversalCore(input, ctx);
+  }
+  if (!input.managerPin) {
+    return { ok: false, error: "Manager PIN required to reverse a bill line", code: "PIN" };
+  }
+  const pin = await verifyManagerPinForProperty(input.propertyId, input.managerPin);
+  if (!pin.ok) return { ok: false, error: pin.error, code: "PIN" };
+  return voidLineWithReversalCore(input, ctx, { approvedBy: pin.name });
+});
+
+/**
+ * Append-only reversal of one posted line. Server flows (undo check-in) call this directly;
+ * desk staff go through the PIN-gated command above.
+ */
+export type VoidLineAck = {
+  reversalId: string;
+  originalLineId: string;
+  balance: number;
+  description: string;
+  totalAmount: number;
+  netAmount: number;
+  kind: "adjustment";
+  postedAt: string;
+  replay?: boolean;
+};
+
+export async function voidLineWithReversalCore(
+  input: VoidLineInput,
+  ctx: CommandContext,
+  opts: { approvedBy?: string } = {},
+): Promise<CommandResult<VoidLineAck>> {
   const denied =
     assertPermission(ctx.actor, permission("finance", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
@@ -357,15 +430,7 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
   if (original.sourceType === "payment" || original.sourceType === "reversal") {
     return { ok: false, error: "Cannot void this line kind", code: "STATE" };
   }
-  /* After DB hydrate reversals carry kind "adjustment" and no source link — match by text too. */
-  const reversalPrefix = `Reversal · ${original.description} · `;
-  const already = store.folioLines.find(
-    (l) =>
-      l.folioId === original.folioId &&
-      ((l.sourceType === "reversal" && l.sourceId === original.id) ||
-        (l.description.startsWith(reversalPrefix) &&
-          Math.abs(l.net + original.net) < 0.005)),
-  );
+  const already = findReversalOf(store.folioLines, original);
   if (already) {
     return {
       ok: true,
@@ -397,6 +462,7 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
     totalAmount: reversed.totalAmount,
     sourceType: "reversal",
     sourceId: original.id,
+    idempotencyKey: input.idempotencyKey,
   });
   const delta = reversed.totalAmount;
   const prevBalance = folio.balance;
@@ -429,7 +495,7 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
     entityType: "folio_line",
     entityId: original.id,
     reason: input.reason,
-    after: { reversalId, balance: folio.balance },
+    after: { reversalId, balance: folio.balance, approvedBy: opts.approvedBy ?? null },
   });
   ctx.emit({
     type: "folio.balance_changed",
@@ -450,7 +516,7 @@ registerCommand("finance.voidLineWithReversal", async (raw, ctx) => {
       postedAt: new Date().toISOString(),
     },
   };
-});
+}
 
 const issueFiscalSchema = z.object({
   propertyId: z.string().uuid(),

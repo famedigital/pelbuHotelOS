@@ -47,7 +47,7 @@ const COMMANDS: Record<string, string[]> = {
   pos: ["pos.addItem", "pos.fire"],
   kds: ["kds.bump"],
   housekeeping: ["housekeeping.setStatus"],
-  laundry: ["laundry.deliver"],
+  laundry: ["finance.postCharge"],
   agents: ["agents.create", "agents.creditHold", "agents.decideChangeRequest"],
   registry: ["registry.submit", "registry.adopt", "registry.upsertGuide"],
   channel: ["channel.acceptBooking"],

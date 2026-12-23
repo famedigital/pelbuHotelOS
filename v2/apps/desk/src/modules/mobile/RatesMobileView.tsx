@@ -46,6 +46,7 @@ import { RateSheetPrintOverlay } from "../RateSheetPrintOverlay";
 import { RateSheetShareModal } from "../RateSheetShareModal";
 import { RateCardMealCosts } from "../RateCardMealCosts";
 import { RateCardAssignModal } from "../RateCardAssignModal";
+import { StripGstPinPanel } from "../rates/StripGstPinPanel";
 import { AgentAddModal } from "../registry/AgentAddModal";
 
 const OCC_BANDS: { id: OccupancyBand; label: string; hint: string }[] = [
@@ -106,8 +107,6 @@ export function RatesMobileView() {
   const quoteDisplay = useCommercialStore((s) => s.quoteDisplay);
   const shownFromNet = useCommercialStore((s) => s.shownFromNet);
   const netFromShown = useCommercialStore((s) => s.netFromShown);
-  const stripGstFromOpenBills = useFrontOfficeStore((s) => s.stripGstFromOpenBills);
-
   const [showNew, setShowNew] = useState(false);
   const [taxOpen, setTaxOpen] = useState(false);
   const [newCode, setNewCode] = useState("");
@@ -179,16 +178,10 @@ export function RatesMobileView() {
     setNewName("");
   };
 
+  const [stripGstAsk, setStripGstAsk] = useState(false);
   const runStripGstBills = () => {
-    void stripGstFromOpenBills().then((res) => {
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(`GST removed from ${res.stays} stay bill(s)`, {
-        description: `${res.linesReposted} line(s) re-posted · API ACK`,
-      });
-    });
+    setTaxOpen(true);
+    setStripGstAsk(true);
   };
 
   const commitBand = (
@@ -647,6 +640,7 @@ export function RatesMobileView() {
                 </Button>
               </div>
             ) : null}
+            {stripGstAsk ? <StripGstPinPanel onClose={() => setStripGstAsk(false)} /> : null}
             <ToggleRow label="Service charge 10%" on={scOn} onChange={setScOn} />
             <ToggleRow
               label="GST (5%)"
