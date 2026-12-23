@@ -8,9 +8,10 @@ import { defineConfig, devices } from "@playwright/test";
  * Expects API :4200 + Vite desk :5174 (reuseExistingServer).
  * Does not flip V2_DESK_CUTOVER.
  *
- * API webServer loads apps/api/.env then .env.local so StayHub money paths hit
- * Postgres (without it, createReservation returns DATABASE_REQUIRED).
- * Requires ALLOW_E2E_DEMO_AUTH=1 + E2E_DEMO_PROPERTY_ID (DEMO / seed archive only).
+ * API webServer loads apps/api/.env then .env.local, but connects only to
+ * E2E_DATABASE_URL (a test Postgres holding demo-hotel / e2e-* tenants). The normal
+ * DATABASE_URL / SUPABASE_INTERNAL_URL are blanked so a live tunnel is never used;
+ * without E2E_DATABASE_URL, money commands return DATABASE_REQUIRED.
  */
 const baseURL =
   process.env.VITE_DESK_URL?.replace(/\/$/, "") ||
@@ -103,6 +104,9 @@ export default defineConfig({
                 env: {
                   ...process.env,
                   ...apiEnvLocal,
+                  /* Blank (not unset) so apps/api load-env cannot refill them from .env. */
+                  DATABASE_URL: process.env.E2E_DATABASE_URL?.trim() || apiEnvLocal.E2E_DATABASE_URL?.trim() || " ",
+                  SUPABASE_INTERNAL_URL: " ",
                   ALLOW_E2E_DEMO_AUTH: "1",
                   PORT: "4200",
                 },

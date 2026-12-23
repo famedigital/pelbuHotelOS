@@ -157,6 +157,15 @@ async function resolveE2eProperty(request: APIRequestContext): Promise<DeskPrope
     throw new Error(`GET ${API}/v1/auth/hotels → HTTP ${res.status()}; cannot resolve the e2e property`);
   }
   const body = (await res.json()) as { hotels?: Array<{ id: string; slug: string; name: string }> };
+  const realTenants = (body.hotels ?? []).filter((h) => !isE2eSafeSlug(h.slug));
+  if (realTenants.length > 0) {
+    throw new Error(
+      `API at ${API} is connected to a database with real properties (${realTenants
+        .slice(0, 3)
+        .map((h) => h.slug)
+        .join(", ")}${realTenants.length > 3 ? ", …" : ""}) — FO e2e needs a test database holding only demo-hotel / e2e-*`,
+    );
+  }
   const match = (body.hotels ?? []).find(
     (h) =>
       h.slug === E2E_DEMO_PROPERTY.slug && (!E2E_DEMO_PROPERTY.id || h.id === E2E_DEMO_PROPERTY.id),
