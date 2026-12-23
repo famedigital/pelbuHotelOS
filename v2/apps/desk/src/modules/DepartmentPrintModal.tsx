@@ -1557,7 +1557,7 @@ export function DepartmentPrintModal({
                   }
                 >
                   <h3 className="m-0 text-[11px] font-black uppercase">
-                    Guest check slip · 10% SC · 10% BST
+                    Guest check slip · 10% SC · GST (5%)
                   </h3>
                   {fbOrder ? (
                     <>
@@ -1606,7 +1606,7 @@ export function DepartmentPrintModal({
                             <td className="font-mono">{formatNu(fbOrder.sc)}</td>
                           </tr>
                           <tr>
-                            <td>10% BST on (Base+SC)</td>
+                            <td>GST (5%) on (Base+SC)</td>
                             <td className="font-mono">{formatNu(fbOrder.bst)}</td>
                           </tr>
                           <tr>

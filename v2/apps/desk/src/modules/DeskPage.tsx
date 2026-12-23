@@ -8,6 +8,7 @@ import {
   useTransition,
 } from "react";
 import { toast } from "sonner";
+import { SC_GST_GROSS_FACTOR } from "../lib/property-tax-policy";
 import {
   Badge,
   Button,
@@ -222,7 +223,7 @@ export function DeskPage() {
     [inHouse],
   );
   const adr = occRooms ? Math.round(roomRev / occRooms) : 0;
-  const dailyYield = Math.round(roomRev * 1.21);
+  const dailyYield = Math.round(roomRev * SC_GST_GROSS_FACTOR);
 
   const cleanReady = useMemo(
     () =>

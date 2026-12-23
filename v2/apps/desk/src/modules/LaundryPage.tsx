@@ -155,7 +155,7 @@ export function LaundryPage() {
           <KpiCard
             label="Preview all-in"
             value={formatNu(previewTax.totalAmount)}
-            delta="SC+BST"
+            delta="SC+GST"
           />
         </div>
 

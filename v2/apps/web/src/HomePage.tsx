@@ -300,15 +300,15 @@ export function HomePage() {
                 <span className="band-kicker">Tax & Regulatory Integrity</span>
                 <h2 className="band-title">Engineered for Bhutan's Department of Revenue & Customs.</h2>
                 <p className="band-body">
-                  No generic foreign software correctly handles Bhutan's statutory 10% Service Charge compounding into 5% Bhutan Sales Tax (BST), nor the gapless PSBN voucher numbering mandated by the Ministry of Finance.
+                  No generic foreign software correctly handles Bhutan's statutory 10% Service Charge compounding into GST (5%), nor the gapless PSBN voucher numbering mandated by the Ministry of Finance.
                 </p>
 
                 <div className="compliance-features">
                   <div className="feat-row">
                     <ShieldCheck className="size-5 text-emerald-400 shrink-0" />
                     <div>
-                      <strong>DRC BST-3 One-Click Return</strong>
-                      <p>Generate monthly DRC BST-3 tax filing schedules with gapless sales sequences and zero rounding drift.</p>
+                      <strong>DRC GST One-Click Return</strong>
+                      <p>Generate monthly DRC GST (5%) tax filing schedules with gapless sales sequences and zero rounding drift.</p>
                     </div>
                   </div>
 
@@ -316,7 +316,7 @@ export function HomePage() {
                     <Scale className="size-5 text-amber-400 shrink-0" />
                     <div>
                       <strong>Compounding Math Engine</strong>
-                      <p>10% Service Charge calculated first, with 5% BST applied accurately across food, beverage, and accommodation.</p>
+                      <p>10% Service Charge calculated first, with GST (5%) applied accurately across food, beverage, and accommodation.</p>
                     </div>
                   </div>
 
@@ -334,7 +334,7 @@ export function HomePage() {
                 <div className="math-card-header">
                   <Receipt className="size-4 text-amber-400" />
                   <span>Bhutan Tax Calculation Engine</span>
-                  <span className="math-badge">Statutory BST-3</span>
+                  <span className="math-badge">Statutory GST (5%)</span>
                 </div>
 
                 <div className="math-lines">
@@ -351,7 +351,7 @@ export function HomePage() {
                     <span className="font-mono">Nu. 11,000.00</span>
                   </div>
                   <div className="math-line">
-                    <span>+ 5% Bhutan Sales Tax (BST on Subtotal):</span>
+                    <span>+ GST (5% on Subtotal):</span>
                     <span className="font-mono text-cyan-300">Nu. 550.00</span>
                   </div>
                   <div className="math-line border-t-2 border-amber-500/40 pt-2 font-bold text-amber-300">

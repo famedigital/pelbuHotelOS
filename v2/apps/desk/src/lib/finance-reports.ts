@@ -2,6 +2,7 @@
  * Finance Hub reports — income / expense / bank recon / P&L / BS / TB.
  * Derived from FO folios, fiscal docs, purchases, bank lines, and till.
  */
+import { DEFAULT_GST_RATE } from "@hos-v2/domain";
 import type { Agent } from "./commercial-store";
 import type { FiscalDoc } from "./extras-store";
 import type { PurchaseBill } from "./fiscal-store";
@@ -220,7 +221,7 @@ export function buildChartOfAccounts(input: {
   const ar = Math.max(0, input.guestAr + input.agentAr);
   const bank = Math.max(0, input.bankOpenIn);
   const ap = Math.round(opex * 0.35 * 100) / 100;
-  const gst = Math.round((roomRev + fnbRev) * 0.1);
+  const gst = Math.round((roomRev + fnbRev) * DEFAULT_GST_RATE);
   const assets = cash + ar + bank;
   const liabilities = ap + gst;
   const retained = Math.max(0, assets - liabilities);

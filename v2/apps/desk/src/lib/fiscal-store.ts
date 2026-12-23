@@ -145,7 +145,7 @@ type FiscalState = {
 };
 
 export const DRC_REPORTS: DrcReport[] = [
-  { id: "bst3", no: 1, title: "DRC Form BST-3", description: "Monthly BST return + 10% SC tip pool" },
+  { id: "bst3", no: 1, title: "DRC GST return", description: "Monthly GST (5%) return + 10% SC tip pool" },
   { id: "tourist_manifest", no: 2, title: "Tourist Police Manifest", description: "Daily in-house foreign nationals" },
   { id: "night_revenue", no: 3, title: "Night Audit Revenue Summary", description: "Room, F&B, Laundry, Other" },
   { id: "cash_drawer", no: 4, title: "Cash Drawer Shift Slip", description: "80mm thermal reconciliation" },
@@ -420,9 +420,9 @@ export const useFiscalStore = create<FiscalState>((set, get) => ({
         const roomNet = inHouse.reduce((s, st) => s + st.nightlyNet, 0);
         const t = taxBreakdown(roomNet);
         return {
-          headline: `BST-3 draft · SC tip pool ${formatNu(t.scAmount)}`,
+          headline: `GST return draft · SC tip pool ${formatNu(t.scAmount)}`,
           rows: [
-            ["Bucket", "Net", "SC 10%", "BST 10%", "Total"],
+            ["Bucket", "Net", "SC 10%", "GST 5%", "Total"],
             ["Room", formatNu(t.netAmount), formatNu(t.scAmount), formatNu(t.bstAmount), formatNu(t.totalAmount)],
             ["F&B POS", formatNu(fnb.orders.reduce((s, o) => s + o.net, 0)), formatNu(fnb.orders.reduce((s, o) => s + o.sc, 0)), formatNu(fnb.orders.reduce((s, o) => s + o.bst, 0)), formatNu(fnb.orders.reduce((s, o) => s + o.total, 0))],
           ],

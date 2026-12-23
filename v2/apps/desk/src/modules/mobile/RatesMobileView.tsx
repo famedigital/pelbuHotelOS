@@ -646,7 +646,7 @@ export function RatesMobileView() {
             ) : null}
             <ToggleRow label="Service charge 10%" on={scOn} onChange={setScOn} />
             <ToggleRow
-              label="GST / BST"
+              label="GST (5%)"
               on={gstOn}
               onChange={(v) => {
                 setGstOn(v);

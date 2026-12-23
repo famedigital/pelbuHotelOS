@@ -1255,14 +1255,14 @@ export function FastBookModal() {
           </div>
         </div>
 
-        {/* Docked quote + actions — never sticky-over-scroll (was clipping Live BST quote). */}
+        {/* Docked quote + actions — never sticky-over-scroll (was clipping the live quote). */}
         <div className="shrink-0 border-t border-[var(--hos-line)] bg-[var(--hos-surface)]">
           <div className="border-b border-[var(--hos-line)] px-3.5 py-2 md:px-5 md:py-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <strong className="flex items-center gap-1 text-[9px] font-black uppercase tracking-[0.14em] text-[var(--hos-primary)]">
                   <Sparkles className="size-2.5" strokeWidth={2} />
-                  Live BST-3 quote
+                  Live GST quote
                 </strong>
                 <p className="m-0 truncate text-[10px] text-[var(--hos-ink-3)]">
                   {roomsCount} rm × {nights}N · {mixSummary || typeMeta.name} ·{" "}
@@ -1287,7 +1287,7 @@ export function FastBookModal() {
                   { label: "Room net", value: quote.baseNet },
                   { label: "Meals + extra bed", value: quote.totalNet - quote.baseNet },
                   { label: "10% SC", value: quote.sc },
-                  { label: "10% BST", value: quote.bst },
+                  { label: "GST (5%)", value: quote.bst },
                 ] as const
               ).map((row) => (
                 <div

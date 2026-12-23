@@ -2450,7 +2450,7 @@ export function StayHubDrawer() {
                               SC
                             </th>
                             <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">
-                              BST
+                              GST
                             </th>
                             <th className="px-2 py-2 text-right font-medium">Amt</th>
                             <th className="px-1 py-2" />
@@ -3130,7 +3130,7 @@ export function StayHubDrawer() {
                                   <span>Extra Bed (+{formatNu(EXTRA_BED_NIGHTLY_NET)})</span>
                                 </label>
                                 <span className="text-[var(--hos-ink-3)]">
-                                  SC {formatNu(tax.scAmount)} · BST {formatNu(tax.bstAmount)}
+                                  SC {formatNu(tax.scAmount)} · GST {formatNu(tax.bstAmount)}
                                 </span>
                               </div>
                             </div>

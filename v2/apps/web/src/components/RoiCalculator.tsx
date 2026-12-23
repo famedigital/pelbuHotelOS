@@ -140,7 +140,7 @@ export function RoiCalculator() {
             </div>
             <div className="roi-cell">
               <span className="cell-num text-emerald-300 font-mono">{stats.taxDaysSaved} Days</span>
-              <span className="cell-label">DRC BST-3 Month-End Saved</span>
+              <span className="cell-label">DRC GST Month-End Saved</span>
             </div>
             <div className="roi-cell">
               <span className="cell-num text-purple-300 font-mono">1 Tap</span>

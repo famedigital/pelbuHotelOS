@@ -39,7 +39,7 @@ const TOUR_STEPS: TourStep[] = [
     selector: '[data-tour="fast-book"]',
     title: "Fast Book Studio (⌘B)",
     description:
-      "Create reservations in under 8 seconds. Press ⌘B anywhere to open tactile steppers for adults/children, room categories with live availability, and DRC BST-3 tax quotes.",
+      "Create reservations in under 8 seconds. Press ⌘B anywhere to open tactile steppers for adults/children, room categories with live availability, and GST (5%) tax quotes.",
     icon: Zap,
   },
   {

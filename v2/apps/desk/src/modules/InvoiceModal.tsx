@@ -800,7 +800,7 @@ export function InvoiceModal({
                             Tax summary
                           </p>
                           <p className="mt-1">
-                            Service charge {scPct}% and Bhutan Sales Tax (GST){" "}
+                            Service charge {scPct}% and GST{" "}
                             {gstPct}% applied on taxable room / F&amp;B nets where
                             enabled in property fiscal settings.
                           </p>

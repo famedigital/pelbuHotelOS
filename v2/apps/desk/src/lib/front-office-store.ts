@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { assertGuestIdDocument } from "@hos-v2/domain";
 import { API_BASE, newIdempotencyKey, sessionBearer, sessionPropertyId } from "./api";
 import { verifyDeskManagerPin } from "./desk-pin";
+import { SC_GST_GROSS_FACTOR } from "./property-tax-policy";
 import {
   apiIdToDeskRoomId,
   commandIdempotencyKey,
@@ -617,7 +618,7 @@ type FrontOfficeState = UiState & {
     | { ok: false; error: string }
   >;
   /**
-   * After GST is turned OFF: API-void charge lines that still carry BST/GST and
+   * After GST is turned OFF: API-void charge lines that still carry GST and
    * re-post the same net under current tax policy (SC only). Payments untouched.
    */
   stripGstFromOpenBills: (
@@ -1149,7 +1150,7 @@ function seedStays(): Stay[] {
         room.typeName,
       ),
       ...(row.balFb > 0
-        ? [chargeLine("Restaurant · Dinner", Math.round(row.balFb / 1.21), "fb", "personal")]
+        ? [chargeLine("Restaurant · Dinner", Math.round(row.balFb / SC_GST_GROSS_FACTOR), "fb", "personal")]
         : []),
       paymentLine("Deposit · Agent voucher", 8000, "master"),
     ];

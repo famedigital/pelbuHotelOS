@@ -118,7 +118,7 @@ const CASES: CaseStudy[] = [
       points: [
         "One tap in FastBook adds 'Rollaway Bed' with instant Housekeeping Hallway Mode notification.",
         "Exact inventory location (Storehouse B, Rack 2) surfaced on porter's mobile screen.",
-        "Nu. 1,800 + 10% Service Charge + 5% BST auto-posted to folio ledger with zero manual math.",
+        "Nu. 1,800 + 10% Service Charge + GST (5%) auto-posted to folio ledger with zero manual math.",
       ],
       winMetric: "4 mins",
       winLabel: "Bed delivered and billed automatically",
@@ -154,7 +154,7 @@ const CASES: CaseStudy[] = [
   },
   {
     id: "dual-folio-dispute",
-    badge: "Finance & DRC BST-3",
+    badge: "Finance & DRC GST",
     title: "The Dual-Folio Incidental Checkout Dispute",
     subtitle: "Agency pays room & board, but guest leaves Nu. 3,400 minibar/laundry bill unpaid.",
     broken: {

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { DEFAULT_GST_RATE } from "@hos-v2/domain";
 
 function readBootProperty(): { slug: string; name: string } {
   if (typeof window === "undefined") return { slug: "", name: "" };
@@ -260,7 +261,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   scRate: 0.1,
   tipPoolSharePct: 100,
   bstEnabled: false,
-  bstRate: 0.1,
+  bstRate: DEFAULT_GST_RATE,
   drcEinvoiceStatus: "staged",
   tillFloatLimit: 10000,
   tillMaxCash: 100000,
@@ -360,7 +361,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
               scEnabled: prop.scRate > 0,
               scRate: prop.scRate > 0 ? prop.scRate : s.scRate,
               bstEnabled: Boolean(prop.gstEnabled),
-              bstRate: prop.gstRate && prop.gstRate > 0 ? prop.gstRate : s.bstRate,
+              bstRate: DEFAULT_GST_RATE,
             }
           : {};
       const hasInventory = snap.rooms !== undefined || snap.roomTypes !== undefined;

@@ -212,10 +212,10 @@ export function NightAuditPage() {
                 variant="secondary"
                 onClick={() => {
                   const r = exportBst3Csv();
-                  toast.success("BST-3 draft", { description: r.filename });
+                  toast.success("GST return draft", { description: r.filename });
                 }}
               >
-                BST-3 CSV
+                GST return CSV
               </Button>
               <Button
                 size="sm"

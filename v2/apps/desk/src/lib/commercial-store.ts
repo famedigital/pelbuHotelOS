@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   cleanAgentDisplayName,
   customPlanMealNet,
+  DEFAULT_GST_RATE,
   mealNetPerNight,
   type MealComponentCosts,
   type PropertyMealPlanRates,
@@ -21,7 +22,7 @@ export type EntryMode = "net" | "sc_incl" | "all_in";
 export type RateCardKind = "public" | "personal" | "agent" | "mou" | "custom";
 
 const SC_RATE = 0.1;
-const GST_RATE = 0.1;
+const GST_RATE = DEFAULT_GST_RATE;
 const MEAL_PLANS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
 const SEASONS: Season[] = ["peak", "lean"];
 

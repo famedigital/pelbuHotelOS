@@ -125,11 +125,11 @@ export function parseDeskAction(raw: string): DispatchResult {
     };
   }
 
-  if (/(export\s*)?bst[\s-]?3|drc\s*return/.test(q)) {
+  if (/(export\s*)?bst[\s-]?3|gst\s*return|drc\s*return/.test(q)) {
     return {
-      intent: { kind: "export_bst3", label: "BST-3 Return" },
+      intent: { kind: "export_bst3", label: "GST Return" },
       confidence: 0.9,
-      preview: "Download DRC Form BST-3 CSV pack",
+      preview: "Download DRC GST (5%) return CSV pack",
     };
   }
 
@@ -499,7 +499,7 @@ export async function executeDeskAction(
       return { ok: true, message: "Police manifest downloaded" };
     case "export_bst3":
       ctx.exportBst3();
-      return { ok: true, message: "BST-3 CSV downloaded" };
+      return { ok: true, message: "GST return CSV downloaded" };
     case "unknown":
       return { ok: false, error: intent.hint };
     default: {

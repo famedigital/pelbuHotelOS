@@ -1,5 +1,5 @@
 /**
- * Real CSV exporters for DRC BST-3 and Tourist Police / Immigration manifests.
+ * Real CSV exporters for the DRC GST return and Tourist Police / Immigration manifests.
  */
 
 import {
@@ -37,7 +37,7 @@ export type ExportResult = {
   rows: number;
 };
 
-/** DRC Form BST-3 draft — room + F&B SC/BST breakdown + tip-pool SC line. */
+/** DRC GST return draft — room + F&B SC/GST breakdown + tip-pool SC line. */
 export function exportBst3Csv(opts?: {
   tpn?: string;
   license?: string;
@@ -61,13 +61,13 @@ export function exportBst3Csv(opts?: {
   const tipPoolSc = roomTax.scAmount;
 
   const rows: string[][] = [
-    ["DRC Form BST-3", "Hotel OS v2", date],
+    ["DRC GST Return", "Hotel OS v2", date],
     ["TPN", tpn, ""],
     ["Hotel License", license, ""],
     ["Business Date", date, ""],
     ["Last Night Audit", fiscal.lastAuditDate ?? "—", ""],
     [],
-    ["Bucket", "Net (BTN)", "SC 10%", "BST 10%", "Total"],
+    ["Bucket", "Net (BTN)", "SC 10%", "GST 5%", "Total"],
     [
       "Room (in-house nightly)",
       String(roomTax.netAmount),
@@ -95,7 +95,7 @@ export function exportBst3Csv(opts?: {
     ["Generated At", new Date().toISOString(), ""],
   ];
 
-  const filename = `bst3-${date}-${tpn.slice(-6)}.csv`;
+  const filename = `gst-return-${date}-${tpn.slice(-6)}.csv`;
   downloadCsv(filename, rows);
   return { ok: true, filename, rows: rows.length };
 }
@@ -221,7 +221,7 @@ export async function exportPoliceManifestPreferApi(opts?: {
   return { ...local, source: "local" };
 }
 
-/** RRCO binder — packs BST-3 summary + void log stub + audit closes as CSV zip-alternative (multi-section CSV). */
+/** RRCO binder — packs GST return summary + void log stub + audit closes as CSV zip-alternative (multi-section CSV). */
 export function exportRrcoBinderCsv(opts?: {
   tpn?: string;
 }): ExportResult {
@@ -257,7 +257,7 @@ export function exportRrcoBinderCsv(opts?: {
     ["Confirmation", "Guest", "Line", "Total", "PostedAt"],
     ...voids,
     [],
-    ["SECTION", "BST-3 Snapshot"],
+    ["SECTION", "GST Return Snapshot"],
     ...exportBst3RowsInline(tpn, date),
   ];
 
@@ -277,7 +277,7 @@ function exportBst3RowsInline(tpn: string, date: string): string[][] {
     ["Date", date],
     ["Room Net", String(t.netAmount)],
     ["Room SC", String(t.scAmount)],
-    ["Room BST", String(t.bstAmount)],
+    ["Room GST", String(t.bstAmount)],
     ["F&B Total", String(fnb.orders.reduce((s, o) => s + o.total, 0))],
   ];
 }

@@ -77,7 +77,7 @@ export function ActionDispatcherModal({ open, onOpenChange }: Props) {
       },
       exportBst3: () => {
         const r = exportBst3Csv();
-        toast.success("BST-3 return exported", {
+        toast.success("GST return exported", {
           description: r.filename,
         });
       },

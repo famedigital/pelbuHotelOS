@@ -958,7 +958,7 @@ export function App() {
       },
       {
         id: "compliance",
-        label: "Compliance · BST-3 / Police",
+        label: "Compliance · GST return / Police",
         group: "Finance",
         onSelect: () => navigate("/compliance"),
       },

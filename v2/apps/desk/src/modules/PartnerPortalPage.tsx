@@ -1028,7 +1028,7 @@ function PartnerPortalBody({
               <strong className="text-sm">{rateCard?.name ?? "No rate card"}</strong>
               <Badge tone="teal">{rateCard?.code ?? "—"}</Badge>
               <span className="text-[11px] text-[var(--hos-ink-3)]">
-                {season} · {mealPlan} · compound SC+BST
+                {season} · {mealPlan} · compound SC+GST
               </span>
             </div>
             <table className="hos-data w-full text-left text-xs">
@@ -1345,7 +1345,7 @@ function PartnerPortalBody({
                 </>
               ) : null}
               <p className="m-0 text-[10px] text-[var(--hos-ink-3)]">
-                Card {rateCard?.code ?? "—"} · SC {formatNu(bookQuote.sc)} · BST{" "}
+                Card {rateCard?.code ?? "—"} · SC {formatNu(bookQuote.sc)} · GST{" "}
                 {formatNu(bookQuote.bst)} per night
               </p>
             </GlassPanel>

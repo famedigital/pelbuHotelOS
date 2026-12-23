@@ -133,7 +133,7 @@ export function CompliancePage() {
   return (
     <ModuleFrame
       title="Compliance"
-      description="GST / BST-3 returns · Tourist police manifest · DOT HCS 2024 · Compliance Vault · RRCO"
+      description="GST (5%) returns · Tourist police manifest · DOT HCS 2024 · Compliance Vault · RRCO"
       actions={
         <StatusLegend
           dense
@@ -180,7 +180,7 @@ export function CompliancePage() {
 
         {tab === "bst3" ? (
           <GlassPanel className="flex flex-col gap-3 p-4">
-            <strong className="text-sm text-[var(--hos-ink)]">DRC Tax / BST-3 Return</strong>
+            <strong className="text-sm text-[var(--hos-ink)]">DRC GST (5%) Return</strong>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="flex flex-col gap-1 text-[11px] text-[var(--hos-ink-3)]">
                 TPN

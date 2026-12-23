@@ -458,7 +458,7 @@ export function LiveDeskPreview() {
                           <span className="text-emerald-400 font-mono font-bold">Nu. 0.00 (Zero Drift)</span>
                         </div>
                         <div>
-                          <span className="meta-k">DRC BST-3 Tax:</span> Gapless PSBN-2026-0922
+                          <span className="meta-k">DRC GST (5%):</span> Gapless PSBN-2026-0922
                         </div>
                       </div>
                     </div>
@@ -474,10 +474,10 @@ export function LiveDeskPreview() {
                       <button
                         type="button"
                         className="action-btn btn-secondary"
-                        onClick={() => triggerAction("Official DRC BST-3 Tax Invoice printed with gapless QR.")}
+                        onClick={() => triggerAction("Official DRC GST Tax Invoice printed with gapless QR.")}
                       >
                         <FileCheck2 className="size-3.5" />
-                        <span>Print BST-3 Bill</span>
+                        <span>Print GST Bill</span>
                       </button>
                     </div>
                   </div>
@@ -611,7 +611,7 @@ export function LiveDeskPreview() {
                     <h4 className="audit-title">Automated Night Audit Cockpit</h4>
                   </div>
                   <p className="audit-desc">
-                    Zero-rounding fiscal roll, DRC BST-3 tax closure, and gapless PSBN voucher generation in 1 tap.
+                    Zero-rounding fiscal roll, DRC GST tax closure, and gapless PSBN voucher generation in 1 tap.
                   </p>
                 </div>
                 <div className="audit-score-card">
@@ -651,8 +651,8 @@ export function LiveDeskPreview() {
                 <div className="gate-row passed">
                   <CheckCircle2 className="size-4 text-emerald-400 shrink-0" />
                   <div className="gate-text">
-                    <strong>Gate 4: DRC BST-3 Tax Posting</strong>
-                    <span>10% Service Charge + 5% Bhutan Sales Tax computed on Nu. 184,200 net yield.</span>
+                    <strong>Gate 4: DRC GST Tax Posting</strong>
+                    <span>10% Service Charge + GST (5%) computed on Nu. 184,200 net yield.</span>
                   </div>
                   <span className="gate-status text-emerald-400">LOCKED</span>
                 </div>

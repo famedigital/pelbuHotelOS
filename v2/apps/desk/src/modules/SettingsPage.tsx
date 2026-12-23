@@ -227,7 +227,7 @@ export function SettingsPage() {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <KpiCard label="Property" value={s.hotelName.split(" ")[0] ?? "—"} delta={s.dzongkhag} />
         <KpiCard label="Rooms" value={s.rooms.length} delta={`${s.floors.length} floors`} />
-        <KpiCard label="SC / BST" value={`${s.scEnabled ? s.scRate * 100 : 0}% / ${s.bstEnabled ? s.bstRate * 100 : 0}%`} />
+        <KpiCard label="SC / GST" value={`${s.scEnabled ? s.scRate * 100 : 0}% / ${s.bstEnabled ? s.bstRate * 100 : 0}%`} />
         <KpiCard label="DOT stars" value={s.dotStars} delta="Category" />
       </div>
 
@@ -492,19 +492,8 @@ export function SettingsPage() {
             <input type="number" value={s.tipPoolSharePct} onChange={(e) => s.updateFiscal({ tipPoolSharePct: Number(e.target.value) || 0 })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm" />
           </label>
           <label className="flex items-center justify-between text-xs font-medium">
-            Bhutan Sales Tax (BST) enabled
+            GST (5%) enabled
             <input type="checkbox" checked={s.bstEnabled} onChange={(e) => s.updateFiscal({ bstEnabled: e.target.checked })} />
-          </label>
-          <label className="grid gap-1 text-xs font-medium">
-            BST rate (5% or 10%)
-            <select
-              value={s.bstRate}
-              onChange={(e) => s.updateFiscal({ bstRate: Number(e.target.value) })}
-              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm"
-            >
-              <option value={0.05}>5%</option>
-              <option value={0.1}>10%</option>
-            </select>
           </label>
           <label className="grid gap-1 text-xs font-medium">
             Hotel initial (2–4 letters)
@@ -555,7 +544,7 @@ export function SettingsPage() {
             disabled={saving}
             onClick={() =>
               void saveAll(
-                `DRC fiscal saved · SC ${s.scEnabled ? s.scRate * 100 : 0}% · BST ${s.bstEnabled ? s.bstRate * 100 : 0}%`,
+                `DRC fiscal saved · SC ${s.scEnabled ? s.scRate * 100 : 0}% · GST ${s.bstEnabled ? s.bstRate * 100 : 0}%`,
               )
             }
           >

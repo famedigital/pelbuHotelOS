@@ -8,6 +8,7 @@ import {
 } from "./front-office-store";
 import { useFiscalStore } from "./fiscal-store";
 import { useFnbStore } from "./fnb-store";
+import { propertyTaxBreakdown } from "./property-tax-policy";
 import {
   allocateFolioNo,
   allocateInvoiceNo,
@@ -822,7 +823,7 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       kind: "INV",
       party: ev.title,
       partyType: "agent",
-      amount: Math.round(ev.netAmount * 1.21),
+      amount: propertyTaxBreakdown(ev.netAmount).totalAmount,
     });
     set((s) => ({
       events: s.events.map((e) => (e.id === id ? { ...e, status: "invoiced" } : e)),

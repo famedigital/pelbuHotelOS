@@ -2,6 +2,7 @@
  * Settings → server. Property profile, fiscal rates, room types and rooms are
  * written through Fastify commands; local state only changes after the ACK.
  */
+import { DEFAULT_GST_RATE } from "@hos-v2/domain";
 import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "./api";
 import { useFrontOfficeStore } from "./front-office-store";
 import { useSettingsStore, type PropertyPrintProfile } from "./settings-store";
@@ -39,7 +40,7 @@ export async function savePropertySettings(): Promise<Result> {
     propertyId,
     name: s.hotelName.trim(),
     scRate: s.scEnabled ? s.scRate : 0,
-    gstRate: s.bstEnabled ? (s.bstRate === 0.1 ? 0.05 : s.bstRate) : 0,
+    gstRate: s.bstEnabled ? DEFAULT_GST_RATE : 0,
     gstEnabled: s.bstEnabled,
     checkInTime: s.checkInTime,
     checkOutTime: s.checkOutTime,

@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { SC_GST_GROSS_FACTOR } from "../../lib/property-tax-policy";
 import { Badge, Button, EmptyState, Odometer } from "@hos-v2/ui";
 import { CalendarDays, Crown, KeyRound, LayoutGrid, MoonStar, Table2, Zap } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -84,7 +85,7 @@ export function DeskMobileView() {
   const occPct = rooms.length ? Math.round((occRooms / rooms.length) * 100) : 0;
   const dirty = rooms.filter((r) => r.hkStatus === "dirty").length;
   const unassigned = arrivals.filter((s) => !s.roomId).length;
-  const roomRev = Math.round(inHouse.reduce((sum, s) => sum + s.nightlyNet, 0) * 1.21);
+  const roomRev = Math.round(inHouse.reduce((sum, s) => sum + s.nightlyNet, 0) * SC_GST_GROSS_FACTOR);
   const holdsQueue = useMemo(
     () =>
       stays

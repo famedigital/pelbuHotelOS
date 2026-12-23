@@ -858,7 +858,7 @@ export function HotelOnboardingWizard() {
               {step === 3 && (
                 <div className="space-y-3">
                   <p className="m-0 text-[13px] leading-relaxed text-[var(--hos-ink-3)]">
-                    Separate 10% service charge (staff tip pool) from 10% Bhutan Sales Tax
+                    Separate 10% service charge (staff tip pool) from GST (5%)
                     for DRC filing.
                   </p>
 
@@ -882,7 +882,7 @@ export function HotelOnboardingWizard() {
                   <div className="hos-luxury-card flex items-start justify-between gap-3 p-4">
                     <div className="min-w-0">
                       <strong className="text-[14px] font-medium text-[var(--hos-ink)]">
-                        10% Bhutan Sales Tax (BST)
+                        GST (5%)
                       </strong>
                       <p className="m-0 mt-1 text-[12px] text-[var(--hos-ink-3)]">
                         Auto on taxable guest folios.
