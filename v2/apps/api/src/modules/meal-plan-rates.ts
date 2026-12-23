@@ -30,6 +30,7 @@ const dailyPlansBody = z.object({
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         mealPlan: z.enum(["EP", "CP", "MAP", "AP"]),
         nightlyNet: z.number().min(0).max(10_000_000),
+        extraBed: z.boolean().optional(),
       }),
     )
     .min(1),
@@ -79,6 +80,30 @@ export async function registerMealPlanRatesRoutes(app: FastifyInstance) {
       [auth.session.propertyId, b.cpRatePerPax, b.mapRatePerPax, b.apRatePerPax, b.extraBedRate],
     );
     return reply.send({ ok: true, ...b });
+  });
+
+  app.get("/v1/bookings/daily-plans", async (req, reply) => {
+    const auth = authGuard(req);
+    if (!auth.ok) return reply.code(auth.code).send({ ok: false, error: auth.error });
+    const rows = await queryParams<{ line_id: string; booking_id: string; daily_plans: unknown }>(
+      `SELECT bl.id::text AS line_id, bl.booking_id::text AS booking_id, bl.daily_plans
+       FROM v2.booking_lines bl
+       JOIN v2.bookings b ON b.id = bl.booking_id AND b.property_id = bl.property_id
+       WHERE bl.property_id = $1::uuid
+         AND bl.daily_plans IS NOT NULL
+         AND jsonb_typeof(bl.daily_plans) = 'array'
+         AND b.status NOT IN ('cancelled', 'no_show', 'expired', 'checked_out')`,
+      [auth.session.propertyId],
+    );
+    const lines = rows.flatMap((r) => {
+      const parsed = dailyPlansBody.shape.dailyPlans.safeParse(r.daily_plans);
+      if (!parsed.success) {
+        req.log.warn({ lineId: r.line_id }, "booking_lines.daily_plans malformed; skipped");
+        return [];
+      }
+      return [{ lineId: r.line_id, bookingId: r.booking_id, dailyPlans: parsed.data }];
+    });
+    return reply.send({ ok: true, lines });
   });
 
   app.put("/v1/bookings/:bookingId/lines/:lineId/daily-plans", async (req, reply) => {

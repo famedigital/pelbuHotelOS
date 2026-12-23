@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Printer, X } from "lucide-react";
 import { toast } from "sonner";
@@ -6,7 +6,12 @@ import { Button } from "@hos-v2/ui";
 import type { Agent, RateCell, Season } from "../lib/commercial-store";
 import { rateCardById } from "../lib/commercial-store";
 import type { FiscalDoc } from "../lib/extras-store";
-import type { Stay } from "../lib/front-office-store";
+import {
+  buildStayPackageFolioLines,
+  roomTypeNameForStay,
+  useFrontOfficeStore,
+  type Stay,
+} from "../lib/front-office-store";
 import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
 import { useCommercialStore } from "../lib/commercial-store";
 import {
@@ -51,23 +56,36 @@ export function AgentPrintPackOverlay({
   const rateCards = useCommercialStore((s) => s.rateCards);
   const season = useCommercialStore((s) => s.season);
 
+  const rooms = useFrontOfficeStore((s) => s.rooms);
+
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [sections, setSections] = useState<AgentPrintPackSections>(() =>
     sectionsForPreset("clientPack"),
   );
+  const datesTouchedRef = useRef(false);
 
   useEffect(() => {
     if (!open || !agent) return;
-    const period = defaultPeriodForAgent({
-      agent,
-      stays,
-      fiscalDocs,
-    });
-    setFrom(period.from);
-    setTo(period.to);
+    datesTouchedRef.current = false;
     setSections(sectionsForPreset("clientPack"));
   }, [open, agent?.id]);
+
+  /* Stays / docs hydrate after open — keep widening the default until staff edit a date. */
+  useEffect(() => {
+    if (!open || !agent || datesTouchedRef.current) return;
+    const period = defaultPeriodForAgent({ agent, stays, fiscalDocs });
+    setFrom(period.from);
+    setTo(period.to);
+  }, [open, agent, stays, fiscalDocs]);
+
+  const proformaLinesForStay = useCallback(
+    (s: Stay) => {
+      const room = s.roomId ? rooms.find((r) => r.id === s.roomId) : undefined;
+      return buildStayPackageFolioLines(s, room?.typeName ?? roomTypeNameForStay(rooms, s));
+    },
+    [rooms],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -116,6 +134,7 @@ export function AgentPrintPackOverlay({
         mbobMerchantId,
         note: mbobQrNote,
       },
+      proformaLinesForStay,
     });
   }, [
     agent,
@@ -131,6 +150,7 @@ export function AgentPrintPackOverlay({
     bnbAccountNo,
     mbobMerchantId,
     mbobQrNote,
+    proformaLinesForStay,
   ]);
 
   const applyPreset = (preset: AgentPrintPackPreset) => {
@@ -191,7 +211,10 @@ export function AgentPrintPackOverlay({
               <input
                 type="date"
                 value={from}
-                onChange={(e) => setFrom(e.target.value)}
+                onChange={(e) => {
+                  datesTouchedRef.current = true;
+                  setFrom(e.target.value);
+                }}
                 className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-1.5 py-1 text-xs text-[var(--hos-ink)]"
               />
             </label>
@@ -200,7 +223,10 @@ export function AgentPrintPackOverlay({
               <input
                 type="date"
                 value={to}
-                onChange={(e) => setTo(e.target.value)}
+                onChange={(e) => {
+                  datesTouchedRef.current = true;
+                  setTo(e.target.value);
+                }}
                 className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-1.5 py-1 text-xs text-[var(--hos-ink)]"
               />
             </label>
@@ -244,6 +270,7 @@ export function AgentPrintPackOverlay({
             ))}
             <span className="ml-auto text-[10px] tabular-nums text-[var(--hos-ink-3)]">
               {pack.counts.unpaid} unpaid · {pack.counts.paid} paid ·{" "}
+              {pack.counts.proforma > 0 ? `${pack.counts.proforma} pro-forma · ` : ""}
               {pack.counts.nights}n · {pack.counts.payments} receipts
             </span>
           </div>

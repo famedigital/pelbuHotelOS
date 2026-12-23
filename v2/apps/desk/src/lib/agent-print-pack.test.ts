@@ -254,6 +254,121 @@ describe("buildAgentPrintPack", () => {
     assert.equal(pack.unpaidInvoices.length, 0);
   });
 
+  it("default period runs to the latest booked check-out when it is after today", () => {
+    const period = defaultPeriodForAgent({
+      agent: agent(),
+      stays: [
+        stay({ id: "f1", guestName: "F", status: "confirmed", checkIn: "2026-12-25", checkOut: "2026-12-27", folioLines: [] }),
+      ],
+      fiscalDocs: [],
+      statementDate: "2026-12-23",
+    });
+    assert.equal(period.from, "2026-12-25");
+    assert.equal(period.to, "2026-12-27");
+  });
+
+  it("Atlas case: unposted upcoming + in-house stays print as pro-forma net of advance", () => {
+    const atlas = agent({ id: "ag-atlas", name: "AD-Atlas Discovery Gateways", code: "R-EB539A" });
+    const mk = (id: string, status: Stay["status"], checkIn: string, checkOut: string, advance = 0) =>
+      stay({
+        id,
+        guestName: `Guest ${id}`,
+        confirmationNo: `PC-2026-${id}`,
+        status,
+        checkIn,
+        checkOut,
+        agencyName: "AD-Atlas Discovery Gateways",
+        folioLines: advance
+          ? [
+              {
+                id: `adv-${id}`,
+                postedAt: "2026-12-20T10:00:00.000Z",
+                kind: "payment",
+                description: "Advance",
+                netAmount: -advance,
+                scAmount: 0,
+                bstAmount: 0,
+                totalAmount: -advance,
+                voided: false,
+                stream: "master",
+              },
+            ]
+          : [],
+      });
+    const stays = [
+      mk("10014", "checked_in", "2026-12-23", "2026-12-24"),
+      mk("10001", "confirmed", "2026-12-24", "2026-12-26", 5000),
+      mk("10009", "confirmed", "2026-12-25", "2026-12-27"),
+      mk("10099", "cancelled", "2026-12-25", "2026-12-27"),
+    ];
+    const builder = (s: Stay) => [
+      {
+        id: `pkg-${s.id}`,
+        postedAt: `${s.checkIn}T12:00:00.000Z`,
+        kind: "room" as const,
+        description: "Room",
+        netAmount: 10_000,
+        scAmount: 1_000,
+        bstAmount: 0,
+        totalAmount: 11_000,
+        voided: false,
+        stream: "master" as const,
+      },
+    ];
+    const period = defaultPeriodForAgent({ agent: atlas, stays, fiscalDocs: [], statementDate: "2026-12-23" });
+    const pack = buildAgentPrintPack({
+      agent: atlas,
+      stays,
+      fiscalDocs: [],
+      sections: sectionsForPreset("clientPack"),
+      from: period.from,
+      to: period.to,
+      statementDate: "2026-12-23",
+      proformaLinesForStay: builder,
+    });
+    assert.equal(pack.hasPrintableContent, true);
+    assert.equal(pack.counts.proforma, 3);
+    assert.equal(pack.counts.unpaid, 0);
+    assert.ok(pack.master);
+    assert.ok(pack.master!.lines.every((l) => l.kind === "proforma"));
+    assert.ok(pack.master!.lines.every((l) => l.folioNo.startsWith("PC-2026-")));
+    assert.equal(pack.master!.totalAmount, 0);
+    assert.equal(pack.master!.proformaAmount, 33_000);
+    assert.equal(pack.master!.proformaPaid, 5_000);
+    assert.equal(pack.master!.proformaDue, 28_000);
+    assert.equal(pack.master!.expectedDue, 28_000);
+    assert.equal(pack.proformaInvoices.length, 3);
+    assert.ok(pack.proformaInvoices.every((p) => p.proforma && p.taxInvoiceNo === null));
+  });
+
+  it("overlap filter keeps a stay that straddles the period start", () => {
+    const pack = buildAgentPrintPack({
+      agent: agent(),
+      stays: [unpaidStay],
+      fiscalDocs: [],
+      sections: sectionsForPreset("fullArchive"),
+      from: "2026-10-21",
+      to: "2026-10-21",
+    });
+    assert.equal(pack.counts.soaLines, 1);
+  });
+
+  it("posted stays never duplicate as pro-forma", () => {
+    const pack = buildAgentPrintPack({
+      agent: agent(),
+      stays: [{ ...unpaidStay, status: "checked_in" }],
+      fiscalDocs: [],
+      sections: sectionsForPreset("fullArchive"),
+      from: "2026-10-01",
+      to: "2026-10-31",
+      proformaLinesForStay: () => {
+        throw new Error("builder must not run for posted stays");
+      },
+    });
+    assert.equal(pack.counts.proforma, 0);
+    assert.equal(pack.counts.unpaid, 1);
+  });
+
   it("summary buckets nights by month and meal", () => {
     const pack = buildAgentPrintPack({
       agent: agent(),

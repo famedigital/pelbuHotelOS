@@ -312,6 +312,8 @@ function statusRank(s: MouStatus): number {
 
 export type AgentStatementLine = {
   id: string;
+  /** Print pack only: `proforma` rows are booked, unposted stays (not tax invoices). */
+  kind?: "posted" | "proforma";
   invDate: string;
   folioNo: string;
   guestRef: string;
@@ -335,6 +337,10 @@ export type AgentStatementDoc = {
   totalAmount: number;
   totalPaid: number;
   totalDue: number;
+  proformaAmount?: number;
+  proformaPaid?: number;
+  proformaDue?: number;
+  expectedDue?: number;
 };
 
 function fmtStayRange(checkIn: string, checkOut: string): string {

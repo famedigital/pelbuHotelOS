@@ -207,7 +207,7 @@ export function FastBookModal() {
   const [roomsCount, setRoomsCount] = useState(1);
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
-  const [extraBed, setExtraBed] = useState(false);
+  const [extraBeds, setExtraBeds] = useState(0);
   /** Focused slot when editing type from the type grid (multi-room). */
   const [activeLineIdx, setActiveLineIdx] = useState(0);
   const [roomLines, setRoomLines] = useState<
@@ -296,7 +296,7 @@ export function FastBookModal() {
     ]);
     setAdults(2);
     setChildren(0);
-    setExtraBed(false);
+    setExtraBeds(0);
     setShowMore(false);
     setVoucherNo("");
     const nextProfile = fastBookProfileFor(prefill?.source);
@@ -342,6 +342,7 @@ export function FastBookModal() {
       return pad;
     });
     setActiveLineIdx((idx) => Math.min(idx, next - 1));
+    setExtraBeds((b) => Math.min(b, next));
   };
 
   const typeOptions = useMemo(
@@ -398,7 +399,7 @@ export function FastBookModal() {
       ),
     [mealPlan, adults, children, pickupCardId, rateCards, agents, propertyMealRates, roomLines, roomsCount, cells, season],
   );
-  const extraBedCharge = extraBed ? EXTRA_BED_NIGHTLY_NET * nights * roomsCount : 0;
+  const extraBedCharge = EXTRA_BED_NIGHTLY_NET * nights * Math.min(extraBeds, roomsCount);
 
   const quote = useMemo(() => {
     let baseRoomNet = 0;
@@ -585,7 +586,7 @@ export function FastBookModal() {
             uniformRate && showUniformRate ? Math.max(0, uniformNightlyNet) : null,
           adults,
           children,
-          extraBed,
+          extraBeds: Math.min(extraBeds, roomLines.length),
         });
         if (!created.ok) {
           toast.error(created.error);
@@ -890,18 +891,18 @@ export function FastBookModal() {
               <p className="rounded-xl border border-[color-mix(in_srgb,var(--hos-teal)_35%,transparent)] bg-[color-mix(in_srgb,var(--hos-teal)_10%,transparent)] px-3 py-2 text-[11px] font-semibold text-[var(--hos-teal)]">
                 Bhutanese child policy · 0–5 free · 6–11 50% meal
               </p>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2.5 text-[12px] font-medium text-[var(--hos-ink)]">
-                <input
-                  type="checkbox"
-                  checked={extraBed}
-                  onChange={(e) => setExtraBed(e.target.checked)}
-                  className="size-4 rounded border-[var(--hos-line)]"
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2.5" data-testid="fast-book-extra-beds">
+                <Stepper
+                  label={roomsCount > 1 ? `Extra beds (max ${roomsCount})` : "Extra bed"}
+                  value={Math.min(extraBeds, roomsCount)}
+                  min={0}
+                  max={roomsCount}
+                  onChange={setExtraBeds}
                 />
-                Extra bed
-                <span className="ml-auto font-mono text-[11px] tabular-nums text-[var(--hos-ink-3)]">
-                  +{formatNu(1500)}/n
+                <span className="pb-2.5 font-mono text-[11px] tabular-nums text-[var(--hos-ink-3)]">
+                  +{formatNu(EXTRA_BED_NIGHTLY_NET)}/n each
                 </span>
-              </label>
+              </div>
             </div>
           </div>
 

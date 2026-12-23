@@ -39,6 +39,25 @@ export function AgentStatementView({
 }) {
   const scPct = Math.round((letterhead.scRate || 0) * 100);
   const periodLabel = `${shortDate(doc.from)} – ${shortDate(doc.to)}`;
+  const postedLines = doc.lines.filter((l) => l.kind !== "proforma");
+  const proformaLines = doc.lines.filter((l) => l.kind === "proforma");
+  const postedPayable = doc.totalDue > 0 ? doc.totalDue : doc.totalAmount;
+  const proformaDue = doc.proformaDue ?? 0;
+  const expectedDue = doc.expectedDue ?? doc.totalDue;
+  const wordsIsExpected = postedLines.length === 0 && proformaLines.length > 0;
+  const wordsAmount = wordsIsExpected ? expectedDue : postedPayable;
+  const renderRow = (line: AgentStatementDoc["lines"][number], i: number) => (
+    <tr key={line.id} className="border-b border-[#e5e7eb] align-top">
+      <td className="py-2 pr-2 tabular-nums">{i + 1}</td>
+      <td className="py-2 pr-2 whitespace-nowrap tabular-nums">{shortDate(line.invDate)}</td>
+      <td className="py-2 pr-2 font-mono font-semibold">{line.folioNo}</td>
+      <td className="py-2 pr-2">{line.guestRef}</td>
+      <td className="py-2 pr-2">{line.roomPlan}</td>
+      <td className="py-2 pr-2 whitespace-nowrap">{line.stayDates}</td>
+      <td className="py-2 pr-2 text-right tabular-nums">{line.nights || "—"}</td>
+      <td className="py-2 text-right font-mono tabular-nums">{moneyPlain(line.amount)}</td>
+    </tr>
+  );
 
   return (
     <article
@@ -85,7 +104,12 @@ export function AgentStatementView({
               Billing period: <strong>{periodLabel}</strong>
             </div>
             <div>
-              Invoices: <strong>{doc.lines.length}</strong>
+              Invoices: <strong>{postedLines.length}</strong>
+              {proformaLines.length > 0 ? (
+                <>
+                  {" "}· Pro-forma: <strong>{proformaLines.length}</strong>
+                </>
+              ) : null}
             </div>
           </div>
         </div>
@@ -116,46 +140,71 @@ export function AgentStatementView({
                   </td>
                 </tr>
               ) : (
-                doc.lines.map((line, i) => (
-                  <tr key={line.id} className="border-b border-[#e5e7eb] align-top">
-                    <td className="py-2 pr-2 tabular-nums">{i + 1}</td>
-                    <td className="py-2 pr-2 whitespace-nowrap tabular-nums">
-                      {shortDate(line.invDate)}
-                    </td>
-                    <td className="py-2 pr-2 font-mono font-semibold">{line.folioNo}</td>
-                    <td className="py-2 pr-2">{line.guestRef}</td>
-                    <td className="py-2 pr-2">{line.roomPlan}</td>
-                    <td className="py-2 pr-2 whitespace-nowrap">{line.stayDates}</td>
-                    <td className="py-2 pr-2 text-right tabular-nums">
-                      {line.nights || "—"}
-                    </td>
-                    <td className="py-2 text-right font-mono tabular-nums">
-                      {moneyPlain(line.amount)}
-                    </td>
-                  </tr>
-                ))
+                <>
+                  {postedLines.map(renderRow)}
+                  {proformaLines.length > 0 ? (
+                    <>
+                      <tr data-testid="agent-soa-proforma-header">
+                        <td
+                          colSpan={8}
+                          className="bg-[#f3f4f6] py-1.5 pl-2 text-[9px] font-bold uppercase tracking-wide text-[#374151]"
+                        >
+                          Upcoming / in-house (PRO-FORMA, not a tax invoice)
+                        </td>
+                      </tr>
+                      {proformaLines.map((line, i) => renderRow(line, postedLines.length + i))}
+                    </>
+                  ) : null}
+                </>
               )}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-[#111]">
                 <td colSpan={7} className="py-3 text-right text-xs font-bold uppercase">
-                  Total net amount payable (Nu.)
+                  {proformaLines.length > 0
+                    ? "Invoiced amount payable (Nu.)"
+                    : "Total net amount payable (Nu.)"}
                 </td>
                 <td className="py-3 text-right font-mono text-sm font-bold tabular-nums">
-                  {moneyPlain(doc.totalDue > 0 ? doc.totalDue : doc.totalAmount)}
+                  {moneyPlain(postedPayable)}
                 </td>
               </tr>
+              {proformaLines.length > 0 ? (
+                <>
+                  <tr>
+                    <td colSpan={7} className="py-1 text-right text-[10px] font-semibold uppercase text-[#4b5563]">
+                      Pro-forma due, net of advances (Nu.)
+                    </td>
+                    <td className="py-1 text-right font-mono text-xs font-semibold tabular-nums">
+                      {moneyPlain(proformaDue)}
+                    </td>
+                  </tr>
+                  <tr className="border-t border-[#9ca3af]">
+                    <td colSpan={7} className="py-2 text-right text-xs font-bold uppercase">
+                      Expected due (Nu.)
+                    </td>
+                    <td className="py-2 text-right font-mono text-sm font-bold tabular-nums">
+                      {moneyPlain(expectedDue)}
+                    </td>
+                  </tr>
+                </>
+              ) : null}
             </tfoot>
           </table>
         </div>
 
         <p className="mt-3 text-[11px] leading-relaxed text-[#374151]">
-          <strong>Total amount payable (in words):</strong>{" "}
-          {amountInWordsNu(doc.totalDue > 0 ? doc.totalDue : doc.totalAmount)}.
+          <strong>
+            {wordsIsExpected ? "Expected due (in words):" : "Total amount payable (in words):"}
+          </strong>{" "}
+          {amountInWordsNu(wordsAmount)}.
         </p>
         <p className="m-0 text-[10px] text-[#6b7280]">
           Collected {formatNu(doc.totalPaid)} · Outstanding {formatNu(doc.totalDue)} ·
           Gross billed {formatNu(doc.totalAmount)}
+          {proformaLines.length > 0
+            ? ` · Pro-forma ${formatNu(doc.proformaAmount ?? 0)} (advance ${formatNu(doc.proformaPaid ?? 0)})`
+            : ""}
         </p>
 
         <div className="mt-4 text-[10px] text-[#4b5563]">
@@ -170,6 +219,12 @@ export function AgentStatementView({
               <li>Amounts follow the property tax and billing policy in force.</li>
             )}
             <li>Please settle outstanding dues as per MoU credit terms.</li>
+            {proformaLines.length > 0 ? (
+              <li>
+                Pro-forma rows are booked stays not yet charged; they carry the booking
+                reference only and are not tax invoices. Final amounts follow the posted folio.
+              </li>
+            ) : null}
           </ol>
         </div>
 

@@ -85,6 +85,8 @@ export function anySectionOn(sections: AgentPrintPackSections): boolean {
 
 export type AgentStatementLine = {
   id: string;
+  /** `proforma` = booked stay with no posted charges yet — never a tax invoice. */
+  kind: "posted" | "proforma";
   invDate: string;
   folioNo: string;
   guestRef: string;
@@ -105,10 +107,19 @@ export type AgentStatementDoc = {
   to: string;
   statementDate: string;
   lines: AgentStatementLine[];
+  /** Posted (invoiced / folio-charged) only. */
   totalAmount: number;
   totalPaid: number;
   totalDue: number;
+  proformaAmount: number;
+  proformaPaid: number;
+  proformaDue: number;
+  /** Posted due + pro-forma due. */
+  expectedDue: number;
 };
+
+/** Package lines (room · meal · extra bed) a stay will post — injected so tests stay store-free. */
+export type ProformaLinesForStay = (stay: Stay) => FolioLine[];
 
 export type AgentPrintInvoiceLine = {
   id: string;
@@ -123,6 +134,7 @@ export type AgentPrintInvoiceLine = {
 export type AgentPrintInvoicePage = {
   id: string;
   status: "paid" | "unpaid";
+  proforma: boolean;
   invDate: string;
   folioNo: string;
   taxInvoiceNo: string | null;
@@ -225,6 +237,7 @@ export type AgentPrintPackDoc = {
   master: AgentStatementDoc | null;
   unpaidInvoices: AgentPrintInvoicePage[];
   paidInvoices: AgentPrintInvoicePage[];
+  proformaInvoices: AgentPrintInvoicePage[];
   summary: AgentPrintSummary | null;
   payments: AgentPrintPaymentRow[];
   aging: AgentPrintAgingBlock | null;
@@ -234,11 +247,44 @@ export type AgentPrintPackDoc = {
     soaLines: number;
     unpaid: number;
     paid: number;
+    proforma: number;
     payments: number;
     nights: number;
   };
   hasPrintableContent: boolean;
 };
+
+const PROFORMA_STATUSES: readonly Stay["status"][] = ["confirmed", "held", "checked_in"];
+
+function stayOverlaps(stay: Stay, from: string, to: string): boolean {
+  const ci = stay.checkIn.slice(0, 10);
+  const co = (stay.checkOut || stay.checkIn).slice(0, 10);
+  return ci <= to && co >= from;
+}
+
+function fallbackProformaLines(stay: Stay): FolioLine[] {
+  const nts = Math.max(1, nightsBetween(stay.checkIn, stay.checkOut));
+  const net = Math.max(0, Math.round(nts * stay.nightlyNet));
+  return [
+    {
+      id: `pf-${stay.id}`,
+      postedAt: `${stay.checkIn.slice(0, 10)}T12:00:00.000Z`,
+      kind: "room",
+      description: `${stay.typeCode} · ${stay.mealPlan} · ${nts}n`,
+      netAmount: net,
+      scAmount: 0,
+      bstAmount: 0,
+      totalAmount: net,
+      voided: false,
+      stream: "master",
+    },
+  ];
+}
+
+function proformaChargeLines(stay: Stay, builder?: ProformaLinesForStay): FolioLine[] {
+  const built = builder ? builder(stay) : fallbackProformaLines(stay);
+  return built.filter((l) => !l.voided && l.kind !== "payment" && l.totalAmount > 0);
+}
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -299,19 +345,42 @@ function buildStatementLines(input: {
   fiscalDocs: FiscalDoc[];
   from: string;
   to: string;
+  proformaLinesForStay?: ProformaLinesForStay;
 }): AgentStatementLine[] {
   const { agent, from, to } = input;
   const lines: AgentStatementLine[] = [];
 
   for (const s of input.stays.filter((x) => stayMatchesAgent(x, agent))) {
     if (["cancelled", "no_show"].includes(s.status)) continue;
+    if (!stayOverlaps(s, from, to)) continue;
     const anchor = (s.checkOut || s.checkIn).slice(0, 10);
-    if (anchor < from || anchor > to) continue;
     const t = folioTotals(s);
-    if (t.charged <= 0) continue;
     const nts = Math.max(1, nightsBetween(s.checkIn, s.checkOut));
+    if (t.charged <= 0) {
+      if (!PROFORMA_STATUSES.includes(s.status)) continue;
+      const amount = proformaChargeLines(s, input.proformaLinesForStay).reduce(
+        (n, l) => n + l.totalAmount,
+        0,
+      );
+      if (amount <= 0) continue;
+      lines.push({
+        id: `pf-${s.id}`,
+        kind: "proforma",
+        invDate: s.checkIn.slice(0, 10),
+        folioNo: s.confirmationNo,
+        guestRef: s.guestName || s.confirmationNo,
+        roomPlan: `${s.typeCode} ${s.mealPlan}`,
+        stayDates: fmtStayRange(s.checkIn, s.checkOut),
+        nights: nts,
+        amount,
+        paid: t.paid,
+        balance: Math.max(0, amount - t.paid),
+      });
+      continue;
+    }
     lines.push({
       id: `stay-${s.id}`,
+      kind: "posted",
       invDate: anchor,
       folioNo: s.folioNo || s.taxInvoiceNo || s.confirmationNo,
       guestRef: s.guestName || s.confirmationNo,
@@ -340,6 +409,7 @@ function buildStatementLines(input: {
     const paidAmt = d.settlementStatus === "paid" ? d.amount : 0;
     lines.push({
       id: `doc-${d.id}`,
+      kind: "posted",
       invDate: day,
       folioNo: d.docNo,
       guestRef: d.guestName?.trim() || d.party,
@@ -358,14 +428,14 @@ function buildStatementLines(input: {
   return lines;
 }
 
-/** First invoice/stay anchor → today (or statementDate). */
+/** First invoice/stay date → max(today or statementDate, latest booked check-out). */
 export function defaultPeriodForAgent(input: {
   agent: Agent;
   stays: Stay[];
   fiscalDocs: FiscalDoc[];
   statementDate?: string;
 }): { from: string; to: string } {
-  const to = input.statementDate ?? todayIso();
+  const today = input.statementDate ?? todayIso();
   const dates: string[] = [];
   for (const s of input.stays.filter((x) => stayMatchesAgent(x, input.agent))) {
     if (["cancelled", "no_show"].includes(s.status)) continue;
@@ -384,7 +454,9 @@ export function defaultPeriodForAgent(input: {
     dates.push(d.at.slice(0, 10));
   }
   dates.sort();
-  const from = dates[0] ?? to;
+  const latest = dates[dates.length - 1];
+  const to = latest && latest > today ? latest : today;
+  const from = dates[0] && dates[0] < to ? dates[0] : to;
   return { from, to };
 }
 
@@ -436,6 +508,7 @@ function invoiceFromStay(
   return {
     id: `stay-${stay.id}`,
     status,
+    proforma: false,
     invDate: anchor,
     folioNo: stay.folioNo || stay.taxInvoiceNo || stay.confirmationNo,
     taxInvoiceNo: stay.taxInvoiceNo ?? null,
@@ -458,6 +531,48 @@ function invoiceFromStay(
   };
 }
 
+/** Pro-forma page: booking ref only, never a tax invoice number. */
+function proformaInvoiceFromStay(
+  stay: Stay,
+  builder: ProformaLinesForStay | undefined,
+): AgentPrintInvoicePage {
+  const charges = proformaChargeLines(stay, builder);
+  const t = folioTotals(stay);
+  const amount = charges.reduce((n, l) => n + l.totalAmount, 0);
+  return {
+    id: `pf-${stay.id}`,
+    status: "unpaid",
+    proforma: true,
+    invDate: stay.checkIn.slice(0, 10),
+    folioNo: stay.confirmationNo,
+    taxInvoiceNo: null,
+    guestRef: stay.guestName || stay.confirmationNo,
+    roomPlan: `${stay.typeCode} ${stay.mealPlan}`,
+    roomNumber: stay.roomNumber,
+    stayDates: fmtStayRange(stay.checkIn, stay.checkOut),
+    checkIn: stay.checkIn.slice(0, 10),
+    checkOut: stay.checkOut.slice(0, 10),
+    nights: Math.max(1, nightsBetween(stay.checkIn, stay.checkOut)),
+    confirmationNo: stay.confirmationNo,
+    stayId: stay.id,
+    lines: charges.map((l) => ({
+      id: l.id,
+      kind: l.kind,
+      description: l.description?.trim() || l.kind,
+      netAmount: l.netAmount,
+      scAmount: l.scAmount,
+      bstAmount: l.bstAmount,
+      totalAmount: l.totalAmount,
+    })),
+    net: charges.reduce((n, l) => n + l.netAmount, 0),
+    sc: charges.reduce((n, l) => n + l.scAmount, 0),
+    bst: charges.reduce((n, l) => n + l.bstAmount, 0),
+    amount,
+    paid: t.paid,
+    balance: Math.max(0, amount - t.paid),
+  };
+}
+
 function invoiceFromStatementLine(
   line: AgentStatementLine,
   status: "paid" | "unpaid",
@@ -465,6 +580,7 @@ function invoiceFromStatementLine(
   return {
     id: line.id,
     status,
+    proforma: false,
     invDate: line.invDate,
     folioNo: line.folioNo,
     taxInvoiceNo: null,
@@ -670,6 +786,7 @@ export function buildAgentPrintPack(input: {
   season?: Season;
   rateCardCode?: string;
   bank?: AgentPrintBankBlock | null;
+  proformaLinesForStay?: ProformaLinesForStay;
 }): AgentPrintPackDoc {
   const statementDate = input.statementDate ?? todayIso();
   const sections = { ...input.sections };
@@ -679,7 +796,12 @@ export function buildAgentPrintPack(input: {
     fiscalDocs: input.fiscalDocs,
     from: input.from,
     to: input.to,
+    proformaLinesForStay: input.proformaLinesForStay,
   });
+  const posted = lines.filter((l) => l.kind === "posted");
+  const proformaLines = lines.filter((l) => l.kind === "proforma");
+  const totalDue = posted.reduce((n, l) => n + l.balance, 0);
+  const proformaDue = proformaLines.reduce((n, l) => n + l.balance, 0);
   const masterDoc: AgentStatementDoc = {
     agentId: input.agent.id,
     agentName: input.agent.name,
@@ -689,17 +811,29 @@ export function buildAgentPrintPack(input: {
     to: input.to,
     statementDate,
     lines,
-    totalAmount: lines.reduce((n, l) => n + l.amount, 0),
-    totalPaid: lines.reduce((n, l) => n + l.paid, 0),
-    totalDue: lines.reduce((n, l) => n + l.balance, 0),
+    totalAmount: posted.reduce((n, l) => n + l.amount, 0),
+    totalPaid: posted.reduce((n, l) => n + l.paid, 0),
+    totalDue,
+    proformaAmount: proformaLines.reduce((n, l) => n + l.amount, 0),
+    proformaPaid: proformaLines.reduce((n, l) => n + l.paid, 0),
+    proformaDue,
+    expectedDue: totalDue + proformaDue,
   };
 
-  const unpaidLines = masterDoc.lines.filter((l) => !lineIsPaid(l));
-  const paidLines = masterDoc.lines.filter((l) => lineIsPaid(l));
+  const unpaidLines = posted.filter((l) => !lineIsPaid(l));
+  const paidLines = posted.filter((l) => lineIsPaid(l));
   const staysById = new Map(input.stays.map((s) => [s.id, s] as const));
 
   const unpaidInvoices: AgentPrintInvoicePage[] = [];
   const paidInvoices: AgentPrintInvoicePage[] = [];
+  const proformaInvoices: AgentPrintInvoicePage[] = [];
+
+  if (sections.unpaidInvoices) {
+    for (const line of proformaLines) {
+      const stay = staysById.get(line.id.slice(3));
+      if (stay) proformaInvoices.push(proformaInvoiceFromStay(stay, input.proformaLinesForStay));
+    }
+  }
 
   if (sections.unpaidInvoices) {
     for (const line of unpaidLines) {
@@ -725,8 +859,8 @@ export function buildAgentPrintPack(input: {
   }
 
   const summary =
-    sections.summary && masterDoc.lines.length > 0
-      ? buildSummaryFromLines(masterDoc.lines, staysById)
+    sections.summary && posted.length > 0
+      ? buildSummaryFromLines(posted, staysById)
       : null;
 
   const payments = sections.payments
@@ -783,6 +917,7 @@ export function buildAgentPrintPack(input: {
     master ||
       unpaidInvoices.length ||
       paidInvoices.length ||
+      proformaInvoices.length ||
       (summary && summary.stayCount > 0) ||
       payments.length ||
       (aging && aging.total > 0) ||
@@ -801,6 +936,7 @@ export function buildAgentPrintPack(input: {
     master,
     unpaidInvoices,
     paidInvoices,
+    proformaInvoices,
     summary,
     payments,
     aging,
@@ -810,6 +946,7 @@ export function buildAgentPrintPack(input: {
       soaLines: masterDoc.lines.length,
       unpaid: unpaidLines.length,
       paid: paidLines.length,
+      proforma: proformaLines.length,
       payments: payments.length,
       nights,
     },

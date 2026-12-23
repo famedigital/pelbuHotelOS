@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ForwardedRef,
+  type MouseEvent,
   type PointerEvent,
   type ReactElement,
   type Ref,
@@ -151,6 +152,10 @@ function AgentComboboxInner<T extends PickerAgent>(
             const tone = isActive
               ? "bg-[var(--hos-primary-container)] text-[var(--hos-primary-on-container)]"
               : "text-[var(--hos-ink)]";
+            const swallowClick = (e: MouseEvent) => {
+              e.preventDefault();
+              e.stopPropagation();
+            };
             const pointer = (e: PointerEvent) => {
               e.preventDefault();
               if (blurTimer.current) window.clearTimeout(blurTimer.current);
@@ -165,6 +170,7 @@ function AgentComboboxInner<T extends PickerAgent>(
                   data-testid="fast-book-agent-add"
                   className={`cursor-pointer border-t border-[var(--hos-line)] px-3 py-2.5 font-semibold ${tone}`}
                   onPointerDown={pointer}
+                  onClick={swallowClick}
                   onMouseEnter={() => setActive(i)}
                 >
                   + Add new agent{query.trim() ? ` “${query.trim()}”` : ""}
@@ -180,6 +186,7 @@ function AgentComboboxInner<T extends PickerAgent>(
                 data-testid="fast-book-agent-option"
                 className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 ${tone}`}
                 onPointerDown={pointer}
+                  onClick={swallowClick}
                 onMouseEnter={() => setActive(i)}
               >
                 <span className="truncate">{formatAgentPickerLabel(row.agent)}</span>

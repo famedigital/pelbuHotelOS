@@ -4,13 +4,7 @@
  */
 import { create } from "zustand";
 import { assertGuestIdDocument } from "@hos-v2/domain";
-import {
-  API_BASE,
-  newIdempotencyKey,
-  runCommandRaw,
-  sessionBearer,
-  sessionPropertyId,
-} from "./api";
+import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "./api";
 import { verifyDeskManagerPin } from "./desk-pin";
 import { SC_GST_GROSS_FACTOR } from "./property-tax-policy";
 import {
@@ -38,6 +32,7 @@ import {
   syncPostPaymentRemote,
   syncReleaseRoomBlockRemote,
   syncRevertCheckInRemote,
+  syncSaveDailyPlansRemote,
   syncSetBillingModeRemote,
   syncChangeRoomTypeRemote,
   syncUpdateBookingLineRemote,
@@ -46,6 +41,7 @@ import {
   syncVoidLineRemote,
 } from "./fo-remote";
 import { allocateFolioNo, allocateReceiptNo } from "./doc-numbers";
+import { initialExtraBedPlans, roomGetsExtraBed } from "./extra-bed-plans";
 import type { StayLogistics, UpdateStayLogisticsInput } from "./stay-logistics-remote";
 import { updateStayLogisticsRemote } from "./stay-logistics-remote";
 import { propertyTaxBreakdown } from "./property-tax-policy";
@@ -276,7 +272,8 @@ type FastBookInput = {
   uniformNightlyNet?: number | null;
   adults?: number;
   children?: number;
-  extraBed?: boolean;
+  /** Party extra beds (one per room max) — first N rooms get a bed every night. */
+  extraBeds?: number;
 };
 
 type MoveRoomInput = {
@@ -950,7 +947,7 @@ function isExtraBedFolioLine(l: FolioLine): boolean {
   return /extra bed/i.test(l.description);
 }
 
-function roomTypeNameForStay(staysRooms: Room[], stay: Stay): string {
+export function roomTypeNameForStay(staysRooms: Room[], stay: Stay): string {
   const room = stay.roomId
     ? staysRooms.find((r) => r.id === stay.roomId)
     : undefined;
@@ -2602,6 +2599,12 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         mealPlan: input.mealPlan,
         source: input.source,
         nightlyNet: uniformNet ?? type.nightlyNet,
+        dailyPlans: initialExtraBedPlans(
+          datesBetween(input.checkIn, input.checkOut),
+          uniformNet ?? type.nightlyNet,
+          input.mealPlan,
+          roomGetsExtraBed(i, input.extraBeds ?? 0, roomsCount),
+        ),
         groupId,
         groupName,
         agencyName: input.agencyName ?? null,
@@ -2637,6 +2640,19 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         syncPending: false,
       };
       createdStays.push(stay);
+    }
+
+    for (const st of createdStays) {
+      if (!st.dailyPlans?.length || !isApiUuid(st.apiBookingLineId)) continue;
+      const saved = await syncSaveDailyPlansRemote({
+        bookingId: st.apiBookingId ?? st.id,
+        lineId: st.apiBookingLineId,
+        dailyPlans: st.dailyPlans,
+      });
+      if (!saved.ok) {
+        const msg = `Extra bed not saved on ${st.confirmationNo} — tick it again in StayHub (${saved.error})`;
+        assignWarning = assignWarning ? `${assignWarning} · ${msg}` : msg;
+      }
     }
 
     const primary = createdStays[0]!;
@@ -4068,47 +4084,25 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       });
       if (!synced.ok) return { ok: false, error: synced.error };
     }
+    const plansToSave =
+      patch.dailyPlans ??
+      stay.dailyPlans?.map((d) => ({
+        ...d,
+        mealPlan: patch.mealPlan ?? d.mealPlan,
+        nightlyNet: patch.nightlyNet ?? d.nightlyNet,
+      }));
     if (
-      patch.dailyPlans &&
-      patch.dailyPlans.length > 0 &&
+      plansToSave &&
+      plansToSave.length > 0 &&
       isApiUuid(stay.apiBookingId) &&
       isApiUuid(stay.apiBookingLineId)
     ) {
-      const token =
-        sessionBearer() || sessionStorage.getItem("hos.v2.staff.token") || "";
-      if (token) {
-        void fetch(
-          `${API_BASE}/v1/bookings/${stay.apiBookingId}/lines/${stay.apiBookingLineId}/daily-plans`,
-          {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              dailyPlans: patch.dailyPlans.map((d) => ({
-                date: d.date,
-                mealPlan: d.mealPlan,
-                nightlyNet: d.nightlyNet,
-              })),
-            }),
-          },
-        )
-          .then((res) => {
-            if (!res.ok) {
-              console.error("[fo] daily-plans save failed", {
-                bookingId: stay.apiBookingId,
-                status: res.status,
-              });
-            }
-          })
-          .catch((err: unknown) => {
-            console.error("[fo] daily-plans save unreachable", {
-              bookingId: stay.apiBookingId,
-              err: err instanceof Error ? err.message : String(err),
-            });
-          });
-      }
+      const saved = await syncSaveDailyPlansRemote({
+        bookingId: stay.apiBookingId,
+        lineId: stay.apiBookingLineId,
+        dailyPlans: plansToSave,
+      });
+      if (!saved.ok) return { ok: false, error: `Nightly plan not saved — ${saved.error}` };
     }
 
     set((s) => ({

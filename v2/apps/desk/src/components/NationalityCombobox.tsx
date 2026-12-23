@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { canonicalNationality, searchNationalities } from "../lib/nationalities";
 
 type NationalityComboboxProps = {
@@ -26,11 +26,25 @@ export function NationalityCombobox({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const blurTimer = useRef<number | null>(null);
+  /* A pick is followed by the label's synthetic click re-focusing the input — don't reopen on it. */
+  const suppressOpenUntil = useRef(0);
   const options = useMemo(() => searchNationalities(value, 8), [value]);
 
+  useEffect(
+    () => () => {
+      if (blurTimer.current) window.clearTimeout(blurTimer.current);
+    },
+    [],
+  );
+
   const pick = (n: string) => {
+    suppressOpenUntil.current = Date.now() + 300;
     onChange(n);
     setOpen(false);
+  };
+  const openList = () => {
+    if (Date.now() < suppressOpenUntil.current) return;
+    setOpen(true);
   };
 
   return (
@@ -51,7 +65,8 @@ export function NationalityCombobox({
           setActive(0);
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={openList}
+        onClick={openList}
         onBlur={() => {
           blurTimer.current = window.setTimeout(() => {
             setOpen(false);
@@ -106,6 +121,10 @@ export function NationalityCombobox({
                 e.preventDefault();
                 if (blurTimer.current) window.clearTimeout(blurTimer.current);
                 pick(n);
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
               }}
               onMouseEnter={() => setActive(i)}
             >

@@ -4,10 +4,12 @@
  */
 import type { SettlementChannel } from "@hos-v2/domain";
 import {
+  API_BASE,
   apiGet,
   newIdempotencyKey,
   runCommand,
   runCommandRaw,
+  sessionBearer,
   sessionPropertyId,
 } from "./api";
 import { billingModeFromNotes, isStayBillingMode, type StayBillingMode } from "./billing-mode";
@@ -861,6 +863,50 @@ export async function syncUpdateBookingLineRemote(input: {
   return { ok: true };
 }
 
+/** Persist the per-night schedule (net · meal · extra bed) on the booking line so it survives refresh. */
+export async function syncSaveDailyPlansRemote(input: {
+  bookingId: string;
+  lineId: string;
+  dailyPlans: { date: string; nightlyNet: number; mealPlan: MealPlan; extraBed?: boolean }[];
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isApiUuid(input.bookingId) || !isApiUuid(input.lineId)) {
+    return { ok: false, error: "BOOKING_LINE_IDS_REQUIRED" };
+  }
+  if (input.dailyPlans.length === 0) return { ok: true };
+  const token = sessionBearer();
+  if (!token) return { ok: false, error: "Sign in required" };
+  try {
+    const res = await fetch(
+      `${API_BASE}/v1/bookings/${encodeURIComponent(input.bookingId)}/lines/${encodeURIComponent(input.lineId)}/daily-plans`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          dailyPlans: input.dailyPlans.map((d) => ({
+            date: d.date,
+            mealPlan: d.mealPlan,
+            nightlyNet: Math.max(0, d.nightlyNet),
+            extraBed: Boolean(d.extraBed),
+          })),
+        }),
+      },
+    );
+    if (res.ok) return { ok: true };
+    let error = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body.error) error = body.error;
+    } catch (parseErr) {
+      console.error("[fo-remote] daily-plans non-JSON error body", { status: res.status, parseErr });
+    }
+    console.error("[fo-remote] daily-plans save failed", { bookingId: input.bookingId, error });
+    return { ok: false, error };
+  } catch (err) {
+    console.error("[fo-remote] daily-plans save unreachable", { bookingId: input.bookingId, err });
+    return { ok: false, error: "API_UNREACHABLE" };
+  }
+}
+
 /** Change a booking line's room category (pre-check-in); category must already exist at this hotel. */
 export async function syncChangeRoomTypeRemote(input: {
   bookingId: string;
@@ -968,7 +1014,11 @@ type ApiFolioLine = {
   stream?: "master" | "personal";
 };
 
+type ApiDailyPlan = { date: string; nightlyNet: number; mealPlan: MealPlan; extraBed?: boolean };
+
 type ApiBooking = {
+  /** Joined client-side from `/v1/bookings/daily-plans` (first line). */
+  dailyPlans?: ApiDailyPlan[];
   notes?: string | null;
   billingMode?: StayBillingMode | null;
   id: string;
@@ -1201,6 +1251,9 @@ export function mapApiBookingToStay(
     adults: b.adults ?? undefined,
     children: b.children ?? undefined,
     companions,
+    ...(b.dailyPlans && b.dailyPlans.length > 0
+      ? { dailyPlans: b.dailyPlans.map((d) => ({ ...d, extraBed: d.extraBed === true })) }
+      : {}),
     apiBookingId: b.id,
     apiBookingLineId: line?.id,
     apiFolioId: b.folioId,
@@ -1327,6 +1380,23 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
     } catch (err) {
       console.error("[fo-remote] stayview/blocks hydrate failed", err);
     }
+    let bookings = res.bookings ?? [];
+    try {
+      const plansRes = await apiGet<{
+        ok: boolean;
+        lines: { lineId: string; bookingId: string; dailyPlans: ApiDailyPlan[] }[];
+      }>(`/v1/bookings/daily-plans`);
+      const byLine = new Map((plansRes.lines ?? []).map((l) => [l.lineId, l.dailyPlans]));
+      if (byLine.size > 0) {
+        bookings = bookings.map((b) => {
+          const plans = b.lines[0] ? byLine.get(b.lines[0].id) : undefined;
+          return plans ? { ...b, dailyPlans: plans } : b;
+        });
+      }
+    } catch (err) {
+      /* Merge keeps any prior local dailyPlans; package posting still has the stay meal plan. */
+      console.error("[fo-remote] daily-plans hydrate failed", err);
+    }
     const roomTypes = snap.roomTypes ?? res.roomTypes ?? [];
     const apiRooms = (snap.rooms ?? []).map((r) => ({ id: r.id, number: r.number }));
     const rooms = deskRoomsFromApi({
@@ -1339,7 +1409,7 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
     return {
       ok: true,
       businessDate: day.businessDate,
-      bookings: res.bookings ?? [],
+      bookings,
       roomBlocks,
       rooms,
       apiRooms,

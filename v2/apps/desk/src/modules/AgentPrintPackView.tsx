@@ -68,8 +68,17 @@ function InvoicePage({
           {letterhead.tpn ? ` · TPN ${letterhead.tpn}` : ""}
         </p>
         <h2 className="m-0 mt-3 text-sm font-bold uppercase tracking-[0.14em]">
-          {page.status === "paid" ? "Paid invoice" : "Tax / agency invoice"}
+          {page.proforma
+            ? "Pro-forma invoice"
+            : page.status === "paid"
+              ? "Paid invoice"
+              : "Tax / agency invoice"}
         </h2>
+        {page.proforma ? (
+          <p className="m-0 mt-1 text-[10px] font-semibold uppercase tracking-wide text-[#b45309]">
+            Not a tax invoice · booking reference only
+          </p>
+        ) : null}
       </header>
 
       <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
@@ -84,10 +93,12 @@ function InvoicePage({
           </div>
         </div>
         <div className="sm:text-right text-[11px]">
-          <div>
-            Folio: <strong className="font-mono">{page.folioNo}</strong>
-          </div>
-          {page.taxInvoiceNo ? (
+          {page.proforma ? null : (
+            <div>
+              Folio: <strong className="font-mono">{page.folioNo}</strong>
+            </div>
+          )}
+          {page.taxInvoiceNo && !page.proforma ? (
             <div>
               Tax INV: <strong className="font-mono">{page.taxInvoiceNo}</strong>
             </div>
@@ -135,7 +146,7 @@ function InvoicePage({
         <tfoot>
           <tr className="border-t-2 border-[#111]">
             <td className="py-2 text-right text-xs font-bold uppercase" colSpan={3}>
-              Amount due (Nu.)
+              {page.proforma ? "Expected due (Nu.)" : "Amount due (Nu.)"}
             </td>
             <td className="py-2 text-right font-mono text-sm font-bold tabular-nums">
               {moneyPlain(page.balance > 0 ? page.balance : page.amount)}
@@ -281,7 +292,7 @@ export function AgentPrintPackView({
       {pack.master ? (
         <div className="hos-print-pack-break mb-6">
           <AgentStatementView
-            doc={pack.master as unknown as AgentStatementDoc}
+            doc={pack.master satisfies AgentStatementDoc}
             letterhead={letterhead}
             printRoot={false}
           />
@@ -313,6 +324,10 @@ export function AgentPrintPackView({
       ) : null}
 
       {pack.unpaidInvoices.map((page) => (
+        <InvoicePage key={page.id} page={page} letterhead={letterhead} />
+      ))}
+
+      {pack.proformaInvoices.map((page) => (
         <InvoicePage key={page.id} page={page} letterhead={letterhead} />
       ))}
 
