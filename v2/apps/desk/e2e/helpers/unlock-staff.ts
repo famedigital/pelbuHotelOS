@@ -10,13 +10,21 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
+/** FO specs write bookings, folios and payments — only these tenants may ever be targeted. */
+export function isE2eSafeSlug(slug: string): boolean {
+  const s = slug.trim().toLowerCase();
+  return s === "demo-hotel" || s.startsWith("e2e-");
+}
+
 export const E2E_DEMO_PROPERTY = {
-  id:
-    process.env.E2E_DEMO_PROPERTY_ID?.trim() ||
-    "d06e89f8-86e6-4201-bbd2-5e115d422357",
-  slug: process.env.E2E_DEMO_PROPERTY_SLUG?.trim() || "pelbu-olakha",
-  name: process.env.E2E_DEMO_PROPERTY_NAME?.trim() || "Pelbu Suites Olakha",
+  id: process.env.E2E_DEMO_PROPERTY_ID?.trim() || "",
+  slug: process.env.E2E_DEMO_PROPERTY_SLUG?.trim() || "demo-hotel",
+  name: process.env.E2E_DEMO_PROPERTY_NAME?.trim() || "Demo Hotel",
 } as const;
+
+function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+}
 
 type DeskProperty = {
   id: string;
@@ -136,34 +144,29 @@ export function mintGmTokenFor(propertyId: string): string {
 }
 
 async function resolveE2eProperty(request: APIRequestContext): Promise<DeskProperty> {
-  try {
-    const res = await request.get(`${API}/v1/auth/hotels`);
-    if (res.ok()) {
-      const body = (await res.json()) as {
-        ok?: boolean;
-        hotels?: Array<{ id: string; slug: string; name: string }>;
-      };
-      const hotels = body.hotels ?? [];
-      const live = hotels.filter((h) => {
-        const slug = h.slug.toLowerCase();
-        const name = h.name.toLowerCase();
-        if (slug === "demo-hotel" || name === "demo" || name === "demo hotel") return false;
-        if (slug.includes("seed") || name.includes("seed archive")) return false;
-        return true;
-      });
-      const preferred =
-        live.find((h) => h.slug === E2E_DEMO_PROPERTY.slug) ||
-        live.find((h) => h.slug === "pelbu-olakha") ||
-        live.find((h) => /pelbu/i.test(h.slug) || /pelbu/i.test(h.name)) ||
-        live[0];
-      if (preferred) {
-        return { id: preferred.id, slug: preferred.slug, name: preferred.name };
-      }
-    }
-  } catch {
-    /* fall through */
+  if (!isLoopbackHost(new URL(API).hostname)) {
+    throw new Error(`VITE_API_URL ${API} is not local — FO specs only run against 127.0.0.1:4200`);
   }
-  return { ...E2E_DEMO_PROPERTY };
+  if (!isE2eSafeSlug(E2E_DEMO_PROPERTY.slug)) {
+    throw new Error(
+      `E2E_DEMO_PROPERTY_SLUG "${E2E_DEMO_PROPERTY.slug}" is not demo-hotel or e2e-* — refusing to run FO specs on a real property`,
+    );
+  }
+  const res = await request.get(`${API}/v1/auth/hotels`);
+  if (!res.ok()) {
+    throw new Error(`GET ${API}/v1/auth/hotels → HTTP ${res.status()}; cannot resolve the e2e property`);
+  }
+  const body = (await res.json()) as { hotels?: Array<{ id: string; slug: string; name: string }> };
+  const match = (body.hotels ?? []).find(
+    (h) =>
+      h.slug === E2E_DEMO_PROPERTY.slug && (!E2E_DEMO_PROPERTY.id || h.id === E2E_DEMO_PROPERTY.id),
+  );
+  if (!match) {
+    throw new Error(
+      `E2E property "${E2E_DEMO_PROPERTY.slug}"${E2E_DEMO_PROPERTY.id ? ` (${E2E_DEMO_PROPERTY.id})` : ""} not found at ${API}`,
+    );
+  }
+  return { id: match.id, slug: match.slug, name: match.name };
 }
 
 export async function unlockStaff(
@@ -218,6 +221,12 @@ export async function unlockStaff(
     },
   );
 
+  const apiHosts = new Set<string>();
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.pathname.startsWith("/v1/")) apiHosts.add(url.host);
+  });
+
   await page.goto(home);
 
   const wizardClose = page.getByRole("button", { name: "Close wizard" });
@@ -226,6 +235,20 @@ export async function unlockStaff(
   }
 
   await opts.ready();
+
+  /* Fail closed before any spec write: desk must hit a local API and stay on the e2e tenant. */
+  const hosts = [...apiHosts];
+  if (hosts.length === 0) throw new Error("Desk made no /v1 calls during unlock — cannot prove a local API");
+  const remote = hosts.filter((h) => !isLoopbackHost(new URL(`http://${h}`).hostname));
+  if (remote.length > 0) {
+    throw new Error(
+      `Desk API is not local (${remote.join(", ")}) — set VITE_API_URL=http://127.0.0.1:4200 in apps/desk/.env.local and restart :5174`,
+    );
+  }
+  const activeProperty = await page.evaluate(() => localStorage.getItem("hos.v2.propertyId"));
+  if (activeProperty !== property.id) {
+    throw new Error(`Desk switched property to ${activeProperty ?? "none"}; expected e2e tenant ${property.slug}`);
+  }
 
   await page
     .locator("[data-sonner-toast]")
