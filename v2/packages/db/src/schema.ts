@@ -715,6 +715,24 @@ export const dayCloseSnapshots = v2.table(
   (t) => [uniqueIndex("day_close_snapshots_property_id_business_date_key").on(t.propertyId, t.businessDate)],
 );
 
+export const nightAuditPacks = v2.table(
+  "night_audit_packs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    businessDate: date("business_date").notNull(),
+    snapshotId: uuid("snapshot_id")
+      .notNull()
+      .references(() => dayCloseSnapshots.id),
+    payload: jsonb("payload").notNull(),
+    rowHash: text("row_hash").notNull(),
+    createdAt: ts("created_at"),
+  },
+  (t) => [uniqueIndex("night_audit_packs_property_id_business_date_key").on(t.propertyId, t.businessDate)],
+);
+
 export const payments = v2.table("payments", {
   id: uuid("id").defaultRandom().primaryKey(),
   propertyId: uuid("property_id")

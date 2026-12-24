@@ -5,6 +5,7 @@ import {
   daysInclusive,
   deltaPct,
   departmentForLine,
+  flashWindows,
   fiscalYearLabel,
   fiscalYearStart,
   isIsoDate,
@@ -110,6 +111,8 @@ describe("report departments", () => {
     );
     assert.equal(departmentForLine("adjustment", "FOC complementary · Rm 506 · ledger heal"), "rooms");
     assert.equal(departmentForLine("weird", "Something else"), "misc");
+    assert.equal(departmentForLine("damage", "Broken lamp"), "misc");
+    assert.equal(departmentForLine("laundry", "Laundry · bag 4"), "other_operated");
   });
 });
 
@@ -125,5 +128,19 @@ describe("report access", () => {
     assert.equal(reportTierAllowed({ role: "staff", deskRole: "storekeeper" }, "stock"), true);
     assert.equal(reportTierAllowed({ role: "hotel_desk" }, "daily"), false);
     assert.equal(reportTierAllowed({ role: "super_admin" }, "finance"), true);
+  });
+});
+
+describe("night audit flash windows", () => {
+  it("today, month and year to date, and the same day last year", () => {
+    const w = flashWindows("2026-12-23");
+    assert.deepEqual(w.today, { from: "2026-12-23", to: "2026-12-23" });
+    assert.deepEqual(w.mtd, { from: "2026-12-01", to: "2026-12-23" });
+    assert.deepEqual(w.ytd, { from: "2026-01-01", to: "2026-12-23" });
+    assert.deepEqual(w.ly, { from: "2025-12-23", to: "2025-12-23" });
+  });
+
+  it("29 Feb compares to 28 Feb in a non-leap year", () => {
+    assert.deepEqual(flashWindows("2028-02-29").ly, { from: "2027-02-28", to: "2027-02-28" });
   });
 });

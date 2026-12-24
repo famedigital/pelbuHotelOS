@@ -35,8 +35,9 @@ export function initialViewState(entry: ReportCatalogEntry, businessDate: string
   if (entry.rangeKind === "as_of") {
     return { preset: "custom", from: businessDate, to: businessDate, compare: "none", filters: {} };
   }
-  const r = presetRange("mtd", businessDate);
-  return { preset: "mtd", from: r.from, to: r.to, compare: entry.compare ? "prior" : "none", filters: {} };
+  const preset = entry.category === "daily" ? "today" : "mtd";
+  const r = presetRange(preset, businessDate);
+  return { preset, from: r.from, to: r.to, compare: entry.compare ? "prior" : "none", filters: {} };
 }
 
 type SortState = { key: string; dir: 1 | -1 } | null;

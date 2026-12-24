@@ -1967,6 +1967,29 @@ registerCommand("night_audit.run", async (raw, ctx) => {
     }
     nextDate = closed.nextDate;
     snapshotId = closed.snapshotId;
+    if (snapshotId) {
+      const header = await queryParams<{ name: string; tpn: string | null }>(
+        `SELECT name, tpn FROM v2.properties WHERE id = $1::uuid`,
+        [input.propertyId],
+      );
+      const { sealNightAuditPack } = await import("./reports/pack.js");
+      const sealed = await sealNightAuditPack({
+        propertyId: input.propertyId,
+        businessDate,
+        snapshotId,
+        property: { id: input.propertyId, name: header[0]?.name ?? "Hotel", tpn: header[0]?.tpn ?? null },
+      });
+      if (!sealed.ok) {
+        /* The day is already closed and the snapshot is frozen. The pack can be
+           exported live from Reports; failing the close here would invite a re-run. */
+        console.error("[night-audit] pack seal failed", {
+          propertyId: input.propertyId,
+          businessDate,
+          snapshotId,
+          error: sealed.error,
+        });
+      }
+    }
   }
 
   prop.currentBusinessDate = nextDate;

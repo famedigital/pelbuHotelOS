@@ -5,6 +5,7 @@ import { Button, EmptyState, GlassPanel, useIsPhone } from "@hos-v2/ui";
 import { REPORT_CATEGORY_LABEL, type ReportCatalogEntry, type ReportCategory } from "@hos-v2/domain/reports";
 import { fetchReportsCatalog, type ReportsCatalog } from "../../lib/reports/reports-api";
 import { initialViewState, ReportViewer, type ReportViewState } from "./ReportViewer";
+import { NightAuditPackBar } from "./NightAuditPackBar";
 
 const FAV_KEY = "hos.v2.reports.favourites";
 const CATEGORY_ORDER: ReportCategory[] = ["daily", "revenue", "ledgers", "accounting", "tax", "fnb", "stock"];
@@ -184,7 +185,11 @@ export function ReportsHub() {
   const showCatalog = !isPhone || !selected;
   const showViewer = !!selected && !!viewState;
 
+  const canPack = catalog.reports.some((r) => r.id === "manager_flash");
+
   return (
+    <div className="flex flex-col gap-3">
+      {canPack ? <NightAuditPackBar businessDate={catalog.businessDate} /> : null}
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[300px_minmax(0,1fr)]" data-testid="reports-hub">
       {showCatalog ? (
         <GlassPanel className="flex max-h-[calc(100vh-180px)] flex-col p-2.5 lg:sticky lg:top-2">
@@ -251,6 +256,7 @@ export function ReportsHub() {
           />
         </div>
       ) : null}
+    </div>
     </div>
   );
 }

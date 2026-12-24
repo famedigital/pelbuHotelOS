@@ -30,6 +30,7 @@ const KIND_DEPARTMENT: Record<string, Department> = {
   telephone: "other_operated",
   charge: "misc",
   misc: "misc",
+  damage: "misc",
   opening_balance: "non_revenue",
   deposit: "non_revenue",
   payment: "non_revenue",

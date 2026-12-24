@@ -220,6 +220,13 @@ export function NightAuditPage() {
               <Button
                 size="sm"
                 variant="secondary"
+                onClick={() => navigate(`/reports?report=manager_flash`)}
+              >
+                Night audit pack
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
                 onClick={() => navigate("/desk")}
               >
                 Back to Desk

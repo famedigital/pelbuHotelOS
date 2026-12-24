@@ -52,6 +52,25 @@ export async function fetchReportsCatalog(signal?: AbortSignal): Promise<Result<
   return getJson<ReportsCatalog>("/v1/reports", signal);
 }
 
+export type NightAuditPack = {
+  businessDate: string;
+  sealed: boolean;
+  snapshotId: string | null;
+  rowHash: string | null;
+  reports: ReportPayload[];
+};
+
+export async function fetchNightAuditPack(
+  date: string,
+  signal?: AbortSignal,
+): Promise<Result<NightAuditPack>> {
+  const r = await getJson<{ pack: NightAuditPack }>(
+    `/v1/reports/night-pack?date=${encodeURIComponent(date)}`,
+    signal,
+  );
+  return r.ok ? { ok: true, data: r.data.pack } : r;
+}
+
 export async function fetchReport(
   id: string,
   q: ReportQuery,

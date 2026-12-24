@@ -19,6 +19,8 @@ import { bearerToken, verifyDeskToken, type DeskTokenClaims } from "../../platfo
 import { capRows, getReport, listReports, totalsRow } from "./engine.js";
 import "./defs-fo.js";
 import "./defs-ops.js";
+import "./defs-night.js";
+import { buildNightAuditPack, readStoredPack } from "./pack.js";
 
 const MAX_RANGE_DAYS = 731;
 
@@ -81,6 +83,40 @@ export async function registerReportsRoutes(app: FastifyInstance) {
     } catch (err) {
       req.log.error({ err, propertyId: g.session.propertyId }, "reports catalogue failed");
       return reply.code(500).send({ ok: false, error: "REPORTS_CATALOGUE_FAILED" });
+    }
+  });
+
+  app.get("/v1/reports/night-pack", async (req, reply) => {
+    const g = guard(req);
+    if (!g.ok) return reply.code(g.code).send({ ok: false, error: g.error });
+    if (!reportTierAllowed({ role: g.session.role, deskRole: g.session.deskRole }, "daily")) {
+      return reply.code(403).send({ ok: false, error: "Your role cannot open the night audit pack" });
+    }
+    const parsed = z
+      .object({ date: z.string().refine(isIsoDate, "date must be YYYY-MM-DD").optional() })
+      .safeParse(req.query ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ ok: false, error: parsed.error.issues[0]?.message ?? "Bad query" });
+    }
+    const propertyId = g.session.propertyId;
+    try {
+      const prop = await propertyHeader(propertyId);
+      if (!prop) return reply.code(404).send({ ok: false, error: "Property not found" });
+      const date = parsed.data.date ?? prop.business_date;
+      const stored = await readStoredPack(propertyId, date);
+      if (stored) return { ok: true, pack: stored };
+      const reports = await buildNightAuditPack(propertyId, date, {
+        id: propertyId,
+        name: prop.name,
+        tpn: prop.tpn,
+      });
+      return {
+        ok: true,
+        pack: { businessDate: date, sealed: false, snapshotId: null, rowHash: null, reports },
+      };
+    } catch (err) {
+      req.log.error({ err, propertyId }, "night audit pack failed");
+      return reply.code(500).send({ ok: false, error: "NIGHT_PACK_FAILED" });
     }
   });
 
