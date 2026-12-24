@@ -1513,6 +1513,12 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
       }
     >(`/v1/settings/snapshot?propertyId=${propertyId}`);
     useSettingsStore.getState().applyServerSnapshot(propertyId, snap);
+    try {
+      const { loadInvoiceDesign } = await import("./invoice-design-remote");
+      await loadInvoiceDesign();
+    } catch (err) {
+      console.error("[fo-remote] invoice design hydrate failed", err);
+    }
     rememberInventory(snap.rooms ?? [], snap.roomTypes ?? []);
     setTenantRoomTypes(snap.roomTypes ?? []);
     if (snap.property?.name?.trim()) {

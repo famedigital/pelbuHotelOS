@@ -21,6 +21,7 @@ function agent(partial?: Partial<Agent>): Agent {
     contact: "ops@st.bt",
     creditLimit: 200_000,
     usedCredit: 10_000,
+    onAccount: 0,
     termsDays: 30,
     rateCardId: "rc-1",
     aging: { current: 0, d30: 0, d60: 0, d90: 0 },

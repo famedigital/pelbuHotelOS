@@ -24,6 +24,7 @@ import {
   addRoomTypeRemote,
   savePropertySettings,
   updateRoomRemote,
+  updateRoomTypeRemote,
 } from "../lib/property-profile-remote";
 import {
   canonicalHotelInitial,
@@ -38,7 +39,13 @@ import { loadDeptSop, saveDeptSop, type DeptSop } from "../lib/dept-sop";
 import { deskCan } from "../lib/desk-auth";
 import { RoomPhotosPanel } from "./RoomPhotosPanel";
 import { StaffPinPanel } from "./StaffPinPanel";
-import { removePropertyLogo, resolveLogoSrc, uploadPropertyLogo } from "../lib/rate-share-remote";
+import {
+  removePropertyBankQr,
+  removePropertyLogo,
+  resolveLogoSrc,
+  uploadPropertyBankQr,
+  uploadPropertyLogo,
+} from "../lib/rate-share-remote";
 type Tab = "property" | "rooms" | "fiscal" | "payments" | "pins" | "sop";
 
 const DZONGKHAGS: Dzongkhag[] = [
@@ -56,45 +63,181 @@ function logoInitials(name: string): string {
   return (words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? "H").slice(0, 2)).toUpperCase();
 }
 
-/** One room in the numbering table; Edit renames it or moves it to another floor in place. */
-function RoomNumberRow({
-  room,
-  floors,
-  categoryCode,
+/** One category in Settings; Edit changes code, name and max occupancy by id. */
+function CategoryEditRow({
+  category,
   canEdit,
 }: {
-  room: { id: string; number: string; floorId: string };
-  floors: { id: string; label: string }[];
-  categoryCode: string;
+  category: { id: string; code: string; name: string; maxOcc: number };
   canEdit: boolean;
 }) {
-  const floorLabel = floors.find((f) => f.id === room.floorId)?.label ?? "";
   const [editing, setEditing] = useState(false);
-  const [number, setNumber] = useState(room.number);
-  const [floor, setFloor] = useState(floorLabel);
+  const [code, setCode] = useState(category.code);
+  const [name, setName] = useState(category.name);
+  const [maxOcc, setMaxOcc] = useState(String(category.maxOcc));
   const [pending, startTransition] = useTransition();
 
   const open = () => {
-    setNumber(room.number);
-    setFloor(floorLabel);
+    setCode(category.code);
+    setName(category.name);
+    setMaxOcc(String(category.maxOcc));
     setEditing(true);
   };
-  const dirty = number.trim() !== room.number || floor !== floorLabel;
+  const occ = Number(maxOcc);
+  const dirty =
+    code.trim() !== category.code || name.trim() !== category.name || occ !== category.maxOcc;
   const save = () => {
     if (!dirty || pending) {
       setEditing(false);
       return;
     }
     startTransition(async () => {
-      const res = await updateRoomRemote({ roomId: room.id, number, floorLabel: floor });
+      const res = await updateRoomTypeRemote({
+        roomTypeId: category.id,
+        code,
+        name,
+        baseOccupancy: occ,
+      });
+      if (!res.ok) {
+        toast.error(`Category ${category.code} not changed`, { description: res.error });
+        return;
+      }
+      toast.success(`Category ${name.trim()} saved`);
+      setEditing(false);
+    });
+  };
+
+  if (!editing) {
+    return (
+      <tr>
+        <td className="font-mono text-[var(--hos-primary)]">{category.code}</td>
+        <td className="font-semibold">{category.name}</td>
+        <td className="tabular-nums">{category.maxOcc}</td>
+        <td className="px-2 py-1 text-right">
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={open}
+              aria-label={`Edit category ${category.code}`}
+              className="rounded-md px-2 py-1 text-[11px] font-semibold text-[var(--hos-ink-2)] hover:bg-[var(--hos-cell)] hover:text-[var(--hos-ink)]"
+            >
+              Edit
+            </button>
+          ) : null}
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <tr className="bg-[var(--hos-canvas)]">
+      <td className="px-2 py-1.5">
+        <input
+          autoFocus
+          value={code}
+          maxLength={32}
+          disabled={pending}
+          onChange={(e) => setCode(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Category code"
+          className="w-20 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 font-mono text-xs"
+        />
+      </td>
+      <td className="px-2 py-1.5">
+        <input
+          value={name}
+          maxLength={80}
+          disabled={pending}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Category name"
+          className="w-full rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs"
+        />
+      </td>
+      <td className="px-2 py-1.5">
+        <input
+          value={maxOcc}
+          inputMode="numeric"
+          disabled={pending}
+          onChange={(e) => setMaxOcc(e.target.value.replace(/[^\d]/g, "").slice(0, 2))}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Max occupancy"
+          className="w-12 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs tabular-nums"
+        />
+      </td>
+      <td className="px-2 py-1.5">
+        <div className="flex justify-end gap-1">
+          <Button size="sm" disabled={pending || !code.trim() || !name.trim() || !maxOcc} onClick={save}>
+            {pending ? "Saving…" : "Save"}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** One room in the numbering table; Edit renames it, moves floor, or changes category. */
+function RoomNumberRow({
+  room,
+  floors,
+  categories,
+  canEdit,
+}: {
+  room: { id: string; number: string; floorId: string; categoryId: string };
+  floors: { id: string; label: string }[];
+  categories: { id: string; code: string }[];
+  canEdit: boolean;
+}) {
+  const floorLabel = floors.find((f) => f.id === room.floorId)?.label ?? "";
+  const categoryCode = categories.find((c) => c.id === room.categoryId)?.code ?? "";
+  const [editing, setEditing] = useState(false);
+  const [number, setNumber] = useState(room.number);
+  const [floor, setFloor] = useState(floorLabel);
+  const [categoryId, setCategoryId] = useState(room.categoryId);
+  const [pending, startTransition] = useTransition();
+
+  const open = () => {
+    setNumber(room.number);
+    setFloor(floorLabel);
+    setCategoryId(room.categoryId);
+    setEditing(true);
+  };
+  const dirty = number.trim() !== room.number || floor !== floorLabel || categoryId !== room.categoryId;
+  const save = () => {
+    if (!dirty || pending) {
+      setEditing(false);
+      return;
+    }
+    startTransition(async () => {
+      const res = await updateRoomRemote({
+        roomId: room.id,
+        number,
+        floorLabel: floor,
+        roomTypeId: categoryId,
+      });
       if (!res.ok) {
         toast.error(`Room ${room.number} not changed`, { description: res.error });
         return;
       }
+      const nextCode = categories.find((c) => c.id === categoryId)?.code ?? categoryCode;
       toast.success(
-        number.trim() === room.number
-          ? `Room ${room.number} moved to ${floor}`
-          : `Room ${room.number} is now ${number.trim()}`,
+        categoryId !== room.categoryId
+          ? `Room ${number.trim()} is now ${nextCode}`
+          : number.trim() === room.number
+            ? `Room ${room.number} moved to ${floor}`
+            : `Room ${room.number} is now ${number.trim()}`,
         { description: "Bookings and folios stay linked to this room" },
       );
       setEditing(false);
@@ -158,10 +301,27 @@ function RoomNumberRow({
           ))}
         </select>
       </td>
-      <td className="px-2 py-1.5">{categoryCode}</td>
+      <td className="px-2 py-1.5">
+        <select
+          value={categoryId}
+          disabled={pending}
+          onChange={(e) => setCategoryId(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Room category"
+          className="rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-xs"
+        >
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.code}
+            </option>
+          ))}
+        </select>
+      </td>
       <td className="px-2 py-1.5">
         <div className="flex justify-end gap-1">
-          <Button size="sm" disabled={pending || !number.trim()} onClick={save}>
+          <Button size="sm" disabled={pending || !number.trim() || !categoryId} onClick={save}>
             {pending ? "Saving…" : "Save"}
           </Button>
           <Button size="sm" variant="ghost" disabled={pending} onClick={() => setEditing(false)}>
@@ -174,6 +334,74 @@ function RoomNumberRow({
 }
 
 /** Logo on bills, rate sheets and shared-link previews. Upload saves immediately; a pasted https link saves with the profile. */
+function BankQrField({
+  bankQrUrl,
+  onChange,
+}: {
+  bankQrUrl: string;
+  onChange: (bankQrUrl: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [pending, startTransition] = useTransition();
+  const src = resolveLogoSrc(bankQrUrl);
+
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    startTransition(async () => {
+      const res = await uploadPropertyBankQr(file);
+      if (fileRef.current) fileRef.current.value = "";
+      if (!res.ok) {
+        toast.error("Bank QR not uploaded", { description: res.error });
+        return;
+      }
+      onChange(res.bankQrUrl);
+      toast.success("Bank QR saved", { description: "Prints on invoices next to the account number" });
+    });
+  };
+
+  const remove = () => {
+    startTransition(async () => {
+      const res = await removePropertyBankQr();
+      if (!res.ok) {
+        toast.error("Bank QR not removed", { description: res.error });
+        return;
+      }
+      onChange("");
+      toast.success("Bank QR removed");
+    });
+  };
+
+  return (
+    <div className="grid gap-2">
+      <span className="text-xs font-medium">Bank QR</span>
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
+        {src ? (
+          <img src={src} alt="Bank QR" className="size-16 shrink-0 rounded-lg border border-[var(--hos-line)] bg-white object-contain p-1" />
+        ) : (
+          <span className="inline-flex size-16 items-center justify-center rounded-lg border border-dashed border-[var(--hos-line)] text-[10px] text-[var(--hos-ink-3)]">
+            No QR
+          </span>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(e) => pick(e.target.files?.[0])}
+        />
+        <Button size="sm" disabled={pending} onClick={() => fileRef.current?.click()}>
+          {pending ? "Saving…" : src ? "Replace QR" : "Upload QR"}
+        </Button>
+        {bankQrUrl.startsWith("/v1/brand/bank-qr/") ? (
+          <Button size="sm" variant="secondary" disabled={pending} onClick={remove}>
+            Remove
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function PropertyLogoField({
   hotelName,
   logoUrl,
@@ -294,6 +522,7 @@ export function SettingsPage() {
   const [floorLabel, setFloorLabel] = useState("");
   const [catCode, setCatCode] = useState("");
   const [catName, setCatName] = useState("");
+  const [catOcc, setCatOcc] = useState("2");
   const [roomNo, setRoomNo] = useState("");
   const [floorId, setFloorId] = useState(s.floors[0]?.id ?? "");
   const [catId, setCatId] = useState(s.categories[0]?.id ?? "");
@@ -408,6 +637,12 @@ export function SettingsPage() {
             inputClassName="font-mono"
           />
           <FieldInput
+            label="GST TPN"
+            value={s.gstTpn}
+            onChange={(e) => s.updateProfile({ gstTpn: e.target.value })}
+            inputClassName="font-mono"
+          />
+          <FieldInput
             label="Trade license #"
             value={s.tradeLicense}
             onChange={(e) => s.updateProfile({ tradeLicense: e.target.value })}
@@ -500,28 +735,34 @@ export function SettingsPage() {
                     <th>Code</th>
                     <th>Name</th>
                     <th>Max occ</th>
+                    <th className="w-0" aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>
                   {s.categories.map((c) => (
-                    <tr key={c.id}>
-                      <td className="font-mono text-[var(--hos-primary)]">{c.code}</td>
-                      <td className="font-semibold">{c.name}</td>
-                      <td className="tabular-nums">{c.maxOcc}</td>
-                    </tr>
+                    <CategoryEditRow key={c.id} category={c} canEdit={deskCan("settings", "write")} />
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
               <input value={catCode} onChange={(e) => setCatCode(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Code" />
               <input value={catName} onChange={(e) => setCatName(e.target.value)} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs" placeholder="Name" />
+              <input
+                value={catOcc}
+                inputMode="numeric"
+                onChange={(e) => setCatOcc(e.target.value.replace(/[^\d]/g, "").slice(0, 2))}
+                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs tabular-nums"
+                placeholder="Max occ"
+                aria-label="Max occupancy"
+              />
               <Button
                 size="sm"
-                disabled={busyRooms || !catCode.trim() || !catName.trim()}
+                disabled={busyRooms || !catCode.trim() || !catName.trim() || !catOcc}
                 onClick={() => {
                   setBusyRooms(true);
-                  void addRoomTypeRemote({ code: catCode, name: catName, baseOccupancy: 2 }).then((res) => {
+                  const occ = Math.max(1, Math.min(20, Number(catOcc) || 2));
+                  void addRoomTypeRemote({ code: catCode, name: catName, baseOccupancy: occ }).then((res) => {
                     setBusyRooms(false);
                     if (!res.ok) {
                       toast.error("Category not saved", { description: res.error });
@@ -530,6 +771,7 @@ export function SettingsPage() {
                     toast.success(`Category ${catName.trim()} saved`);
                     setCatCode("");
                     setCatName("");
+                    setCatOcc("2");
                   });
                 }}
               >
@@ -556,7 +798,7 @@ export function SettingsPage() {
                       key={r.id}
                       room={r}
                       floors={s.floors}
-                      categoryCode={s.categories.find((c) => c.id === r.categoryId)?.code ?? ""}
+                      categories={s.categories}
                       canEdit={deskCan("settings", "write")}
                     />
                   ))}
@@ -691,6 +933,7 @@ export function SettingsPage() {
             Bank account number
             <input value={s.bnbAccountNo} onChange={(e) => s.updatePayments({ bnbAccountNo: e.target.value })} className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 font-mono text-sm" />
           </label>
+          <BankQrField bankQrUrl={s.bankQrUrl} onChange={(bankQrUrl) => s.updatePayments({ bankQrUrl })} />
           <label className="grid gap-1 text-xs font-medium">
             mBoB / RMA account or merchant ID
             <input

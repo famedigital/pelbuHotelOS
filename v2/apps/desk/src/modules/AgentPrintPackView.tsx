@@ -9,6 +9,9 @@ import {
   AgentStatementView,
   type AgentStatementLetterhead,
 } from "./AgentStatementView";
+import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
+import { ledgerSerialLine, stayPaperDocNo } from "../lib/paper-numbers";
+import { HotelBillLetterhead } from "./HotelStayBillSheet";
 import type { AgentStatementDoc } from "../lib/b2b-portfolio";
 
 function moneyPlain(n: number) {
@@ -59,14 +62,8 @@ function InvoicePage({
       title={`Invoice ${page.folioNo}`}
       breakAfter
     >
-      <header className="border-b border-[#e5e7eb] pb-3 text-center">
-        <h1 className="m-0 text-xl font-bold tracking-tight sm:text-2xl">
-          {letterhead.hotelName}
-        </h1>
-        <p className="m-0 mt-1 text-[11px] text-[#4b5563]">
-          {letterhead.dzongkhag}
-          {letterhead.tpn ? ` · TPN ${letterhead.tpn}` : ""}
-        </p>
+      <HotelBillLetterhead letterhead={hotelLetterheadFromStore()} compact />
+      <header className="mt-3 border-b border-[#e5e7eb] pb-3 text-center">
         <h2 className="m-0 mt-3 text-sm font-bold uppercase tracking-[0.14em]">
           {page.proforma
             ? "Pro-forma invoice"
@@ -95,7 +92,13 @@ function InvoicePage({
         <div className="sm:text-right text-[11px]">
           {page.proforma ? null : (
             <div>
-              Folio: <strong className="font-mono">{page.folioNo}</strong>
+              Folio:{" "}
+              <strong className="font-mono">
+                {stayPaperDocNo({ storedDocNo: page.folioNo })}
+              </strong>
+              <span className="block text-[10px] text-[#4b5563]">
+                Ledger {ledgerSerialLine(page.folioNo)}
+              </span>
             </div>
           )}
           {page.taxInvoiceNo && !page.proforma ? (
@@ -217,6 +220,15 @@ export function AgentPrintPackView({
               </div>
             </div>
           </div>
+          {pack.master && pack.master.onAccount > 0.005 ? (
+            <p className="m-0 mt-3 text-[11px] text-[#374151]">
+              On account {moneyPlain(pack.master.onAccount)} · Net payable{" "}
+              {moneyPlain(pack.master.netDue)}
+              {pack.master.creditBalance > 0.005
+                ? ` · Credit balance ${moneyPlain(pack.master.creditBalance)}`
+                : ""}
+            </p>
+          ) : null}
 
           <h3 className="mt-5 text-[11px] font-bold uppercase tracking-wide text-[#6b7280]">
             Nights by month

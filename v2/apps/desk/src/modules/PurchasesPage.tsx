@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Button,
@@ -15,28 +15,55 @@ import {
   useSheetContextMenu,
 } from "@hos-v2/ui";
 import { formatNu } from "../lib/front-office-store";
-import { fetchProcurementBill, fetchProcurementBills, voidProcurementBill, type ProcurementBillDetail, type ProcurementBillRow } from "../lib/procurement-remote";
+import {
+  fetchProcurementBill,
+  fetchProcurementBills,
+  voidProcurementBill,
+  type ProcurementBillDetail,
+  type ProcurementBillRow,
+} from "../lib/procurement-remote";
 import { exportCsv } from "../lib/finance-reports";
-import { PurchaseBillEntrySidebar } from "./PurchaseBillEntryPage";
+import {
+  boundsForHorizon,
+  minNumMatch,
+  textMatch,
+  thimphuDay,
+  type RegisterHorizon,
+} from "../lib/register-range";
 
-function monthBounds(): { from: string; to: string } {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const last = new Date(y, now.getMonth() + 1, 0).getDate();
-  return { from: `${y}-${m}-01`, to: `${y}-${m}-${String(last).padStart(2, "0")}` };
+type SortKey = "billDate" | "supplierName" | "billNo" | "lineCount" | "grandTotalBtn";
+
+const HORIZONS: Array<{ id: Exclude<RegisterHorizon, "custom">; label: string }> = [
+  { id: "today", label: "Today" },
+  { id: "week", label: "7D" },
+  { id: "month", label: "Month" },
+  { id: "all", label: "All" },
+];
+
+function termsLabel(mode: string): string {
+  if (mode === "credit") return "AP (Credit)";
+  if (mode === "cash") return "Cash";
+  if (mode === "bank") return "Bank";
+  if (mode === "card") return "Card";
+  return mode;
 }
 
 export function PurchasesPage() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const entryOpen = location.pathname.replace(/\/$/, "") === "/purchases/new";
-  const bounds = monthBounds();
-  const [from, setFrom] = useState(bounds.from);
-  const [to, setTo] = useState(bounds.to);
-  const [supplier, setSupplier] = useState("");
-  const [ref, setRef] = useState("");
-  const [mode, setMode] = useState("all");
+  const today = thimphuDay();
+  const month = boundsForHorizon("month", today);
+  const [horizon, setHorizon] = useState<RegisterHorizon>("month");
+  const [from, setFrom] = useState(month.from);
+  const [to, setTo] = useState(month.to);
+  const [query, setQuery] = useState("");
+  const [colWhen, setColWhen] = useState("");
+  const [colSupplier, setColSupplier] = useState("");
+  const [colRef, setColRef] = useState("");
+  const [colMode, setColMode] = useState("all");
+  const [colLinesMin, setColLinesMin] = useState("");
+  const [colTotalMin, setColTotalMin] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("billDate");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [bills, setBills] = useState<ProcurementBillRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,7 +75,7 @@ export function PurchasesPage() {
   const load = () => {
     setLoading(true);
     setError(null);
-    void fetchProcurementBills(from, to)
+    void fetchProcurementBills(from || undefined, to || undefined)
       .then((rows) => setBills(rows))
       .catch((err: unknown) => {
         const raw = err instanceof Error ? err.message : "Could not load purchase bills";
@@ -76,19 +103,38 @@ export function PurchasesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to]);
 
+  const applyHorizon = (next: Exclude<RegisterHorizon, "custom">) => {
+    const b = boundsForHorizon(next, today);
+    setHorizon(next);
+    setFrom(b.from);
+    setTo(b.to);
+  };
 
   const rows = useMemo(() => {
-    const s = supplier.trim().toLowerCase();
-    const r = ref.trim().toLowerCase();
-    return bills.filter((b) => {
-      if (s && !b.supplierName.toLowerCase().includes(s)) return false;
-      if (r && !`${b.billNo} ${b.journalNo ?? ""}`.toLowerCase().includes(r)) return false;
-      if (mode !== "all" && b.paymentMode !== mode) return false;
+    const q = query.trim().toLowerCase();
+    const filtered = bills.filter((b) => {
+      if (q && !`${b.supplierName} ${b.billNo} ${b.journalNo ?? ""}`.toLowerCase().includes(q)) return false;
+      if (!textMatch(b.billDate, colWhen)) return false;
+      if (!textMatch(b.supplierName, colSupplier)) return false;
+      if (!textMatch(`${b.billNo} ${b.journalNo ?? ""}`, colRef)) return false;
+      if (colMode !== "all" && b.paymentMode !== colMode) return false;
+      if (!minNumMatch(b.lineCount, colLinesMin)) return false;
+      if (!minNumMatch(b.grandTotalBtn, colTotalMin)) return false;
       return true;
     });
-  }, [bills, supplier, ref, mode]);
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
+      return String(av).localeCompare(String(bv)) * dir;
+    });
+  }, [bills, query, colWhen, colSupplier, colRef, colMode, colLinesMin, colTotalMin, sortKey, sortDir]);
 
   const total = rows.reduce((sum, b) => sum + b.grandTotalBtn, 0);
+  const creditOpen = rows
+    .filter((b) => b.paymentMode === "credit")
+    .reduce((sum, b) => sum + b.grandTotalBtn, 0);
 
   const closeBill = () => {
     setOpen(null);
@@ -97,7 +143,6 @@ export function PurchasesPage() {
   };
 
   const openBill = (id: string) => {
-    if (entryOpen) navigate("/purchases");
     void fetchProcurementBill(id)
       .then((bill) => {
         setOpen(bill);
@@ -110,48 +155,84 @@ export function PurchasesPage() {
       });
   };
 
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setSortKey(key);
+      setSortDir(key === "billDate" || key === "grandTotalBtn" ? "desc" : "asc");
+    }
+  };
+
   const exportRows = () => {
     const res = exportCsv(
-      `purchases-${from}_${to}.csv`,
+      `purchases-${from || "all"}_${to || "all"}.csv`,
       ["Date", "Supplier", "Bill", "Mode", "Lines", "Total"],
       rows.map((b) => [b.billDate, b.supplierName, b.billNo, b.paymentMode, String(b.lineCount), String(b.grandTotalBtn)]),
     );
     toast.success(`Exported ${res.rows} bills`);
   };
 
+  const goNew = () => {
+    closeBill();
+    navigate("/purchases/new");
+  };
+
   return (
     <SheetFrame>
       <SheetRibbon
-        title="Purchases"
+        title="Purchase bills"
         find={
           <>
-            <input type="date" aria-label="From" value={from} onChange={(e) => setFrom(e.target.value)} />
-            <input type="date" aria-label="To" value={to} onChange={(e) => setTo(e.target.value)} />
+            {HORIZONS.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                className="rounded-md border border-[var(--hos-line)] px-2 py-1 text-[11px] font-semibold"
+                data-active={horizon === h.id ? "true" : "false"}
+                style={
+                  horizon === h.id
+                    ? { background: "var(--hos-primary)", color: "var(--hos-on-primary, #fff)" }
+                    : undefined
+                }
+                onClick={() => applyHorizon(h.id)}
+              >
+                {h.label}
+              </button>
+            ))}
             <input
-              aria-label="Supplier"
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && setSupplier("")}
-              placeholder="Supplier"
+              type="date"
+              aria-label="From"
+              value={from}
+              onChange={(e) => {
+                setFrom(e.target.value);
+                setHorizon("custom");
+              }}
+            />
+            <input
+              type="date"
+              aria-label="To"
+              value={to}
+              onChange={(e) => {
+                setTo(e.target.value);
+                setHorizon("custom");
+              }}
+            />
+            <input
+              aria-label="Search purchases"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setQuery("");
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Supplier or bill ref"
               className="min-w-[140px] flex-1"
             />
-            <input
-              aria-label="Bill ref"
-              value={ref}
-              onChange={(e) => setRef(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && setRef("")}
-              placeholder="Bill ref"
-            />
-            <select aria-label="Payment terms" value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="all">All terms</option>
-              <option value="cash">Cash</option>
-              <option value="credit">Credit AP</option>
-              <option value="bank">Bank</option>
-              <option value="card">Card</option>
-            </select>
           </>
         }
-        totals={`${rows.length} bills · ${formatNu(total)}`}
+        totals={`${rows.length} bills · ${formatNu(total)} · AP ${formatNu(creditOpen)}`}
         more={
           <SheetMoreMenu
             items={[
@@ -162,14 +243,7 @@ export function PurchasesPage() {
           />
         }
         primary={
-          <Button
-            size="sm"
-            onClick={() => {
-              closeBill();
-              navigate("/purchases/new");
-            }}
-            data-testid="purchase-new-bill"
-          >
+          <Button size="sm" onClick={goNew} data-testid="purchase-new-bill">
             <Plus className="mr-1 size-3.5" /> New bill
           </Button>
         }
@@ -192,13 +266,7 @@ export function PurchasesPage() {
                 title="No purchase bills in this period"
                 description="Post a supplier bill to fill the register."
                 action={
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      closeBill();
-                      navigate("/purchases/new");
-                    }}
-                  >
+                  <Button size="sm" onClick={goNew}>
                     New bill
                   </Button>
                 }
@@ -207,12 +275,86 @@ export function PurchasesPage() {
               <table>
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th>Supplier</th>
-                    <th>Bill</th>
-                    <th>Terms</th>
-                    <th className="text-right">Lines</th>
-                    <th className="text-right">Total</th>
+                    <th>
+                      <button type="button" className="font-bold" onClick={() => toggleSort("billDate")}>
+                        When landed
+                      </button>
+                      <input
+                        aria-label="Filter date"
+                        value={colWhen}
+                        onChange={(e) => setColWhen(e.target.value)}
+                        onKeyDown={(e) => e.key === "Escape" && setColWhen("")}
+                        placeholder="Date…"
+                        className="mt-1 w-full"
+                      />
+                    </th>
+                    <th>
+                      <button type="button" className="font-bold" onClick={() => toggleSort("supplierName")}>
+                        Supplier name
+                      </button>
+                      <input
+                        aria-label="Filter supplier"
+                        value={colSupplier}
+                        onChange={(e) => setColSupplier(e.target.value)}
+                        onKeyDown={(e) => e.key === "Escape" && setColSupplier("")}
+                        placeholder="Supplier…"
+                        className="mt-1 w-full"
+                      />
+                    </th>
+                    <th>
+                      <button type="button" className="font-bold" onClick={() => toggleSort("billNo")}>
+                        Bill ref #
+                      </button>
+                      <input
+                        aria-label="Filter bill ref"
+                        value={colRef}
+                        onChange={(e) => setColRef(e.target.value)}
+                        onKeyDown={(e) => e.key === "Escape" && setColRef("")}
+                        placeholder="Ref…"
+                        className="mt-1 w-full"
+                      />
+                    </th>
+                    <th>
+                      Payment terms
+                      <select
+                        aria-label="Filter payment terms"
+                        value={colMode}
+                        onChange={(e) => setColMode(e.target.value)}
+                        className="mt-1 w-full"
+                      >
+                        <option value="all">All</option>
+                        <option value="cash">Cash</option>
+                        <option value="credit">Credit AP</option>
+                        <option value="bank">Bank</option>
+                        <option value="card">Card</option>
+                      </select>
+                    </th>
+                    <th className="text-right">
+                      <button type="button" className="font-bold" onClick={() => toggleSort("lineCount")}>
+                        Lines
+                      </button>
+                      <input
+                        aria-label="Min lines"
+                        value={colLinesMin}
+                        onChange={(e) => setColLinesMin(e.target.value.replace(/[^\d.]/g, ""))}
+                        onKeyDown={(e) => e.key === "Escape" && setColLinesMin("")}
+                        placeholder="Min"
+                        className="mt-1 w-full text-right"
+                      />
+                    </th>
+                    <th className="text-right">
+                      <button type="button" className="font-bold" onClick={() => toggleSort("grandTotalBtn")}>
+                        Total Nu
+                      </button>
+                      <input
+                        aria-label="Min total"
+                        value={colTotalMin}
+                        onChange={(e) => setColTotalMin(e.target.value.replace(/[^\d.]/g, ""))}
+                        onKeyDown={(e) => e.key === "Escape" && setColTotalMin("")}
+                        placeholder="Min Nu"
+                        className="mt-1 w-full text-right"
+                      />
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -241,7 +383,7 @@ export function PurchasesPage() {
                       <td className="font-mono">{b.billDate}</td>
                       <td className="font-semibold">{b.supplierName}</td>
                       <td className="font-mono">{b.billNo}</td>
-                      <td className="capitalize">{b.paymentMode === "credit" ? "AP (Credit)" : b.paymentMode}</td>
+                      <td>{termsLabel(b.paymentMode)}</td>
                       <td className="text-right tabular-nums">{b.lineCount}</td>
                       <td className="text-right font-mono font-semibold tabular-nums">{formatNu(b.grandTotalBtn)}</td>
                     </tr>
@@ -251,20 +393,12 @@ export function PurchasesPage() {
             )}
           </div>
 
-          {entryOpen ? (
-            <PurchaseBillEntrySidebar
-              onClose={() => navigate("/purchases")}
-              onSaved={() => {
-                load();
-                navigate("/purchases");
-              }}
-            />
-          ) : open ? (
+          {open ? (
             <DeskSidebar
               open
               kicker="Purchase 360"
               title={open.billNo}
-              subtitle={`${open.supplierName} · ${open.billDate} · ${open.paymentMode} · ${formatNu(open.grandTotalBtn)}`}
+              subtitle={`${open.supplierName} · ${open.billDate} · ${termsLabel(open.paymentMode)} · ${formatNu(open.grandTotalBtn)}`}
               onClose={() => {
                 if (voidOpen) {
                   setVoidOpen(false);
@@ -314,33 +448,39 @@ export function PurchasesPage() {
                 )
               }
             >
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="text-[10px] uppercase text-[var(--hos-ink-3)]">
-                      <th className="py-1">Item</th>
-                      <th className="py-1 text-right">Qty</th>
-                      <th className="py-1">Unit</th>
-                      <th className="py-1 text-right">Cost</th>
-                      <th className="py-1 text-right">Total</th>
+              <p className="m-0 mb-2 text-[11px] text-[var(--hos-ink-3)]">
+                Taxable {formatNu(open.taxableBtn)} · GST {formatNu(open.gstBtn)} · {open.category}
+                {open.journalNo ? ` · Jrnl ${open.journalNo}` : ""}
+              </p>
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="text-[10px] uppercase text-[var(--hos-ink-3)]">
+                    <th className="py-1">Item</th>
+                    <th className="py-1 text-right">Qty</th>
+                    <th className="py-1">Unit</th>
+                    <th className="py-1 text-right">Cost</th>
+                    <th className="py-1 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {open.lines.map((l) => (
+                    <tr key={l.id} className="border-t border-[var(--hos-line)]">
+                      <td className="py-1 pr-1">{l.itemName}</td>
+                      <td className="py-1 text-right tabular-nums">{l.qty}</td>
+                      <td className="py-1">{l.unit}</td>
+                      <td className="py-1 text-right font-mono">{formatNu(l.unitCostBtn)}</td>
+                      <td className="py-1 text-right font-mono">{formatNu(l.lineTotalBtn)}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {open.lines.map((l) => (
-                      <tr key={l.id} className="border-t border-[var(--hos-line)]">
-                        <td className="py-1 pr-1">{l.itemName}</td>
-                        <td className="py-1 text-right tabular-nums">{l.qty}</td>
-                        <td className="py-1">{l.unit}</td>
-                        <td className="py-1 text-right font-mono">{formatNu(l.unitCostBtn)}</td>
-                        <td className="py-1 text-right font-mono">{formatNu(l.lineTotalBtn)}</td>
-                      </tr>
-                    ))}
-                    {open.lines.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-3 text-[var(--hos-ink-3)]">Quick bill · no stock lines</td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
+                  ))}
+                  {open.lines.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-3 text-[var(--hos-ink-3)]">
+                        Quick bill · no stock lines
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
             </DeskSidebar>
           ) : null}
         </div>

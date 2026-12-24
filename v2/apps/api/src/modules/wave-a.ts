@@ -4,6 +4,7 @@ import {
   getDb,
   queryParams,
   updateRoomPersist,
+  updateRoomTypePersist,
   upsertRoomTypePersist,
 } from "@hos-v2/db";
 import { hashPin, verifyPin } from "./auth-pin.js";
@@ -93,6 +94,110 @@ registerCommand("settings.upsertRoomType", async (raw, ctx) => {
   return { ok: true, data: row };
 });
 
+function normalizeRoomTypeCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, "_")
+    .slice(0, 32);
+}
+
+const ROOM_TYPE_UPDATE_ERRORS: Record<string, string> = {
+  ROOM_TYPE_NOT_IN_PROPERTY: "Category not found in this hotel",
+  ROOM_TYPE_CODE_TAKEN: "That category code is already used",
+};
+
+registerCommand("settings.updateRoomType", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      roomTypeId: z.string().uuid(),
+      code: z.string().min(1).max(32),
+      name: z.string().trim().min(1).max(80),
+      baseOccupancy: z.number().int().min(1).max(20),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("settings", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const cachedType = store.roomTypes.find(
+    (t) => t.id === input.roomTypeId && t.propertyId === input.propertyId,
+  );
+  const typedCode = input.code.trim();
+  const code =
+    cachedType && cachedType.code.toLowerCase() === typedCode.toLowerCase()
+      ? cachedType.code
+      : normalizeRoomTypeCode(input.code);
+  const name = input.name.trim();
+  if (!code) return { ok: false, error: "Category code is required", code: "INVALID" };
+
+  store.ensureDemoProperty(input.propertyId);
+  const db = getDb();
+  if (db) {
+    const persisted = await updateRoomTypePersist(db, {
+      propertyId: input.propertyId,
+      roomTypeId: input.roomTypeId,
+      code,
+      name,
+      baseOccupancy: input.baseOccupancy,
+    });
+    if (!persisted.ok) {
+      return {
+        ok: false,
+        error: ROOM_TYPE_UPDATE_ERRORS[persisted.error] ?? persisted.error,
+        code: persisted.error === "FO_ROOM_TYPE_UPDATE_FAILED" ? "PERSIST" : "CONFLICT",
+      };
+    }
+  } else {
+    const current = store.roomTypes.find(
+      (t) => t.id === input.roomTypeId && t.propertyId === input.propertyId,
+    );
+    if (!current) {
+      return { ok: false, error: ROOM_TYPE_UPDATE_ERRORS.ROOM_TYPE_NOT_IN_PROPERTY!, code: "NOT_FOUND" };
+    }
+    const clash = store.roomTypes.some(
+      (t) => t.propertyId === input.propertyId && t.code === code && t.id !== input.roomTypeId,
+    );
+    if (clash) {
+      return { ok: false, error: ROOM_TYPE_UPDATE_ERRORS.ROOM_TYPE_CODE_TAKEN!, code: "CONFLICT" };
+    }
+  }
+
+  const cached = store.roomTypes.find(
+    (t) => t.id === input.roomTypeId && t.propertyId === input.propertyId,
+  );
+  const before = cached
+    ? { code: cached.code, name: cached.name, baseOccupancy: cached.baseOccupancy }
+    : null;
+  const row = {
+    id: input.roomTypeId,
+    propertyId: input.propertyId,
+    code,
+    name,
+    baseOccupancy: input.baseOccupancy,
+  };
+  if (cached) Object.assign(cached, row);
+  else store.roomTypes.push(row);
+
+  ctx.audit({
+    action: "settings.updateRoomType",
+    entityType: "room_type",
+    entityId: input.roomTypeId,
+    before,
+    after: row,
+  });
+  ctx.emit({
+    type: "room.created",
+    aggregateType: "room_type",
+    aggregateId: input.roomTypeId,
+    payload: { code, name },
+  });
+  return { ok: true, data: row };
+});
+
 registerCommand("settings.createRoom", async (raw, ctx) => {
   const input = z
     .object({
@@ -155,6 +260,8 @@ registerCommand("settings.createRoom", async (raw, ctx) => {
 const ROOM_UPDATE_ERRORS: Record<string, string> = {
   ROOM_NOT_IN_PROPERTY: "Room not found in this hotel",
   ROOM_NUMBER_TAKEN: "That room number is already used",
+  ROOM_TYPE_NOT_IN_PROPERTY: "Category not found in this hotel",
+  ROOM_CATEGORY_ASSIGNED: "Unassign this room from its stay before changing category",
 };
 
 registerCommand("settings.updateRoom", async (raw, ctx) => {
@@ -169,6 +276,7 @@ registerCommand("settings.updateRoom", async (raw, ctx) => {
         .max(20)
         .regex(/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/, "Use letters, digits, space, dot, slash or dash"),
       floor: z.string().trim().max(40).nullable(),
+      roomTypeId: z.string().uuid().optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -182,12 +290,14 @@ registerCommand("settings.updateRoom", async (raw, ctx) => {
     (r) => r.id === input.roomId && r.propertyId === input.propertyId,
   );
   const db = getDb();
+  let nextTypeId = input.roomTypeId ?? cached?.roomTypeId;
   if (db) {
     const persisted = await updateRoomPersist(db, {
       propertyId: input.propertyId,
       roomId: input.roomId,
       number: input.number,
       floor,
+      roomTypeId: input.roomTypeId,
     });
     if (!persisted.ok) {
       return {
@@ -196,20 +306,46 @@ registerCommand("settings.updateRoom", async (raw, ctx) => {
         code: persisted.error === "FO_ROOM_UPDATE_FAILED" ? "PERSIST" : "CONFLICT",
       };
     }
+    nextTypeId = persisted.roomTypeId;
   } else {
     if (!cached) return { ok: false, error: ROOM_UPDATE_ERRORS.ROOM_NOT_IN_PROPERTY!, code: "NOT_FOUND" };
     const clash = store.rooms.some(
       (r) => r.propertyId === input.propertyId && r.number === input.number && r.id !== input.roomId,
     );
     if (clash) return { ok: false, error: ROOM_UPDATE_ERRORS.ROOM_NUMBER_TAKEN!, code: "CONFLICT" };
+    if (input.roomTypeId && input.roomTypeId !== cached.roomTypeId) {
+      const typeOk = store.roomTypes.some(
+        (t) => t.id === input.roomTypeId && t.propertyId === input.propertyId,
+      );
+      if (!typeOk) {
+        return { ok: false, error: ROOM_UPDATE_ERRORS.ROOM_TYPE_NOT_IN_PROPERTY!, code: "NOT_FOUND" };
+      }
+      const assigned = store.assignments.some(
+        (a) => a.propertyId === input.propertyId && a.roomId === input.roomId && a.active,
+      );
+      if (assigned) {
+        return { ok: false, error: ROOM_UPDATE_ERRORS.ROOM_CATEGORY_ASSIGNED!, code: "CONFLICT" };
+      }
+      nextTypeId = input.roomTypeId;
+    } else {
+      nextTypeId = cached.roomTypeId;
+    }
   }
 
-  const before = cached ? { number: cached.number, floor: cached.floor } : null;
+  const before = cached
+    ? { number: cached.number, floor: cached.floor, roomTypeId: cached.roomTypeId }
+    : null;
   if (cached) {
     cached.number = input.number;
     cached.floor = floor;
+    if (nextTypeId) cached.roomTypeId = nextTypeId;
   }
-  const after = { id: input.roomId, number: input.number, floor };
+  const after = {
+    id: input.roomId,
+    number: input.number,
+    floor,
+    roomTypeId: nextTypeId ?? cached?.roomTypeId ?? input.roomTypeId ?? null,
+  };
   ctx.audit({
     action: "settings.updateRoom",
     entityType: "room",
@@ -289,6 +425,83 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
     });
   }
   return { ok: true, data: { ...p, profile } };
+});
+
+const invoiceDesignSchema = z
+  .object({
+    paper: z.enum(["a4", "80"]),
+    showLogo: z.boolean(),
+    showAddress: z.boolean(),
+    showTpn: z.boolean(),
+    showGstTpn: z.boolean(),
+    showLicense: z.boolean(),
+    showAccount: z.boolean(),
+    showBankQr: z.boolean(),
+    showEmail: z.boolean(),
+    showSignatures: z.boolean(),
+    footerNote: z.string().max(500),
+  })
+  .strict();
+
+const memoryInvoiceDesign = new Map<string, z.infer<typeof invoiceDesignSchema>>();
+
+registerCommand("settings.invoiceDesignGet", async (raw, ctx) => {
+  const input = z.object({ propertyId: z.string().uuid() }).parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("settings", "view")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  const db = getDb();
+  if (!db) {
+    return { ok: true, data: { design: memoryInvoiceDesign.get(input.propertyId) ?? null } };
+  }
+  try {
+    const rows = await queryParams<{ invoice_design: unknown }>(
+      `SELECT invoice_design FROM v2.properties WHERE id = $1::uuid`,
+      [input.propertyId],
+    );
+    return { ok: true, data: { design: rows[0]?.invoice_design ?? null } };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[settings.invoiceDesignGet] failed", { propertyId: input.propertyId, err: msg });
+    return { ok: false, error: "INVOICE_DESIGN_LOAD_FAILED", code: "PERSIST" };
+  }
+});
+
+registerCommand("settings.invoiceDesignSave", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      design: invoiceDesignSchema,
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("settings", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  const db = getDb();
+  if (!db) {
+    memoryInvoiceDesign.set(input.propertyId, input.design);
+    return { ok: true, data: { design: input.design } };
+  }
+  try {
+    await queryParams(
+      `UPDATE v2.properties SET invoice_design = $2::jsonb, updated_at = now() WHERE id = $1::uuid`,
+      [input.propertyId, JSON.stringify(input.design)],
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[settings.invoiceDesignSave] failed", { propertyId: input.propertyId, err: msg });
+    return { ok: false, error: "INVOICE_DESIGN_SAVE_FAILED", code: "PERSIST" };
+  }
+  ctx.audit({
+    action: "settings.invoiceDesignSave",
+    entityType: "property",
+    entityId: input.propertyId,
+    after: input.design,
+  });
+  return { ok: true, data: { design: input.design } };
 });
 
 registerCommand("hr.createStaff", async (raw, ctx) => {

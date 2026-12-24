@@ -5,6 +5,7 @@
 import type { Agent, MealPlan, RateCell, Season } from "./commercial-store";
 import type { FiscalDoc } from "./extras-store";
 import type { FolioLine, Stay } from "./front-office-store";
+import { applyStatementOnAccount } from "./agent-statement-money";
 import { stayMatchesAgent } from "./intelligence/agent-intelligence";
 
 export type AgentPrintPackSectionKey =
@@ -111,10 +112,16 @@ export type AgentStatementDoc = {
   totalAmount: number;
   totalPaid: number;
   totalDue: number;
+  /** Unapplied receipts held on account with the hotel. */
+  onAccount: number;
+  /** Posted due after on-account credit. */
+  netDue: number;
+  /** On-account left after covering posted due. */
+  creditBalance: number;
   proformaAmount: number;
   proformaPaid: number;
   proformaDue: number;
-  /** Posted due + pro-forma due. */
+  /** Posted due + pro-forma due, after on-account credit. */
   expectedDue: number;
 };
 
@@ -802,6 +809,8 @@ export function buildAgentPrintPack(input: {
   const proformaLines = lines.filter((l) => l.kind === "proforma");
   const totalDue = posted.reduce((n, l) => n + l.balance, 0);
   const proformaDue = proformaLines.reduce((n, l) => n + l.balance, 0);
+  const postedCredit = applyStatementOnAccount(totalDue, input.agent.onAccount);
+  const expectedCredit = applyStatementOnAccount(totalDue + proformaDue, input.agent.onAccount);
   const masterDoc: AgentStatementDoc = {
     agentId: input.agent.id,
     agentName: input.agent.name,
@@ -814,10 +823,13 @@ export function buildAgentPrintPack(input: {
     totalAmount: posted.reduce((n, l) => n + l.amount, 0),
     totalPaid: posted.reduce((n, l) => n + l.paid, 0),
     totalDue,
+    onAccount: postedCredit.onAccount,
+    netDue: postedCredit.netDue,
+    creditBalance: postedCredit.creditBalance,
     proformaAmount: proformaLines.reduce((n, l) => n + l.amount, 0),
     proformaPaid: proformaLines.reduce((n, l) => n + l.paid, 0),
     proformaDue,
-    expectedDue: totalDue + proformaDue,
+    expectedDue: expectedCredit.netDue,
   };
 
   const unpaidLines = posted.filter((l) => !lineIsPaid(l));
@@ -910,7 +922,7 @@ export function buildAgentPrintPack(input: {
     sections.master || sections.payments ? (input.bank ?? null) : null;
 
   const master =
-    sections.master && masterDoc.lines.length > 0 ? masterDoc : null;
+    sections.master && (masterDoc.lines.length > 0 || masterDoc.onAccount > 0.005) ? masterDoc : null;
 
   const nights = masterDoc.lines.reduce((n, l) => n + l.nights, 0);
   const hasPrintableContent = Boolean(

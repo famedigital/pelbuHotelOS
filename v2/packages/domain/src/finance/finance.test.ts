@@ -3,9 +3,15 @@ import { describe, it } from "node:test";
 import {
   allocateLandedCosts,
   basePiecesFromLine,
+  allocateIncomeMoney,
   buildFolioIncomeRows,
   buildHotelBooks,
   buildTaxInvoiceIncomeRows,
+  buildWalkInPosIncomeRows,
+  classifyIncomeDept,
+  resolveIncomeDept,
+  splitIncomeByPosItems,
+  walkInPosWeight,
   itemizationStatus,
   lotHealth,
   monthBounds,
@@ -103,6 +109,215 @@ describe("income folio | tax invoice", () => {
     assert.equal(byId.part!.open, 550);
   });
 });
+
+describe("income department filters", () => {
+  it("recovers a department when the API row has no dept", () => {
+    assert.equal(resolveIncomeDept({ head: "rooms", description: "INV · PC-2026-10013" }), "rooms");
+    assert.equal(resolveIncomeDept({ head: "fnb", description: "PSBN · Table 4" }), "food");
+    assert.equal(resolveIncomeDept({ head: "fnb", description: "Cafe latte" }), "cafe");
+    assert.equal(resolveIncomeDept({ dept: "bar", head: "fnb", description: "Dinner" }), "bar");
+    assert.equal(resolveIncomeDept({ head: "laundry", description: "Laundry · bag 4" }), "laundry");
+  });
+
+  it("classifies meal plan, banquet, spa, and minibar", () => {
+    assert.equal(classifyIncomeDept({ kind: "fb", description: "MAP meal plan · 2026-12-23" }), "food");
+    assert.equal(classifyIncomeDept({ kind: "fb", category: "banquet", name: "Conference Tea Set" }), "conference");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "Hot stone massage" }), "spa");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "Latte" }), "cafe");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "Butter croissant", category: "pastry" }), "cafe");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "Red wine" }), "bar");
+    assert.equal(classifyIncomeDept({ kind: "fb", category: "bar", station: "bar", name: "Ara" }), "bar");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "Latte", outletLabel: "Restaurant" }), "cafe");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "Club sandwich", category: "restaurant", outletLabel: "Cafe" }), "food");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "House special", outletLabel: "Cafe" }), "cafe");
+    assert.equal(classifyIncomeDept({ kind: "fb", name: "House pour", outletLabel: "Bar" }), "bar");
+    assert.equal(classifyIncomeDept({ kind: "extra", description: "Spa · hot stone" }), "spa");
+    assert.equal(classifyIncomeDept({ kind: "minibar", description: "Minibar · Coke" }), "other");
+    assert.equal(classifyIncomeDept({ kind: "room", description: "Standard Double" }), "rooms");
+    assert.equal(classifyIncomeDept({ kind: "laundry", description: "Laundry · bag 4" }), "laundry");
+  });
+
+  it("keeps a reversal on the original department", () => {
+    assert.equal(
+      classifyIncomeDept({
+        kind: "adjustment",
+        description: "Reversal · Room · Standard Double · Duplicate StayHub repair",
+      }),
+      "rooms",
+    );
+    assert.equal(
+      classifyIncomeDept({
+        kind: "adjustment",
+        description: "Reversal · MAP meal plan · 2026-12-23 · night audit",
+      }),
+      "food",
+    );
+  });
+
+  it("splits a mixed POS ticket back to the folio line total", () => {
+    const money = { net: 1000, sc: 100, gst: 55, total: 1155 };
+    const slices = splitIncomeByPosItems(money, [
+      { name: "Ema datshi", category: "restaurant", station: "kitchen", lineNet: 700 },
+      { name: "Ara", category: "bar", station: "bar", lineNet: 300 },
+    ], "F&B Table 4");
+    assert.deepEqual(
+      slices.map((s) => s.dept).sort(),
+      ["bar", "food"],
+    );
+    const sum = slices.reduce((s, r) => s + r.money.total, 0);
+    assert.equal(Math.round(sum * 100) / 100, 1155);
+    const rows = buildFolioIncomeRows([
+      folio({
+        lineId: "fb1",
+        kind: "fb",
+        description: "F&B Table 4",
+        net: 1000,
+        sc: 100,
+        gst: 55,
+        total: 1155,
+        posItems: [
+          { name: "Ema datshi", category: "restaurant", station: "kitchen", lineNet: 700 },
+          { name: "Latte", category: "cafe", station: "pass", lineNet: 300 },
+        ],
+      }),
+    ]);
+    assert.equal(rows.length, 2);
+    assert.equal(roundSum(rows), 1155);
+    assert.ok(rows.some((r) => r.dept === "cafe"));
+    assert.ok(rows.some((r) => r.dept === "food"));
+  });
+
+  it("walk-in weight excludes the room-charged share", () => {
+    assert.equal(walkInPosWeight(1000, 400), 0.6);
+    assert.equal(walkInPosWeight(1000, 1000), 0);
+    const rows = buildWalkInPosIncomeRows([
+      {
+        orderId: "aaaaaaaa-0000-4000-8000-000000000001",
+        postedAt: "2026-12-04",
+        invoiceNo: "INV-POS-2026-0001",
+        tableLabel: "Spa desk",
+        net: 1000,
+        sc: 0,
+        gst: 50,
+        total: 1050,
+        roomPaid: 1050,
+        invoiced: true,
+        items: [{ name: "Hot stone massage", category: "spa", lineNet: 1000 }],
+      },
+      {
+        orderId: "aaaaaaaa-0000-4000-8000-000000000002",
+        postedAt: "2026-12-04",
+        invoiceNo: "INV-POS-2026-0002",
+        tableLabel: "Bar 1",
+        net: 400,
+        sc: 0,
+        gst: 20,
+        total: 420,
+        roomPaid: 0,
+        invoiced: true,
+        items: [{ name: "Red wine", category: "bar", station: "bar", lineNet: 400 }],
+      },
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.dept, "bar");
+    assert.equal(rows[0]!.total, 420);
+    assert.equal(rows[0]!.party, "POS Bar 1");
+  });
+
+  it("splits a POS invoice into food, bar, cafe, and spa", () => {
+    const rows = buildTaxInvoiceIncomeRows([
+      doc({
+        docId: "pos-mix",
+        docNo: "INV-POS-2026-0009",
+        kind: "PSBN",
+        amount: 1050,
+        settlementStatus: "paid",
+        posItems: [
+          { name: "Ema datshi", category: "restaurant", station: "kitchen", lineNet: 400 },
+          { name: "Red wine", category: "bar", station: "bar", lineNet: 300 },
+          { name: "Latte", category: "cafe", station: "pass", lineNet: 200 },
+          { name: "Hot stone massage", category: "spa", lineNet: 100 },
+        ],
+      }),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => r.dept).sort(),
+      ["bar", "cafe", "food", "spa"],
+    );
+    assert.equal(roundSum(rows), 1050);
+  });
+
+  it("splits a mixed POS invoice from item names when category is missing", () => {
+    const rows = buildTaxInvoiceIncomeRows([
+      doc({
+        docId: "pos-names",
+        docNo: "INV-POS-2026-0010",
+        kind: "PSBN",
+        amount: 840,
+        settlementStatus: "paid",
+        posItems: [
+          { name: "Ema datshi", outletLabel: "Restaurant", lineNet: 400 },
+          { name: "Latte", outletLabel: "Restaurant", lineNet: 200 },
+          { name: "Red wine", outletLabel: "Restaurant", lineNet: 150 },
+          { name: "Hot stone massage", outletLabel: "Spa", lineNet: 50 },
+        ],
+      }),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => r.dept).sort(),
+      ["bar", "cafe", "food", "spa"],
+    );
+    assert.equal(roundSum(rows), 840);
+  });
+
+  it("splits a stay invoice by folio department shares", () => {
+    const rows = buildTaxInvoiceIncomeRows([
+      doc({
+        docId: "mix",
+        amount: 2100,
+        paidAmount: 2100,
+        settlementStatus: "paid",
+        folioLines: [
+          folio({ lineId: "r", kind: "room", total: 1155, net: 1000, sc: 100, gst: 55 }),
+          folio({
+            lineId: "f",
+            kind: "fb",
+            description: "F&B Table 4",
+            total: 945,
+            net: 900,
+            sc: 0,
+            gst: 45,
+            posItems: [
+              { name: "Ema datshi", category: "restaurant", lineNet: 500 },
+              { name: "Latte", category: "cafe", lineNet: 200 },
+              { name: "Red wine", category: "bar", station: "bar", lineNet: 150 },
+              { name: "Hot stone massage", lineNet: 50 },
+            ],
+          }),
+        ],
+      }),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => r.dept).sort(),
+      ["bar", "cafe", "food", "rooms", "spa"],
+    );
+    assert.equal(roundSum(rows), 2100);
+    assert.equal(roundNuPaid(rows), 2100);
+  });
+
+  it("allocateIncomeMoney remainder lands on the last share", () => {
+    const parts = allocateIncomeMoney({ net: 10, sc: 0, gst: 0, total: 10 }, [1, 1, 1]);
+    assert.equal(parts.reduce((s, p) => s + p.total, 0), 10);
+  });
+});
+
+function roundSum(rows: { total: number }[]): number {
+  return Math.round(rows.reduce((s, r) => s + r.total, 0) * 100) / 100;
+}
+
+function roundNuPaid(rows: { paid: number }[]): number {
+  return Math.round(rows.reduce((s, r) => s + r.paid, 0) * 100) / 100;
+}
 
 describe("hotel books", () => {
   const base: BooksInput = {

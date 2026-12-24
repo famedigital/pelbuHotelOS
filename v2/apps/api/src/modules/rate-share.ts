@@ -111,6 +111,10 @@ function logoPath(propertyId: string, sha: string): string {
   return `/v1/brand/logo/${propertyId}?v=${sha.slice(0, 8)}`;
 }
 
+function bankQrPath(propertyId: string, sha: string): string {
+  return `/v1/brand/bank-qr/${propertyId}?v=${sha.slice(0, 8)}`;
+}
+
 function linkState(row: LinkRow): "ok" | "expired" | "revoked" {
   if (row.revoked_at) return "revoked";
   if (Date.parse(row.expires_at) <= Date.now()) return "expired";
@@ -563,6 +567,82 @@ export async function registerRateShareRoutes(app: FastifyInstance): Promise<voi
     } catch (err) {
       req.log.error({ err }, "[brand] logo read failed");
       return reply.code(500).send({ ok: false, error: "Logo could not load" });
+    }
+  });
+
+  app.post("/v1/brand/bank-qr", { bodyLimit: 2 * 1024 * 1024 }, async (req, reply) => {
+    if (!requireDb().ok) return reply.code(503).send({ ok: false, error: "DATABASE_REQUIRED" });
+    const parsed = logoUploadSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.issues[0]?.message ?? "Invalid request" });
+    const input = parsed.data;
+    const claims = staffClaims(req, reply, input.propertyId);
+    if (!claims) return reply;
+    const buf = Buffer.from(input.dataBase64.replace(/^data:[^;]+;base64,/, ""), "base64");
+    if (buf.length === 0) return reply.code(400).send({ ok: false, error: "Empty file" });
+    if (buf.length > MAX_LOGO_BYTES) return reply.code(413).send({ ok: false, error: "QR is larger than 1 MB — resize and retry" });
+    if (sniffImage(buf) !== input.mime) {
+      return reply.code(415).send({ ok: false, error: "File content is not a JPEG, PNG or WebP image" });
+    }
+    const sha = createHash("sha256").update(buf).digest("hex");
+    try {
+      const url = bankQrPath(input.propertyId, sha);
+      await withSqlTransaction(async (tx) => {
+        await tx(`SELECT id FROM v2.properties WHERE id = $1::uuid FOR UPDATE`, [input.propertyId]);
+        await tx(
+          `INSERT INTO v2.property_bank_qrs (property_id, mime, byte_size, sha256, content, uploaded_by, updated_at)
+           VALUES ($1::uuid, $2, $3, $4, $5, $6, now())
+           ON CONFLICT (property_id) DO UPDATE SET mime = EXCLUDED.mime, byte_size = EXCLUDED.byte_size,
+             sha256 = EXCLUDED.sha256, content = EXCLUDED.content, uploaded_by = EXCLUDED.uploaded_by, updated_at = now()`,
+          [input.propertyId, input.mime, buf.length, sha, buf, claims.staffId ?? claims.sub],
+        );
+        await tx(`UPDATE v2.properties SET bank_qr_url = $2, updated_at = now() WHERE id = $1::uuid`, [input.propertyId, url]);
+      });
+      return { ok: true, bankQrUrl: url };
+    } catch (err) {
+      req.log.error({ err, propertyId: input.propertyId }, "[brand] bank QR upload failed");
+      return reply.code(500).send({ ok: false, error: "Bank QR upload failed" });
+    }
+  });
+
+  app.post("/v1/brand/bank-qr/remove", async (req, reply) => {
+    if (!requireDb().ok) return reply.code(503).send({ ok: false, error: "DATABASE_REQUIRED" });
+    const parsed = z.object({ propertyId: z.string().uuid() }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: "propertyId required" });
+    const claims = staffClaims(req, reply, parsed.data.propertyId);
+    if (!claims) return reply;
+    try {
+      await withSqlTransaction(async (tx) => {
+        await tx(`SELECT id FROM v2.properties WHERE id = $1::uuid FOR UPDATE`, [parsed.data.propertyId]);
+        await tx(`DELETE FROM v2.property_bank_qrs WHERE property_id = $1::uuid`, [parsed.data.propertyId]);
+        await tx(
+          `UPDATE v2.properties SET bank_qr_url = NULL, updated_at = now()
+            WHERE id = $1::uuid AND bank_qr_url LIKE '/v1/brand/bank-qr/%'`,
+          [parsed.data.propertyId],
+        );
+      });
+      return { ok: true };
+    } catch (err) {
+      req.log.error({ err, propertyId: parsed.data.propertyId }, "[brand] bank QR remove failed");
+      return reply.code(500).send({ ok: false, error: "Bank QR could not be removed" });
+    }
+  });
+
+  app.get<{ Params: { propertyId: string } }>("/v1/brand/bank-qr/:propertyId", async (req, reply) => {
+    if (!requireDb().ok) return reply.code(503).send({ ok: false, error: "DATABASE_REQUIRED" });
+    const id = z.string().uuid().safeParse(req.params.propertyId);
+    if (!id.success) return reply.code(400).send({ ok: false, error: "Valid property id required" });
+    try {
+      const rows = await queryParams<{ mime: string; content: Buffer }>(
+        `SELECT mime, content FROM v2.property_bank_qrs WHERE property_id = $1::uuid`,
+        [id.data],
+      );
+      if (!rows[0]) return reply.code(404).send({ ok: false, error: "No bank QR" });
+      reply.header("Cache-Control", "public, max-age=86400");
+      reply.header("Content-Disposition", "inline");
+      return reply.type(rows[0].mime).send(Buffer.from(rows[0].content));
+    } catch (err) {
+      req.log.error({ err }, "[brand] bank QR read failed");
+      return reply.code(500).send({ ok: false, error: "Bank QR could not load" });
     }
   });
 }

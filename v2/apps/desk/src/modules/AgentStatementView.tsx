@@ -1,6 +1,9 @@
 import { amountInWordsNu } from "../lib/amount-in-words";
 import type { AgentStatementDoc } from "../lib/b2b-portfolio";
 import { formatNu } from "../lib/front-office-store";
+import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
+import { stayPaperDocNo } from "../lib/paper-numbers";
+import { HotelBillLetterhead } from "./HotelStayBillSheet";
 import { PaidUnpaidBar } from "./PaidUnpaidBar";
 
 function moneyPlain(n: number) {
@@ -41,16 +44,20 @@ export function AgentStatementView({
   const periodLabel = `${shortDate(doc.from)} – ${shortDate(doc.to)}`;
   const postedLines = doc.lines.filter((l) => l.kind !== "proforma");
   const proformaLines = doc.lines.filter((l) => l.kind === "proforma");
-  const postedPayable = doc.totalDue > 0 ? doc.totalDue : doc.totalAmount;
+  const onAccount = doc.onAccount ?? 0;
+  const postedPayable = doc.netDue ?? doc.totalDue;
+  const creditBalance = doc.creditBalance ?? 0;
   const proformaDue = doc.proformaDue ?? 0;
-  const expectedDue = doc.expectedDue ?? doc.totalDue;
+  const expectedDue = doc.expectedDue ?? postedPayable;
   const wordsIsExpected = postedLines.length === 0 && proformaLines.length > 0;
   const wordsAmount = wordsIsExpected ? expectedDue : postedPayable;
   const renderRow = (line: AgentStatementDoc["lines"][number], i: number) => (
     <tr key={line.id} className="border-b border-[#e5e7eb] align-top">
       <td className="py-2 pr-2 tabular-nums">{i + 1}</td>
       <td className="py-2 pr-2 whitespace-nowrap tabular-nums">{shortDate(line.invDate)}</td>
-      <td className="py-2 pr-2 font-mono font-semibold">{line.folioNo}</td>
+      <td className="py-2 pr-2 font-mono font-semibold">
+        {stayPaperDocNo({ storedDocNo: line.folioNo, issueDateIso: line.invDate })}
+      </td>
       <td className="py-2 pr-2">{line.guestRef}</td>
       <td className="py-2 pr-2">{line.roomPlan}</td>
       <td className="py-2 pr-2 whitespace-nowrap">{line.stayDates}</td>
@@ -66,23 +73,14 @@ export function AgentStatementView({
       }`}
     >
       <div className="border border-[#e5e7eb] p-6 sm:p-8">
-        <header className="border-b border-[#e5e7eb] pb-4 text-center">
-          <h1 className="m-0 text-xl font-bold tracking-tight sm:text-2xl">
-            {letterhead.hotelName}
-          </h1>
-          <p className="m-0 mt-1 text-[11px] text-[#4b5563]">
-            {letterhead.dzongkhag}
-            {letterhead.phone ? ` · ${letterhead.phone}` : ""}
-            {letterhead.email ? ` · ${letterhead.email}` : ""}
-          </p>
-          {letterhead.tpn ? (
-            <p className="m-0 mt-0.5 text-[11px] font-semibold text-[#374151]">
-              TPN No: {letterhead.tpn}
-            </p>
-          ) : null}
-          <h2 className="m-0 mt-4 text-sm font-bold uppercase tracking-[0.14em]">
+        <HotelBillLetterhead letterhead={hotelLetterheadFromStore()} />
+        <header className="mt-4 border-b border-[#e5e7eb] pb-4 text-center">
+          <h2 className="m-0 text-sm font-bold uppercase tracking-[0.14em]">
             Statement of Account
           </h2>
+          <p className="m-0 mt-1 font-mono text-[12px] font-semibold">
+            {stayPaperDocNo({ storedDocNo: doc.agentCode, issueDateIso: doc.statementDate })}
+          </p>
         </header>
 
         <div className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
@@ -115,7 +113,7 @@ export function AgentStatementView({
         </div>
 
         <div className="mt-4 no-print">
-          <PaidUnpaidBar paid={doc.totalPaid} unpaid={doc.totalDue} />
+          <PaidUnpaidBar paid={doc.totalPaid + Math.min(onAccount, doc.totalDue)} unpaid={postedPayable} />
         </div>
 
         <div className="mt-4 overflow-x-auto">
@@ -136,7 +134,9 @@ export function AgentStatementView({
               {doc.lines.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-[#6b7280]">
-                    No invoices in this period for this operator.
+                    {onAccount > 0.005
+                      ? "No invoices in this period. Credit on account is shown below."
+                      : "No invoices in this period for this operator."}
                   </td>
                 </tr>
               ) : (
@@ -160,13 +160,29 @@ export function AgentStatementView({
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-[#111]">
-                <td colSpan={7} className="py-3 text-right text-xs font-bold uppercase">
-                  {proformaLines.length > 0
-                    ? "Invoiced amount payable (Nu.)"
-                    : "Total net amount payable (Nu.)"}
+                <td colSpan={7} className="py-2 text-right text-xs font-bold uppercase">
+                  {proformaLines.length > 0 ? "Invoiced outstanding (Nu.)" : "Outstanding on bills (Nu.)"}
                 </td>
-                <td className="py-3 text-right font-mono text-sm font-bold tabular-nums">
-                  {moneyPlain(postedPayable)}
+                <td className="py-2 text-right font-mono text-sm font-bold tabular-nums">
+                  {moneyPlain(doc.totalDue)}
+                </td>
+              </tr>
+              {onAccount > 0.005 ? (
+                <tr>
+                  <td colSpan={7} className="py-1 text-right text-[10px] font-semibold uppercase text-[#4b5563]">
+                    Less: on account (Nu.)
+                  </td>
+                  <td className="py-1 text-right font-mono text-xs font-semibold tabular-nums">
+                    {moneyPlain(onAccount)}
+                  </td>
+                </tr>
+              ) : null}
+              <tr className="border-t border-[#9ca3af]">
+                <td colSpan={7} className="py-2 text-right text-xs font-bold uppercase">
+                  {creditBalance > 0.005 ? "Credit balance (Nu.)" : "Total net amount payable (Nu.)"}
+                </td>
+                <td className="py-2 text-right font-mono text-sm font-bold tabular-nums">
+                  {moneyPlain(creditBalance > 0.005 ? creditBalance : postedPayable)}
                 </td>
               </tr>
               {proformaLines.length > 0 ? (
@@ -195,13 +211,20 @@ export function AgentStatementView({
 
         <p className="mt-3 text-[11px] leading-relaxed text-[#374151]">
           <strong>
-            {wordsIsExpected ? "Expected due (in words):" : "Total amount payable (in words):"}
+            {wordsIsExpected
+              ? "Expected due (in words):"
+              : creditBalance > 0.005
+                ? "Credit balance (in words):"
+                : "Total amount payable (in words):"}
           </strong>{" "}
-          {amountInWordsNu(wordsAmount)}.
+          {amountInWordsNu(creditBalance > 0.005 && !wordsIsExpected ? creditBalance : wordsAmount)}.
         </p>
         <p className="m-0 text-[10px] text-[#6b7280]">
-          Collected {formatNu(doc.totalPaid)} · Outstanding {formatNu(doc.totalDue)} ·
-          Gross billed {formatNu(doc.totalAmount)}
+          Collected {formatNu(doc.totalPaid)} · Outstanding {formatNu(doc.totalDue)}
+          {onAccount > 0.005 ? ` · On account ${formatNu(onAccount)}` : ""}
+          {` · Net payable ${formatNu(postedPayable)}`}
+          {creditBalance > 0.005 ? ` · Credit ${formatNu(creditBalance)}` : ""}
+          {` · Gross billed ${formatNu(doc.totalAmount)}`}
           {proformaLines.length > 0
             ? ` · Pro-forma ${formatNu(doc.proformaAmount ?? 0)} (advance ${formatNu(doc.proformaPaid ?? 0)})`
             : ""}
@@ -219,6 +242,9 @@ export function AgentStatementView({
               <li>Amounts follow the property tax and billing policy in force.</li>
             )}
             <li>Please settle outstanding dues as per MoU credit terms.</li>
+            {onAccount > 0.005 ? (
+              <li>On account is money already received and not yet applied to a bill. It reduces the net amount payable.</li>
+            ) : null}
             {proformaLines.length > 0 ? (
               <li>
                 Pro-forma rows are booked stays not yet charged; they carry the booking

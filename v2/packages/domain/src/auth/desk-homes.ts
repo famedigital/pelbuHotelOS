@@ -141,13 +141,13 @@ export function simpleRailItems(deskRole: string | null | undefined): readonly s
   if (role === "hk" || role === "housekeeping" || role === "hk_supervisor")
     return ["housekeeping", "laundry"];
   if (role === "storekeeper" || role === "stores")
-    return ["purchases", "stock", "stock-add", "new-spirit", "bar-stock"];
+    return ["purchases", "stock", "stock-add", "new-spirit", "bar-stock", "sales"];
   if (role === "sales" || role === "reservations" || role === "reservation")
     return ["reservations", "groups", "rates", "agents"];
   if (role === "accountant" || role === "finance")
-    return ["finance", "bank-recon", "reports", "agents", "compliance"];
-  if (role === "owner") return ["owner", "finance", "reports", "bar-stock", "hr"];
-  if (role === "gm") return ["desk", "stayview", "finance", "reports", "bar-stock", "hr"];
+    return ["finance", "bank-recon", "reports", "agents", "compliance", "sales", "purchases"];
+  if (role === "owner") return ["owner", "finance", "reports", "bar-stock", "hr", "sales", "purchases"];
+  if (role === "gm") return ["desk", "stayview", "finance", "reports", "bar-stock", "hr", "sales", "purchases"];
   if (role === "admin" || role === "property_admin") return ["*"];
   if (role === "fo_manager")
     return ["desk", "stayview", "guests", "reservations", "night-audit", "print"];

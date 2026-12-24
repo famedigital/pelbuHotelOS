@@ -6,7 +6,10 @@ import { Badge, Button, GlassPanel, KpiCard,
   StatusLegend,
 } from "@hos-v2/ui";
 import { formatNu, ymd } from "../lib/front-office-store";
-import { useExtrasStore } from "../lib/extras-store";
+import { useExtrasStore, type EventBooking } from "../lib/extras-store";
+import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
+import { formatPaperDocNo } from "../lib/paper-numbers";
+import { HotelStayBillSheet } from "./HotelStayBillSheet";
 
 export function EventsPage() {
   const reduce = useReducedMotion();
@@ -19,6 +22,7 @@ export function EventsPage() {
   const [date, setDate] = useState(ymd(new Date()));
   const [pax, setPax] = useState(25);
   const [pkg, setPkg] = useState("Morning tea + Conference lunch + AV");
+  const [printEvent, setPrintEvent] = useState<EventBooking | null>(null);
 
   const net = pax * (pkg.includes("AV") ? 1700 : 1200);
 
@@ -96,6 +100,7 @@ export function EventsPage() {
                   <td className="px-2 py-2 text-right font-mono">{formatNu(e.netAmount)}</td>
                   <td className="px-2 py-2"><Badge tone={e.status === "invoiced" ? "success" : "default"}>{e.status}</Badge></td>
                   <td className="px-2 py-2">
+                    <div className="flex flex-wrap gap-1">
                     {e.status !== "invoiced" ? (
                       <Button size="sm" variant="secondary" onClick={() => {
                         start(() => {
@@ -105,6 +110,10 @@ export function EventsPage() {
                         });
                       }}>Invoice</Button>
                     ) : null}
+                    <Button size="sm" variant="secondary" onClick={() => setPrintEvent(e)}>
+                      Print bill
+                    </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -112,6 +121,48 @@ export function EventsPage() {
           </table>
         </GlassPanel>
       </div>
+      {printEvent ? (
+        <div className="fixed inset-0 z-[200] overflow-auto bg-[rgba(15,23,42,0.55)] p-4">
+          <div className="mx-auto mb-3 flex max-w-[210mm] justify-end gap-2 print:hidden">
+            <Button size="sm" onClick={() => window.print()}>Print</Button>
+            <Button size="sm" variant="secondary" onClick={() => setPrintEvent(null)}>Close</Button>
+          </div>
+          <HotelStayBillSheet
+            letterhead={hotelLetterheadFromStore()}
+            title="CONFERENCE BILL"
+            paperNo={formatPaperDocNo({
+              dept: "CF",
+              storedDocNo: printEvent.id,
+              year: Number(printEvent.date.slice(0, 4)) || undefined,
+            })}
+            issueDateIso={printEvent.date}
+            billToName={printEvent.title}
+            guestDetails={`${printEvent.hall} hall · ${printEvent.pax} pax`}
+            sections={[
+              {
+                id: "conference",
+                title: "Conference",
+                dept: "CF",
+                items: [
+                  {
+                    name: printEvent.package,
+                    qty: printEvent.pax,
+                    rate: printEvent.pax > 0 ? printEvent.netAmount / printEvent.pax : printEvent.netAmount,
+                    amount: printEvent.netAmount,
+                  },
+                ],
+              },
+            ]}
+            net={printEvent.netAmount}
+            sc={0}
+            gst={0}
+            total={printEvent.netAmount}
+            scPct={0}
+            gstPct={0}
+            preparedBy="Front desk"
+          />
+        </div>
+      ) : null}
     </div>
     </ModuleFrame>
   );

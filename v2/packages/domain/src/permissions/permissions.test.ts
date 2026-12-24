@@ -27,6 +27,13 @@ test("FO PIN 1111 (fo / fo_agent) can open POS shift", () => {
   assert.equal(roleAllows("front_desk", permission("pos", "write")), true);
 });
 
+test("cashier PIN can ring and reprint POS, not purchases", () => {
+  assert.equal(normalizeActorRole("cashier"), "cashier");
+  assert.equal(roleAllows("cashier", permission("pos", "write")), true);
+  assert.equal(roleAllows("cashier", permission("pos", "view")), true);
+  assert.equal(roleAllows("cashier", permission("purchases", "write")), false);
+});
+
 test("reservations PIN can FOC (stayview + finance write)", () => {
   assert.equal(normalizeActorRole("reservations"), "reservations");
   assert.equal(normalizeActorRole("reservation"), "reservations");

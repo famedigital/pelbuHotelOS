@@ -168,9 +168,10 @@ async function brandCall(path: string, body: Record<string, unknown>): Promise<{
       ok: boolean;
       error?: string;
       logoUrl?: string;
+      bankQrUrl?: string;
     };
     if (!res.ok || !json.ok) return { ok: false, error: json.error ?? `Request failed (${res.status})` };
-    return { ok: true, logoUrl: json.logoUrl };
+    return { ok: true, logoUrl: json.logoUrl ?? json.bankQrUrl };
   } catch (err) {
     console.error("[brand] logo request failed", { path, err });
     return { ok: false, error: "No connection — logo not saved" };
@@ -204,6 +205,36 @@ export async function removePropertyLogo(): Promise<{ ok: true } | { ok: false; 
   const propertyId = sessionPropertyId();
   if (!propertyId) return { ok: false, error: "No active hotel" };
   const res = await brandCall("/v1/brand/logo/remove", { propertyId });
+  return res.ok ? { ok: true } : res;
+}
+
+export async function uploadPropertyBankQr(file: File): Promise<{ ok: true; bankQrUrl: string } | { ok: false; error: string }> {
+  const propertyId = sessionPropertyId();
+  if (!propertyId) return { ok: false, error: "No active hotel" };
+  if (!LOGO_TYPES.includes(file.type as LogoMime)) return { ok: false, error: "Use a PNG, JPEG or WebP image" };
+  if (file.size > 1024 * 1024) return { ok: false, error: "QR must be under 1 MB" };
+  let dataBase64: string;
+  try {
+    dataBase64 = await readAsDataUrl(file);
+  } catch (err) {
+    console.error("[brand] read bank QR failed", err);
+    return { ok: false, error: "Could not read the file" };
+  }
+  const res = await brandCall("/v1/brand/bank-qr", {
+    propertyId,
+    mime: file.type,
+    dataBase64,
+    idempotencyKey: newIdempotencyKey(),
+  });
+  if (!res.ok) return res;
+  if (!res.logoUrl) return { ok: false, error: "Server did not return the QR link" };
+  return { ok: true, bankQrUrl: res.logoUrl };
+}
+
+export async function removePropertyBankQr(): Promise<{ ok: true } | { ok: false; error: string }> {
+  const propertyId = sessionPropertyId();
+  if (!propertyId) return { ok: false, error: "No active hotel" };
+  const res = await brandCall("/v1/brand/bank-qr/remove", { propertyId });
   return res.ok ? { ok: true } : res;
 }
 

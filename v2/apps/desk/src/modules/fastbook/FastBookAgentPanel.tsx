@@ -9,7 +9,11 @@ import { toast } from "sonner";
 import { AGENT_MARKETS, type AgentMarket } from "@hos-v2/domain";
 import { Button } from "@hos-v2/ui";
 import { newIdempotencyKey } from "../../lib/api";
-import { useCommercialStore } from "../../lib/commercial-store";
+import {
+  rateCardCloneLabel,
+  rateCardCloneSources,
+  useCommercialStore,
+} from "../../lib/commercial-store";
 import { hydratePartnersRemote } from "../../lib/partners-remote";
 import { agentCardCode } from "../../lib/agent-picker";
 import {
@@ -406,6 +410,9 @@ function RateStep({
   const rateCards = useCommercialStore((s) => s.rateCards);
   const agentLinks = useCommercialStore((s) => s.agentLinks);
   const activeCards = useMemo(() => rateCards.filter((c) => c.active), [rateCards]);
+  const cloneSources = useMemo(() => rateCardCloneSources(rateCards), [rateCards]);
+  const cloneOn = cloneSources.filter((c) => c.active);
+  const cloneOff = cloneSources.filter((c) => !c.active);
   const publicId = activeCards.find((c) => c.kind === "public")?.id ?? activeCards[0]?.id ?? "";
   const linkedId = agentLinks[agentId] ?? null;
   const [choice, setChoice] = useState<string>(linkedId ?? publicId);
@@ -500,11 +507,22 @@ function RateStep({
             className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1 text-[12px]"
             aria-label="Copy prices from"
           >
-            {activeCards.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code}
-              </option>
-            ))}
+            <optgroup label="On">
+              {cloneOn.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {rateCardCloneLabel(c, { codeOnly: true })}
+                </option>
+              ))}
+            </optgroup>
+            {cloneOff.length > 0 ? (
+              <optgroup label="Off">
+                {cloneOff.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {rateCardCloneLabel(c, { codeOnly: true })}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
           </select>
         </label>
       </div>

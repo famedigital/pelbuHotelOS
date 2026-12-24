@@ -46,6 +46,7 @@ export async function savePropertySettings(): Promise<Result> {
     checkOutTime: s.checkOutTime,
     profile: {
       tpn: s.tpn.trim(),
+      gstTpn: s.gstTpn.trim(),
       tradeLicense: s.tradeLicense.trim(),
       dzongkhag: s.dzongkhag,
       address: s.address.trim(),
@@ -55,6 +56,7 @@ export async function savePropertySettings(): Promise<Result> {
       invoiceFooter: s.invoiceFooter.trim(),
       bankName: s.bankName.trim(),
       bankAccount: s.bnbAccountNo.trim(),
+      bankQrUrl: s.bankQrUrl.trim(),
       mbobAccount: s.mbobAccount.trim(),
       dotStars: s.dotStars >= 1 && s.dotStars <= 5 ? Math.round(s.dotStars) : null,
     },
@@ -100,6 +102,47 @@ export async function addRoomTypeRemote(input: {
   return rehydrateInventory();
 }
 
+function normalizeCategoryCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_").slice(0, 32);
+}
+
+/** Rename a category, change its code, or set max occupancy. Rooms stay on the same category id. */
+export async function updateRoomTypeRemote(input: {
+  roomTypeId: string;
+  code: string;
+  name: string;
+  baseOccupancy: number;
+}): Promise<Result> {
+  const propertyId = requireProperty();
+  if (!propertyId) return { ok: false, error: "No active property selected" };
+  const current = useSettingsStore.getState().categories.find((c) => c.id === input.roomTypeId);
+  const typedCode = input.code.trim();
+  const code =
+    current && current.code.toLowerCase() === typedCode.toLowerCase()
+      ? current.code
+      : normalizeCategoryCode(input.code);
+  const name = input.name.trim();
+  const baseOccupancy = Math.round(input.baseOccupancy);
+  if (!code || !name) return { ok: false, error: "Code and name are required" };
+  if (!Number.isFinite(baseOccupancy) || baseOccupancy < 1 || baseOccupancy > 20) {
+    return { ok: false, error: "Max occupancy must be 1–20" };
+  }
+  const clash = useSettingsStore
+    .getState()
+    .categories.some((c) => c.code.toLowerCase() === code.toLowerCase() && c.id !== input.roomTypeId);
+  if (clash) return { ok: false, error: `Category code ${code} already exists` };
+  const res = await runCommandRaw<{ id: string }>("settings.updateRoomType", {
+    propertyId,
+    roomTypeId: input.roomTypeId,
+    code,
+    name,
+    baseOccupancy,
+    idempotencyKey: newIdempotencyKey(),
+  });
+  if (!res.ok) return res;
+  return rehydrateInventory();
+}
+
 export async function addRoomRemote(input: {
   number: string;
   floorLabel: string;
@@ -124,11 +167,12 @@ export async function addRoomRemote(input: {
   return rehydrateInventory();
 }
 
-/** Rename a room or move it to another floor; bookings keep their link to the room. */
+/** Rename a room, move it, or change its category; bookings keep their link to the room. */
 export async function updateRoomRemote(input: {
   roomId: string;
   number: string;
   floorLabel: string;
+  roomTypeId?: string;
 }): Promise<Result> {
   const propertyId = requireProperty();
   if (!propertyId) return { ok: false, error: "No active property selected" };
@@ -140,14 +184,18 @@ export async function updateRoomRemote(input: {
   if (useSettingsStore.getState().rooms.some((r) => r.number === number && r.id !== input.roomId)) {
     return { ok: false, error: `Room ${number} already exists` };
   }
+  if (input.roomTypeId && !useSettingsStore.getState().categories.some((c) => c.id === input.roomTypeId)) {
+    return { ok: false, error: "Pick a room category" };
+  }
   const floor = input.floorLabel.trim();
-  const res = await runCommandRaw<{ id: string; number: string; floor: string | null }>(
+  const res = await runCommandRaw<{ id: string; number: string; floor: string | null; roomTypeId: string }>(
     "settings.updateRoom",
     {
       propertyId,
       roomId: input.roomId,
       number,
       floor: floor && floor !== "—" ? floor : null,
+      roomTypeId: input.roomTypeId,
       idempotencyKey: newIdempotencyKey(),
     },
   );

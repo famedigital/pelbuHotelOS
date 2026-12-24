@@ -17,6 +17,8 @@ export type StayFnbItem = {
   netUnit: number;
   lineNet: number;
   voided: boolean;
+  station: string | null;
+  category: string | null;
 };
 
 export type StayFnbOrder = {
@@ -53,6 +55,8 @@ type LineRow = {
   net_unit: string;
   line_net: string | null;
   voided: boolean;
+  station: string | null;
+  category: string | null;
 };
 
 const inputSchema = z
@@ -90,10 +94,12 @@ async function ordersFromDb(propertyId: string, bookingId: string, folioIds: str
   );
   if (orders.length === 0) return [];
   const lines = await queryParams<LineRow>(
-    `SELECT order_id::text, item_name, qty::text, net_unit::text, line_net::text, voided
-     FROM v2.pos_order_lines
-     WHERE property_id = $1::uuid AND order_id = ANY($2::uuid[])
-     ORDER BY created_at`,
+    `SELECT l.order_id::text, l.item_name, l.qty::text, l.net_unit::text, l.line_net::text, l.voided,
+            l.station, m.category
+     FROM v2.pos_order_lines l
+     LEFT JOIN v2.menu_items m ON m.id = l.menu_item_id AND m.property_id = l.property_id
+     WHERE l.property_id = $1::uuid AND l.order_id = ANY($2::uuid[])
+     ORDER BY l.created_at`,
     [propertyId, orders.map((o) => o.id)],
   );
   const byOrder = new Map<string, StayFnbItem[]>();
@@ -107,6 +113,8 @@ async function ordersFromDb(propertyId: string, bookingId: string, folioIds: str
       netUnit,
       lineNet: l.line_net != null ? Number(l.line_net) : qty * netUnit,
       voided: l.voided,
+      station: l.station,
+      category: l.category,
     });
     byOrder.set(l.order_id, list);
   }
@@ -145,6 +153,8 @@ function ordersFromMemory(propertyId: string, bookingId: string): StayFnbOrder[]
         netUnit: l.netUnit,
         lineNet: l.netUnit * l.qty,
         voided: l.voided,
+        station: l.station ?? null,
+        category: null,
       })),
     }));
 }

@@ -9,6 +9,7 @@ import type { Stay } from "./front-office-store";
 import { folioBalance, folioTotals, nightsBetween } from "./front-office-store";
 import type { AllotmentBlock } from "./ecosystem-store";
 import type { MouLink, MouStatus } from "./mou-store";
+import { applyStatementOnAccount } from "./agent-statement-money";
 import { agentMasterMoney, stayMatchesAgent } from "./intelligence/agent-intelligence";
 
 export type ConnectedHotelRow = {
@@ -337,6 +338,12 @@ export type AgentStatementDoc = {
   totalAmount: number;
   totalPaid: number;
   totalDue: number;
+  /** Unapplied receipts held on account with the hotel. */
+  onAccount: number;
+  /** Posted due after on-account credit. */
+  netDue: number;
+  /** On-account left after covering posted due. */
+  creditBalance: number;
   proformaAmount?: number;
   proformaPaid?: number;
   proformaDue?: number;
@@ -412,6 +419,7 @@ export function buildAgentStatement(input: {
   const totalAmount = lines.reduce((n, l) => n + l.amount, 0);
   const totalPaid = lines.reduce((n, l) => n + l.paid, 0);
   const totalDue = lines.reduce((n, l) => n + l.balance, 0);
+  const credit = applyStatementOnAccount(totalDue, agent.onAccount);
 
   return {
     agentId: agent.id,
@@ -425,5 +433,8 @@ export function buildAgentStatement(input: {
     totalAmount,
     totalPaid,
     totalDue,
+    onAccount: credit.onAccount,
+    netDue: credit.netDue,
+    creditBalance: credit.creditBalance,
   };
 }

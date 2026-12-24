@@ -33,6 +33,7 @@ export const SIDEBAR_GROUPS = [
     tone: "brass" as const,
     items: [
       "pos",
+      "sales",
       "menu",
       "tables",
       "standees",

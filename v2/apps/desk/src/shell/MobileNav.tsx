@@ -28,6 +28,7 @@ const TITLE: Record<string, string> = {
   laundry: "Laundry",
   floormap: "Floor Map",
   pos: "POS",
+  sales: "Sales",
   menu: "Menu",
   tables: "Tables",
   standees: "Standees",

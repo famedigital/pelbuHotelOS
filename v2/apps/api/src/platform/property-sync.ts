@@ -10,6 +10,7 @@ import { store, type RoomRow, type RoomTypeRow } from "./memory-store.js";
 
 /** Same-origin path of a logo uploaded through POST /v1/brand/logo. */
 export const UPLOADED_LOGO_PATH = /^\/v1\/brand\/logo\/[0-9a-f-]{36}(\?v=[0-9a-f]{8})?$/;
+export const UPLOADED_BANK_QR_PATH = /^\/v1\/brand\/bank-qr\/[0-9a-f-]{36}(\?v=[0-9a-f]{8})?$/;
 
 export const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
 
@@ -18,6 +19,7 @@ const optText = (max: number) => z.string().trim().max(max);
 export const propertyProfilePatchSchema = z
   .object({
     tpn: optText(32),
+    gstTpn: optText(32),
     tradeLicense: optText(64),
     dzongkhag: optText(64),
     address: optText(300),
@@ -31,6 +33,11 @@ export const propertyProfilePatchSchema = z
     invoiceFooter: optText(500),
     bankName: optText(120),
     bankAccount: optText(64),
+    bankQrUrl: z.union([
+      z.literal(""),
+      z.string().trim().url().max(500),
+      z.string().regex(UPLOADED_BANK_QR_PATH, "Bank QR must be an https:// link or an uploaded QR"),
+    ]),
     mbobAccount: optText(64),
     dotStars: z.number().int().min(1).max(5).nullable(),
   })
@@ -40,6 +47,7 @@ export type PropertyProfilePatch = z.infer<typeof propertyProfilePatchSchema>;
 
 const PROFILE_COLUMNS: Record<keyof PropertyProfilePatch, string> = {
   tpn: "tpn",
+  gstTpn: "gst_tpn",
   tradeLicense: "trade_license",
   dzongkhag: "dzongkhag",
   address: "address",
@@ -49,6 +57,7 @@ const PROFILE_COLUMNS: Record<keyof PropertyProfilePatch, string> = {
   invoiceFooter: "invoice_footer",
   bankName: "bank_name",
   bankAccount: "bank_account",
+  bankQrUrl: "bank_qr_url",
   mbobAccount: "mbob_account",
   dotStars: "dot_stars",
 };
@@ -77,6 +86,7 @@ export async function updatePropertyProfile(
 
 export type PropertyProfile = {
   tpn: string;
+  gstTpn: string;
   tradeLicense: string;
   dzongkhag: string;
   address: string;
@@ -86,6 +96,8 @@ export type PropertyProfile = {
   invoiceFooter: string;
   bankName: string;
   bankAccount: string;
+  bankQrUrl: string;
+  invoiceDesign: unknown;
   mbobAccount: string;
   dotStars: number | null;
   checkInTime: string;
@@ -101,6 +113,7 @@ type PropertyDbRow = {
   gst_enabled: boolean;
   current_business_date: string;
   tpn: string | null;
+  gst_tpn: string | null;
   trade_license: string | null;
   dzongkhag: string | null;
   address: string | null;
@@ -110,6 +123,8 @@ type PropertyDbRow = {
   invoice_footer: string | null;
   bank_name: string | null;
   bank_account: string | null;
+  bank_qr_url: string | null;
+  invoice_design: unknown;
   mbob_account: string | null;
   dot_stars: number | null;
   check_in_time: string | null;
@@ -119,6 +134,7 @@ type PropertyDbRow = {
 function profileFromRow(r: PropertyDbRow): PropertyProfile {
   return {
     tpn: r.tpn ?? "",
+    gstTpn: r.gst_tpn ?? "",
     tradeLicense: r.trade_license ?? "",
     dzongkhag: r.dzongkhag ?? "",
     address: r.address ?? "",
@@ -128,6 +144,8 @@ function profileFromRow(r: PropertyDbRow): PropertyProfile {
     invoiceFooter: r.invoice_footer ?? "",
     bankName: r.bank_name ?? "",
     bankAccount: r.bank_account ?? "",
+    bankQrUrl: r.bank_qr_url ?? "",
+    invoiceDesign: r.invoice_design ?? null,
     mbobAccount: r.mbob_account ?? "",
     dotStars: r.dot_stars ?? null,
     checkInTime: r.check_in_time ?? "14:00",
@@ -151,15 +169,32 @@ export type PropertySyncResult = {
  */
 export async function syncPropertyFromDb(propertyId: string): Promise<PropertySyncResult | null> {
   if (!getDb()) return null;
+  const loadProps = async (): Promise<PropertyDbRow[]> => {
+    try {
+      return await queryParams<PropertyDbRow>(
+        `SELECT id::text, slug, name, sc_rate::text, gst_rate::text, gst_enabled,
+                current_business_date::text,
+                tpn, gst_tpn, trade_license, dzongkhag, address, phone, email, logo_url, invoice_footer,
+                bank_name, bank_account, bank_qr_url, invoice_design, mbob_account, dot_stars, check_in_time, check_out_time
+           FROM v2.properties WHERE id = $1::uuid`,
+        [propertyId],
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/gst_tpn|bank_qr_url|invoice_design/i.test(msg)) throw err;
+      const fallback = await queryParams<Omit<PropertyDbRow, "gst_tpn" | "bank_qr_url" | "invoice_design">>(
+        `SELECT id::text, slug, name, sc_rate::text, gst_rate::text, gst_enabled,
+                current_business_date::text,
+                tpn, trade_license, dzongkhag, address, phone, email, logo_url, invoice_footer,
+                bank_name, bank_account, mbob_account, dot_stars, check_in_time, check_out_time
+           FROM v2.properties WHERE id = $1::uuid`,
+        [propertyId],
+      );
+      return fallback.map((row) => ({ ...row, gst_tpn: null, bank_qr_url: null, invoice_design: null }));
+    }
+  };
   const [props, types, rooms] = await Promise.all([
-    queryParams<PropertyDbRow>(
-      `SELECT id::text, slug, name, sc_rate::text, gst_rate::text, gst_enabled,
-              current_business_date::text,
-              tpn, trade_license, dzongkhag, address, phone, email, logo_url, invoice_footer,
-              bank_name, bank_account, mbob_account, dot_stars, check_in_time, check_out_time
-         FROM v2.properties WHERE id = $1::uuid`,
-      [propertyId],
-    ),
+    loadProps(),
     queryParams<{ id: string; code: string; name: string; base_occupancy: number }>(
       `SELECT id::text, code, name, base_occupancy
          FROM v2.room_types WHERE property_id = $1::uuid ORDER BY code`,

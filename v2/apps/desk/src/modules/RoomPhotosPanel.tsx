@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, Loader2, Star, Trash2 } from "lucide-react";
+import { Camera, ImagePlus, Loader2, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, GlassPanel } from "@hos-v2/ui";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@hos-v2/domain";
 import { useSettingsStore } from "../lib/settings-store";
 import { roomPhotoUrl, useRoomPhotoStore, type RoomPhoto } from "../lib/room-photo-store";
+import { RoomPhotoCamera } from "./RoomPhotoCamera";
 
 type Progress = { category: RoomPhotoCategory; done: number; total: number } | null;
 
@@ -29,6 +30,7 @@ export function RoomPhotosPanel({ canEdit }: { canEdit: boolean }) {
   const [progress, setProgress] = useState<Progress>(null);
   const [busyId, setBusyId] = useState("");
   const [confirmId, setConfirmId] = useState("");
+  const [cameraCat, setCameraCat] = useState<RoomPhotoCategory | "">("");
 
   useEffect(() => {
     void hydrate().then((res) => {
@@ -102,7 +104,7 @@ export function RoomPhotosPanel({ canEdit }: { canEdit: boolean }) {
   const selected = categories.find((c) => c.id === typeId);
 
   return (
-    <GlassPanel className="flex flex-col gap-3 p-4">
+    <GlassPanel className="relative flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <strong className="text-sm">Room photos</strong>
         <span className="text-[11px] text-[var(--hos-muted)]">
@@ -149,15 +151,16 @@ export function RoomPhotosPanel({ canEdit }: { canEdit: boolean }) {
                 <div key={i} className="aspect-[4/3] animate-pulse rounded-lg bg-[var(--hos-cell)]" />
               ))}
             </div>
-          ) : status === "error" ? (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hos-ruby,#ef4444)] p-3 text-xs">
-              <span>Photos could not load: {loadError}</span>
-              <Button size="sm" onClick={() => void hydrate(true)}>
-                Retry
-              </Button>
-            </div>
           ) : (
             <div className="flex flex-col gap-3">
+              {status === "error" ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hos-ruby,#ef4444)] p-3 text-xs">
+                  <span>Photos could not load: {loadError}</span>
+                  <Button size="sm" onClick={() => void hydrate(true)}>
+                    Retry
+                  </Button>
+                </div>
+              ) : null}
               {ROOM_PHOTO_CATEGORIES.map((cat) => (
                 <CategoryRow
                   key={cat}
@@ -170,6 +173,7 @@ export function RoomPhotosPanel({ canEdit }: { canEdit: boolean }) {
                   busyId={busyId}
                   confirmId={confirmId}
                   onPick={(files) => void runUpload(cat, files)}
+                  onCamera={() => setCameraCat(cat)}
                   onCover={(p) => void runCover(p)}
                   onAskRemove={(id) => setConfirmId(id)}
                   onRemove={(p) => void runRemove(p)}
@@ -179,6 +183,20 @@ export function RoomPhotosPanel({ canEdit }: { canEdit: boolean }) {
           )}
         </>
       )}
+      {cameraCat ? (
+        <RoomPhotoCamera
+          categoryLabel={ROOM_PHOTO_CATEGORY_LABEL[cameraCat]}
+          remaining={
+            ROOM_PHOTO_MAX_PER_CATEGORY - typePhotos.filter((p) => p.category === cameraCat).length
+          }
+          onCancel={() => setCameraCat("")}
+          onDone={(files) => {
+            const cat = cameraCat;
+            setCameraCat("");
+            void runUpload(cat, files);
+          }}
+        />
+      ) : null}
     </GlassPanel>
   );
 }
@@ -193,6 +211,7 @@ function CategoryRow(props: {
   busyId: string;
   confirmId: string;
   onPick: (files: File[]) => void;
+  onCamera: () => void;
   onCover: (p: RoomPhoto) => void;
   onAskRemove: (id: string) => void;
   onRemove: (p: RoomPhoto) => void;
@@ -281,24 +300,35 @@ function CategoryRow(props: {
           );
         })}
         {props.canEdit && !full ? (
-          <button
-            type="button"
-            disabled={props.uploadLocked}
-            onClick={() => inputRef.current?.click()}
-            className="flex h-24 w-32 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--hos-line)] text-[11px] text-[var(--hos-muted)] hover:border-[var(--hos-primary)] hover:text-[var(--hos-primary)] disabled:cursor-wait disabled:opacity-60"
-          >
-            {props.progress ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                Uploading {props.progress.done + 1}/{props.progress.total}
-              </>
-            ) : (
-              <>
-                <ImagePlus className="h-4 w-4" aria-hidden />
-                Add {label.toLowerCase()} photos
-              </>
-            )}
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={props.uploadLocked}
+              onClick={() => inputRef.current?.click()}
+              className="flex h-24 w-32 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--hos-line)] text-[11px] text-[var(--hos-muted)] hover:border-[var(--hos-primary)] hover:text-[var(--hos-primary)] disabled:cursor-wait disabled:opacity-60"
+            >
+              {props.progress ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  Uploading {props.progress.done + 1}/{props.progress.total}
+                </>
+              ) : (
+                <>
+                  <ImagePlus className="h-4 w-4" aria-hidden />
+                  Add {label.toLowerCase()} photos
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={props.uploadLocked}
+              onClick={props.onCamera}
+              className="flex h-24 w-32 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--hos-line)] text-[11px] text-[var(--hos-muted)] hover:border-[var(--hos-primary)] hover:text-[var(--hos-primary)] disabled:cursor-wait disabled:opacity-60"
+            >
+              <Camera className="h-4 w-4" aria-hidden />
+              Camera · multiple
+            </button>
+          </>
         ) : null}
         {props.photos.length === 0 && !props.canEdit ? (
           <span className="text-[11px] text-[var(--hos-muted)]">No photos yet</span>

@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { NATIONALITIES, canonicalNationality, searchNationalities } from "./nationalities";
+import {
+  NATIONALITIES,
+  NATIONALITY_RECORDS,
+  canonicalNationality,
+  flagForNationality,
+  searchNationalities,
+  searchNationalityRecords,
+} from "./nationalities";
 
-test("empty search lists the common Bhutan-desk nationalities first", () => {
+test("empty search lists every nationality with Bhutan-desk commons first", () => {
   assert.deepEqual(searchNationalities("", 3), ["Bhutanese", "Indian", "Bangladeshi"]);
+  assert.equal(searchNationalityRecords("").length, NATIONALITY_RECORDS.length);
+  assert.ok(NATIONALITY_RECORDS.length >= 190);
 });
 
 test("prefix matches rank before word and substring matches", () => {
@@ -14,11 +23,28 @@ test("prefix matches rank before word and substring matches", () => {
   assert.ok(searchNationalities("korea").includes("Korean (South)"));
 });
 
-test("typed value snaps to the list spelling, unknown text is kept", () => {
-  assert.equal(canonicalNationality("  bhutanese "), "Bhutanese");
-  assert.equal(canonicalNationality("Klingon"), "Klingon");
+test("search matches country name and ISO code", () => {
+  assert.equal(searchNationalities("bhutan")[0], "Bhutanese");
+  assert.equal(searchNationalities("BT")[0], "Bhutanese");
+  assert.ok(searchNationalities("united states").includes("American"));
 });
 
-test("list has no duplicates", () => {
+test("typed value snaps to the list spelling, unknown text is kept", () => {
+  assert.equal(canonicalNationality("  bhutanese "), "Bhutanese");
+  assert.equal(canonicalNationality("Bhutan"), "Bhutanese");
+  assert.equal(canonicalNationality("BT"), "Bhutanese");
+  assert.equal(canonicalNationality("Klingon"), "Klingon");
+  assert.equal(canonicalNationality("International"), "International");
+});
+
+test("flags resolve from demonym, country, or ISO", () => {
+  assert.equal(flagForNationality("Bhutanese"), "🇧🇹");
+  assert.equal(flagForNationality("India"), "🇮🇳");
+  assert.equal(flagForNationality("JP"), "🇯🇵");
+  assert.equal(flagForNationality("International"), "🏳️");
+});
+
+test("list has no duplicate demonyms or ISO codes", () => {
   assert.equal(new Set(NATIONALITIES).size, NATIONALITIES.length);
+  assert.equal(new Set(NATIONALITY_RECORDS.map((r) => r.iso2)).size, NATIONALITY_RECORDS.length);
 });

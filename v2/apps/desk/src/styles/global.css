@@ -346,6 +346,23 @@
   }
 }
 
+.hos-puna-invoice {
+  font-family: "Times New Roman", Times, "Nimbus Roman", serif;
+  color: #000;
+}
+
+.hos-puna-invoice img {
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+@media print {
+  .hos-puna-invoice {
+    box-shadow: none !important;
+    min-height: 277mm !important;
+  }
+}
+
 .hos-desk-sidebar-root {
   position: fixed;
   inset: 0;

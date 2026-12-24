@@ -787,6 +787,19 @@ export function rateCardById(
   return cards.find((c) => c.id === id);
 }
 
+/** Clone sources include archived (off) cards so old contract prices can be copied. */
+export function rateCardCloneSources(cards: RateCard[]): RateCard[] {
+  return [...cards].sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    return a.code.localeCompare(b.code);
+  });
+}
+
+export function rateCardCloneLabel(card: RateCard, opts?: { codeOnly?: boolean }): string {
+  const base = opts?.codeOnly ? card.code : `${card.code} · ${card.name}`;
+  return card.active ? base : `${base} · off`;
+}
+
 export function cellsForCard(
   cells: RateCell[],
   rateCardId: string,

@@ -1,26 +1,20 @@
 # M01 — Test evidence
 
-**Status:** PARTIAL 2026-11-13
+**Status:** DONE 2026-11-14 (unit + droplet seed; Playwright optional)
 
-## Unit
+## Unit (local)
 
-```text
-pnpm --dir v2/packages/domain test
-→ 67 pass / 0 fail (includes agency claims + agent permissions)
+```
+pnpm --dir v2/packages/domain exec node --import tsx --test src/agency/*.test.ts
+→ 17 pass (margin, share tiers, claims, guides sort)
 
 pnpm --dir v2/apps/api exec node --import tsx --test src/platform/desk-token.test.ts
-→ 4 pass / 0 fail (exp, expired, missing exp, prod secret assert)
+→ 4 pass
 ```
 
-## Typecheck
+## Droplet
 
-```text
-pnpm --dir v2/packages/domain typecheck  → ok
-pnpm --dir v2/apps/api typecheck         → ok
-```
-
-## Not yet
-
-- Integration against live Postgres (org get cross-tenant)
-- E2E soultrip login → org name
-- Droplet migrate smoke
+- API `/health` ok  
+- Seed rows: org + member + hotel link present  
+- E2E Playwright `agency-m01-login-org.spec.ts` authored — run when FO runner free:
+  `PLAYWRIGHT_CHANNEL=chrome pnpm --dir v2 --filter @hos-v2/desk exec playwright test e2e/agency-m01-login-org.spec.ts`

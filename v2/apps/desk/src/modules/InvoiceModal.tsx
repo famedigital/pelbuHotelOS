@@ -12,7 +12,6 @@ import { motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { Button, FieldInput, useIsPhone } from "@hos-v2/ui";
 import { Mail, MessageCircle, Printer, X } from "lucide-react";
-import { amountInWordsNu } from "../lib/amount-in-words";
 import { billingModeAllowsTaxInvoice } from "../lib/billing-mode";
 import {
   BILLING_MODE_LABEL,
@@ -21,19 +20,25 @@ import {
   nightsBetween,
   stayBillingMode,
   useFrontOfficeStore,
-  type FolioLine,
   type FolioStream,
   type Stay,
 } from "../lib/front-office-store";
 import { useExtrasStore } from "../lib/extras-store";
 import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
-import { resolveLogoSrc } from "../lib/rate-share-remote";
 import { stayModalPortalTarget } from "../lib/stay-modal-root";
 import {
   displayHotelDocNo,
   peekNextFolioNo,
   peekNextInvoiceNo,
 } from "../lib/doc-numbers";
+import { readDeskProperty, readDeskStaff } from "../lib/desk-session";
+import { useCommercialStore } from "../lib/commercial-store";
+import { isPunatshangchuCottagesPaper } from "../lib/punatshangchu-invoice";
+import { buildStayBillSections } from "../lib/bill-sections";
+import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
+import { ledgerSerialLine, stayPaperDocNo } from "../lib/paper-numbers";
+import { useStayFnb } from "../lib/stay-logistics-remote";
+import { HotelStayBillSheet } from "./HotelStayBillSheet";
 
 type PaperKind = "tax" | "proforma" | "folio";
 type PaperSize = "a4" | "thermal";
@@ -43,31 +48,6 @@ const KIND_LABEL: Record<PaperKind, string> = {
   proforma: "Proforma",
   folio: "Folio",
 };
-
-const KIND_TITLE: Record<PaperKind, string> = {
-  tax: "INVOICE",
-  proforma: "PROFORMA",
-  folio: "FOLIO",
-};
-
-function money(n: number) {
-  return `Nu. ${n.toLocaleString("en-BT", { maximumFractionDigits: 0 })}`;
-}
-
-function moneyPlain(n: number) {
-  return n.toLocaleString("en-BT", { maximumFractionDigits: 0 });
-}
-
-function shortDate(iso: string) {
-  if (!iso) return "—";
-  const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
 
 function draftDocNo(stay: Stay, kind: PaperKind) {
   if (kind === "folio") {
@@ -80,15 +60,6 @@ function draftDocNo(stay: Stay, kind: PaperKind) {
   }
   if (stay.taxInvoiceNo) return displayHotelDocNo(stay.taxInvoiceNo);
   return `${displayHotelDocNo(peekNextInvoiceNo())} · draft`;
-}
-
-function lineDesc(line: FolioLine): string {
-  if (line.description?.trim()) return line.description.trim();
-  if (line.kind === "room") return "Room charge";
-  if (line.kind === "fb") return "F&B";
-  if (line.kind === "payment") return "Payment";
-  if (line.kind === "adjustment") return "Adjustment";
-  return line.kind;
 }
 
 export function InvoiceModal({
@@ -106,24 +77,13 @@ export function InvoiceModal({
   autoPrint?: boolean;
 }) {
   const hotelName = useSettingsStore((s) => s.hotelName);
+  const agents = useCommercialStore((s) => s.agents);
   const ensureFolioNo = useFrontOfficeStore((s) => s.ensureFolioNo);
-  const dzongkhag = useSettingsStore((s) => s.dzongkhag);
-  const tpn = useSettingsStore((s) => s.tpn);
-  const tradeLicense = useSettingsStore((s) => s.tradeLicense);
-  const hotelAddress = useSettingsStore((s) => s.address);
-  const hotelPhone = useSettingsStore((s) => s.phone);
-  const hotelEmail = useSettingsStore((s) => s.email);
-  const logoUrl = useSettingsStore((s) => s.logoUrl);
-  const invoiceFooter = useSettingsStore((s) => s.invoiceFooter);
   const missingProfile = useSettingsStore(() => missingPrintProfileFields().join(", "));
   const scRate = useSettingsStore((s) => s.scRate);
   const bstRate = useSettingsStore((s) => s.bstRate);
   const scEnabled = useSettingsStore((s) => s.scEnabled);
   const bstEnabled = useSettingsStore((s) => s.bstEnabled);
-  const mbobMerchantId = useSettingsStore((s) => s.mbobMerchantId);
-  const mbobQrNote = useSettingsStore((s) => s.mbobQrNote);
-  const bnbAccountName = useSettingsStore((s) => s.bnbAccountName);
-  const bnbAccountNo = useSettingsStore((s) => s.bnbAccountNo);
   const issueStayTaxInvoice = useExtrasStore((s) => s.issueStayTaxInvoice);
   const peekGaplessDocNo = useExtrasStore((s) => s.peekGaplessDocNo);
   const isPhone = useIsPhone();
@@ -223,12 +183,12 @@ export function InvoiceModal({
         : [],
     [activeStay, stream],
   );
+  const stayFnb = useStayFnb(activeStay?.id, activeStay?.folioLines.length ?? 0);
 
   if (!open || !activeStay || !totals) return null;
   const paper: Stay = activeStay;
 
   const chargeLines = lines.filter((l) => l.kind !== "payment");
-  const paymentLines = lines.filter((l) => l.kind === "payment");
   const agentBill =
     (stream === "master" || paper.source === "agent") &&
     Boolean(paper.agencyName?.trim());
@@ -250,26 +210,46 @@ export function InvoiceModal({
     }
     return true;
   }
-  const issueDate = shortDate(
-    paper.taxInvoiceAt ?? new Date().toISOString().slice(0, 10),
-  );
   const nights = nightsBetween(paper.checkIn, paper.checkOut);
   const scPct = scEnabled ? Math.round(scRate * 100) : 0;
   const gstPct = bstEnabled ? Math.round(bstRate * 100) : 0;
   const billTo =
     agentBill && paper.agencyName ? paper.agencyName : paper.guestName;
-  const guestDetail = [
-    agentBill ? paper.guestName : null,
-    paper.nationality || null,
-    paper.passportOrCid ? `ID ${paper.passportOrCid}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const roomLabel = paper.roomNumber ?? "—";
-  const adults = paper.adults ?? 1;
-  const children = paper.children ?? 0;
   const emailValue = email || paper.guestEmail || "";
   const whatsappValue = whatsapp || paper.guestPhone || "";
+  const deskProperty = readDeskProperty();
+  const punaPaper = isPunatshangchuCottagesPaper({
+    slug: deskProperty?.slug,
+    name: hotelName || deskProperty?.name,
+  });
+  const agentContact =
+    agents.find(
+      (agent) =>
+        agent.name.trim().toLowerCase() ===
+        (paper.agencyName ?? "").trim().toLowerCase(),
+    )?.contact ?? "";
+  const punaIssueIso =
+    paper.taxInvoiceAt ?? new Date().toISOString().slice(0, 10);
+  const punaTitle =
+    kind === "tax" ? "TAX INVOICE" : kind === "proforma" ? "PROFORMA" : "FOLIO";
+  const letterhead = hotelLetterheadFromStore();
+  const paperNo = stayPaperDocNo({
+    storedDocNo: number,
+    issueDateIso: punaIssueIso,
+  });
+  const billSections = buildStayBillSections({
+    stay: {
+      guestName: paper.guestName,
+      checkIn: paper.checkIn,
+      checkOut: paper.checkOut,
+      nationality: paper.nationality || "—",
+      nights,
+      roomNumber: paper.roomNumber,
+    },
+    lines: chargeLines,
+    fnbOrders: stayFnb.data?.orders ?? [],
+  });
 
   function run(label: string, fn: () => boolean | void) {
     start(() => {
@@ -453,7 +433,7 @@ export function InvoiceModal({
                 <span className="text-[#4a5568]"> · Rm {roomLabel}</span>
               </h2>
               <p className="mt-0.5 truncate font-mono text-[11px] text-[#4a5568]">
-                {number} · {money(totals.balance)}
+                {paperNo} · Nu. {totals.balance.toLocaleString("en-BT", { maximumFractionDigits: 0 })}
               </p>
             </div>
             <button
@@ -614,386 +594,43 @@ export function InvoiceModal({
             }`}
             onScroll={onStageScroll}
           >
-            {missingProfile ? (
+            {missingProfile && !punaPaper ? (
               <p className="mx-auto mb-3 max-w-[210mm] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 print:hidden">
                 Bill header is missing {missingProfile}. Add them in Settings → Property.
               </p>
             ) : null}
-            {size === "a4" ? (
-              <article
-                id="hos-print-root"
-                className={`hos-fiscal-sheet mx-auto flex w-full max-w-[210mm] flex-col bg-white text-[#1a1410] shadow-[0_16px_40px_rgba(26,20,16,0.16)] ${
-                  isPhone
-                    ? "min-h-0 px-4 py-4 text-[12px]"
-                    : "min-h-[297mm] px-[12mm] py-[8mm]"
-                }`}
-              >
-                <header className="flex items-start justify-between gap-3 border-b-2 border-[#1a1410] pb-2">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    {logoUrl ? (
-                      <img src={resolveLogoSrc(logoUrl)} alt="" className="size-12 shrink-0 object-contain" />
-                    ) : null}
-                    <div className="min-w-0">
-                    <p className="text-[20px] leading-tight font-bold tracking-wide text-[#1a1410]">
-                      {hotelName.toUpperCase()}
-                    </p>
-                    <p className="mt-0.5 text-[10px] font-bold tracking-[0.16em] text-[#6e2c2c] uppercase">
-                      Hotel · {dzongkhag}
-                    </p>
-                    <address className="mt-1 text-[11px] leading-snug text-[#3a322c] not-italic">
-                      {hotelAddress ? <span className="block">{hotelAddress}</span> : null}
-                      {hotelPhone || hotelEmail ? (
-                        <span className="block">
-                          {[hotelPhone, hotelEmail].filter(Boolean).join(" · ")}
-                        </span>
-                      ) : null}
-                      <span className="block">
-                        {[
-                          `${dzongkhag}, Bhutan`,
-                          tpn ? `TPN ${tpn}` : null,
-                          tradeLicense ? `Lic. ${tradeLicense}` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    </address>
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="text-[11px] font-bold tracking-[0.22em] text-[#6e2c2c] uppercase">
-                      {KIND_LABEL[kind]}
-                    </p>
-                    <h3 className="mt-0.5 text-[18px] font-semibold tracking-wide text-[#1a1410]">
-                      {KIND_TITLE[kind]} {number}
-                    </h3>
-                    <table className="ml-auto mt-1 border-collapse text-[12px]">
-                      <tbody>
-                        <tr>
-                          <td className="pr-3 text-right text-[#5c534c]">Date</td>
-                          <td className="text-left font-medium text-[#1a1410]">
-                            {issueDate}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="pr-3 text-right text-[#5c534c]">Currency</td>
-                          <td className="text-left font-medium text-[#1a1410]">
-                            Nu (BTN)
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </header>
-
-                <p className="mt-1.5 text-[11px] leading-tight">
-                  <Fact label="Guest" value={activeStay.guestName} />
-                  <Fact label="Agent" value={activeStay.agencyName || "—"} />
-                  <Fact label="Room" value={roomLabel} />
-                  <Fact
-                    label="Pax"
-                    value={`${adults}A${children ? `+${children}C` : ""}`}
-                  />
-                  {activeStay.passportOrCid ? (
-                    <Fact label="ID" value={activeStay.passportOrCid} />
-                  ) : null}
-                </p>
-
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div className="rounded-sm border border-[#d8d0c6] bg-[#f7f4ef] px-2.5 py-2">
-                    <p className="text-[9.5px] font-bold tracking-[0.16em] text-[#5c534c] uppercase">
-                      Bill to
-                    </p>
-                    <p className="mt-0.5 text-[13px] font-semibold text-[#1a1410]">
-                      {billTo}
-                    </p>
-                    {guestDetail ? (
-                      <p className="mt-0.5 text-[11px] text-[#3a322c]">{guestDetail}</p>
-                    ) : null}
-                  </div>
-                  <div className="rounded-sm border border-[#d8d0c6] bg-[#f7f4ef] px-2.5 py-2">
-                    <p className="text-[9.5px] font-bold tracking-[0.16em] text-[#5c534c] uppercase">
-                      From
-                    </p>
-                    <p className="mt-0.5 text-[13px] font-semibold text-[#1a1410]">
-                      {hotelName}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-[#3a322c]">
-                      {[
-                        activeStay.roomNumber ? `Room ${activeStay.roomNumber}` : null,
-                        `${shortDate(activeStay.checkIn)} → ${shortDate(activeStay.checkOut)}`,
-                        nights ? `${nights} night${nights === 1 ? "" : "s"}` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex-1">
-                  <table className="w-full border-collapse text-[11px]">
-                    <thead>
-                      <tr className="bg-[#1a1410] text-white">
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-left font-semibold">
-                          Folio
-                        </th>
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-left font-semibold">
-                          Description
-                        </th>
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-left font-semibold">
-                          Arrv
-                        </th>
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-left font-semibold">
-                          Dept
-                        </th>
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-right font-semibold">
-                          Nights
-                        </th>
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-right font-semibold">
-                          Rate
-                        </th>
-                        <th className="border border-[#1a1410] px-1.5 py-1.5 text-right font-semibold">
-                          Amount
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {chargeLines.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={7}
-                            className="border border-[#1a1410] px-2 py-6 text-center text-[#5c534c]"
-                          >
-                            No lines on this folio yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        chargeLines.map((line) => {
-                          const isRoom = line.kind === "room";
-                          return (
-                            <tr key={line.id} className="align-top">
-                              <td className="border border-[#1a1410] px-1.5 py-1 font-medium">
-                                {roomLabel}
-                              </td>
-                              <td className="border border-[#1a1410] px-1.5 py-1">
-                                {lineDesc(line)}
-                              </td>
-                              <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
-                                {isRoom ? shortDate(activeStay.checkIn) : "—"}
-                              </td>
-                              <td className="border border-[#1a1410] px-1.5 py-1 whitespace-nowrap">
-                                {isRoom ? shortDate(activeStay.checkOut) : "—"}
-                              </td>
-                              <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
-                                {isRoom ? nights || "—" : "—"}
-                              </td>
-                              <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
-                                {isRoom && nights > 0
-                                  ? moneyPlain(Math.round(line.netAmount / nights))
-                                  : moneyPlain(line.netAmount)}
-                              </td>
-                              <td className="border border-[#1a1410] px-1.5 py-1 text-right font-medium tabular-nums">
-                                {moneyPlain(line.totalAmount)}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                    <tfoot>
-                      <tr>
-                        <td
-                          colSpan={5}
-                          rowSpan={4}
-                          className="border border-[#1a1410] px-2 py-2 align-top text-[10px] leading-snug text-[#3a322c]"
-                        >
-                          <p className="font-semibold text-[#1a1410]">
-                            Tax summary
-                          </p>
-                          <p className="mt-1">
-                            Service charge {scPct}% and GST{" "}
-                            {gstPct}% applied on taxable room / F&amp;B nets where
-                            enabled in property fiscal settings.
-                          </p>
-                          {kind === "proforma" ? (
-                            <p className="mt-1 italic text-[#6e2c2c]">
-                              This is a proforma — not a fiscal tax invoice.
-                            </p>
-                          ) : null}
-                        </td>
-                        <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
-                          Subtotal
-                        </td>
-                        <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
-                          {moneyPlain(totals.net)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
-                          SC {scPct}%
-                        </td>
-                        <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
-                          {moneyPlain(totals.sc)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
-                          GST {gstPct}%
-                        </td>
-                        <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums">
-                          {moneyPlain(totals.bst)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border border-[#1a1410] bg-[#1a1410] px-1.5 py-1.5 text-right font-bold text-white">
-                          Net payable
-                        </td>
-                        <td className="border border-[#1a1410] bg-[#1a1410] px-1.5 py-1.5 text-right font-bold text-white tabular-nums">
-                          {moneyPlain(totals.charged)}
-                        </td>
-                      </tr>
-                      {totals.paid > 0 ? (
-                        <>
-                          <tr>
-                            <td
-                              colSpan={5}
-                              className="border border-[#1a1410] px-2 py-1 text-[10px] text-[#5c534c]"
-                            >
-                              {paymentLines.length
-                                ? paymentLines
-                                    .map(
-                                      (p) =>
-                                        `${lineDesc(p)} ${moneyPlain(Math.abs(p.totalAmount))}`,
-                                    )
-                                    .join(" · ")
-                                : "Payments received"}
-                            </td>
-                            <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1 text-right font-medium">
-                              Paid
-                            </td>
-                            <td className="border border-[#1a1410] px-1.5 py-1 text-right tabular-nums text-[#0f6b4c]">
-                              −{moneyPlain(totals.paid)}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td
-                              colSpan={5}
-                              className="border border-[#1a1410] px-2 py-1"
-                            />
-                            <td className="border border-[#1a1410] bg-[#f7f4ef] px-1.5 py-1.5 text-right font-bold">
-                              Balance
-                            </td>
-                            <td className="border border-[#1a1410] px-1.5 py-1.5 text-right font-bold tabular-nums">
-                              {moneyPlain(totals.balance)}
-                            </td>
-                          </tr>
-                        </>
-                      ) : null}
-                    </tfoot>
-                  </table>
-                </div>
-
-                <p className="mt-2 text-[11px] leading-snug">
-                  <span className="font-semibold">Amount payable (in words)</span>
-                  <span className="mt-0.5 block uppercase">
-                    {amountInWordsNu(
-                      totals.balance > 0 ? totals.balance : totals.charged,
-                    )}
-                  </span>
-                </p>
-
-                <section className="mt-4 grid grid-cols-2 gap-x-8 gap-y-4 text-[11px]">
-                  <SignLine title="Bill prepared by" name="Front desk" />
-                  <SignLine title="Authorized signatory" name={hotelName} />
-                  <SignLine title="Guest acknowledgement" name="" />
-                  <div>
-                    <p className="font-semibold">For, {hotelName}</p>
-                  </div>
-                </section>
-
-                {(bnbAccountNo || mbobMerchantId) && kind !== "proforma" ? (
-                  <section className="mt-4 border border-[#d8d0c6] bg-[#f7f4ef] px-3 py-2.5 text-[11px]">
-                    <p className="text-[9.5px] font-bold tracking-[0.16em] text-[#5c534c] uppercase">
-                      Payment
-                    </p>
-                    <div className="mt-1 grid gap-1 sm:grid-cols-2">
-                      {bnbAccountNo ? (
-                        <p>
-                          <span className="text-[#5c534c]">BnB · </span>
-                          <span className="font-medium">
-                            {bnbAccountName || hotelName}
-                          </span>
-                          <span className="ml-1 tabular-nums">{bnbAccountNo}</span>
-                        </p>
-                      ) : null}
-                      {mbobMerchantId ? (
-                        <p>
-                          <span className="text-[#5c534c]">mBoB · </span>
-                          <span className="font-medium tabular-nums">
-                            {mbobMerchantId}
-                          </span>
-                          {mbobQrNote ? (
-                            <span className="ml-1 text-[#5c534c]">{mbobQrNote}</span>
-                          ) : null}
-                        </p>
-                      ) : null}
-                    </div>
-                  </section>
-                ) : null}
-
-                <footer className="mt-auto border-t border-[#d8d0c6] pt-2 text-center text-[9px] tracking-wide text-[#5c534c]">
-                  {kind === "tax"
-                    ? taxIssued
-                      ? "Sealed TAX INVOICE (RRCO). Edit = void+reissue only. Credit unpaid still counts in sales; Record payment issues RCP."
-                      : "Preview only — Create tax invoice seals a gapless fiscal number (may be unpaid / credit)."
-                    : kind === "folio"
-                      ? "Working folio — settle personal before checkout. Tax invoice is separate and sealed when issued."
-                      : "Proforma for estimation only — not valid for GST / DRC submission."}
-                  {invoiceFooter ? <span className="mt-0.5 block">{invoiceFooter}</span> : null}
-                </footer>
-              </article>
-            ) : (
-              <article
-                id="hos-print-root"
-                className="hos-invoice-thermal mx-auto bg-white px-3 py-4 font-mono text-[11px] leading-relaxed text-[#1a1410] shadow-[0_12px_32px_rgba(26,20,16,0.18)]"
-              >
-                <p className="text-center text-sm font-bold tracking-wide">
-                  {hotelName.toUpperCase()}
-                </p>
-                <p className="text-center text-[10px] text-[#5c534c]">
-                  {dzongkhag} · TPN {tpn || "—"}
-                </p>
-                <p className="mt-2 text-center text-[10px] font-bold tracking-[0.14em] text-[#6e2c2c] uppercase">
-                  {KIND_LABEL[kind]}
-                </p>
-                <p className="text-center font-semibold">{number}</p>
-                <div className="my-2 border-t border-dashed border-[#1a1410]" />
-                <Row k="Guest" v={activeStay.guestName} />
-                <Row k="Room" v={roomLabel} />
-                <Row
-                  k="Stay"
-                  v={`${activeStay.checkIn} → ${activeStay.checkOut}`}
-                />
-                <div className="my-2 border-t border-dashed border-[#1a1410]" />
-                {chargeLines.map((l) => (
-                  <div key={l.id} className="flex justify-between gap-2">
-                    <span className="min-w-0 truncate">{lineDesc(l)}</span>
-                    <span className="shrink-0 tabular-nums">
-                      {moneyPlain(l.totalAmount)}
-                    </span>
-                  </div>
-                ))}
-                <div className="my-2 border-t border-dashed border-[#1a1410]" />
-                <Row k={`SC ${scPct}%`} v={moneyPlain(totals.sc)} />
-                <Row k={`GST ${gstPct}%`} v={moneyPlain(totals.bst)} />
-                <Row k="TOTAL" v={moneyPlain(totals.charged)} bold />
-                <Row k="Paid" v={moneyPlain(totals.paid)} />
-                <Row k="Balance" v={moneyPlain(totals.balance)} bold />
-                <div className="my-2 border-t border-dashed border-[#1a1410]" />
-                <p className="text-center text-[9px] text-[#5c534c]">
-                  Thank you · {hotelName}
-                </p>
-              </article>
-            )}
+            <HotelStayBillSheet
+              letterhead={letterhead}
+              title={punaTitle}
+              paperNo={paperNo}
+              ledgerNo={kind === "tax" && taxIssued ? ledgerSerialLine(paper.taxInvoiceNo) : ledgerSerialLine(paper.folioNo)}
+              registrationNo={paper.confirmationNo}
+              issueDateIso={punaIssueIso}
+              billToName={billTo}
+              billToDetail={
+                agentBill
+                  ? [agentContact ? `Contact:${agentContact}` : null].filter(Boolean).join(" ")
+                  : paper.guestPhone
+                    ? `Contact:${paper.guestPhone}`
+                    : null
+              }
+              guestDetails={paper.guestName}
+              checkIn={paper.checkIn}
+              checkOut={paper.checkOut}
+              sections={billSections}
+              net={totals.net}
+              sc={totals.sc}
+              gst={totals.bst}
+              total={totals.charged}
+              paid={totals.paid}
+              balance={totals.balance}
+              scPct={scPct}
+              gstPct={gstPct}
+              preparedBy={readDeskStaff()?.fullName ?? ""}
+              compact={isPhone}
+              thermal={size === "thermal"}
+              proformaNote={kind === "proforma"}
+            />
           </div>
         </div>
 

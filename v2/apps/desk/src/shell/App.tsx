@@ -227,6 +227,9 @@ const ReportsPage = lazy(() =>
 const PurchasesPage = lazy(() =>
   import("../modules/PurchasesPage").then((m) => ({ default: m.PurchasesPage })),
 );
+const PurchaseBillEntryPage = lazy(() =>
+  import("../modules/PurchaseBillEntryPage").then((m) => ({ default: m.PurchaseBillEntryPage })),
+);
 const PurchasesOpsPage = lazy(() =>
   import("../modules/PurchasesOpsPage").then((m) => ({ default: m.PurchasesOpsPage })),
 );
@@ -374,6 +377,9 @@ const FloorMapPage = lazy(() =>
 const PrintStudioPage = lazy(() =>
   import("../modules/PrintStudioPage").then((m) => ({ default: m.PrintStudioPage })),
 );
+const InvoiceDesignPage = lazy(() =>
+  import("../modules/InvoiceDesignPage").then((m) => ({ default: m.InvoiceDesignPage })),
+);
 
 function RouteFallback() {
   return <InnoraLoader label="Loading module…" hint="Syncing live property view" />;
@@ -391,6 +397,7 @@ const TITLE: Record<string, string> = {
   laundry: "Laundry",
   floormap: "Floor Map",
   pos: "POS",
+  sales: "Sales",
   menu: "Products",
   tables: "Tables",
   standees: "Standees",
@@ -428,6 +435,7 @@ const TITLE: Record<string, string> = {
   events: "Events & Banquets",
   website: "Website notes",
   print: "Print Studio",
+  "invoice-design": "Invoice Design",
 };
 
 /** Every sidebar module has a deep page — ModulePage stubs are retired. */
@@ -1011,7 +1019,7 @@ export function App() {
       {
         id: "pos",
         label: "POS Till",
-        hint: "F&B · new tab",
+        hint: "Counter · F&B · new tab",
         group: "F&B",
         onSelect: () => openPosTillTab(),
       },
@@ -1024,8 +1032,8 @@ export function App() {
       },
       {
         id: "sales",
-        label: "POS sales register",
-        hint: "F&B",
+        label: "Sales",
+        hint: "F&B · POS bills",
         group: "F&B",
         onSelect: () => navigate("/sales"),
       },
@@ -1080,6 +1088,12 @@ export function App() {
         label: "Print Passes Studio",
         group: "Front Office",
         onSelect: () => navigate("/print"),
+      },
+      {
+        id: "invoice-design",
+        label: "Invoice Design",
+        group: "Front Office",
+        onSelect: () => navigate("/invoice-design"),
       },
       {
         id: "rates",
@@ -1292,6 +1306,8 @@ export function App() {
   const isSheetRoute = [
     "/finance",
     "/purchases",
+    "/purchases/new",
+    "/sales",
     "/menu",
     "/reservations",
     "/groups",
@@ -2054,7 +2070,7 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/agents" element={<AgentsPage />} />
       <Route path="/reports" element={<ReportsPage />} />
       <Route path="/purchases" element={<PurchasesPage />} />
-      <Route path="/purchases/new" element={<PurchasesPage />} />
+      <Route path="/purchases/new" element={<PurchaseBillEntryPage />} />
       <Route path="/purchases/ops" element={<PurchasesOpsPage />} />
       <Route path="/stock" element={<StockPage />} />
       <Route path="/stock/add" element={<StockAddPage />} />
@@ -2087,6 +2103,7 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/website" element={<WebsiteNotesPage />} />
       <Route path="/print" element={<PrintStudioPage />} />
       <Route path="/print/:pass" element={<PrintStudioPage />} />
+      <Route path="/invoice-design" element={<InvoiceDesignPage />} />
       </Route>
       <Route
         path="/partner"

@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hotel OS Bhutan · Interactive Project Visual Map</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&family=Roboto+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f2f2f1;
+      --card: #fcfcfb;
+      --card-2: #f4f4f2;
+      --solid-2: #ebebe8;
+      --ink: #19191a;
+      --ink-2: #353533;
+      --muted: #5c5c58;
+      --line: rgba(24,24,22,0.08);
+      --line-2: rgba(24,24,22,0.16);
+      --accent: #f2b01e;
+      --accent-hi: #e6a20c;
+      --accent-ink: #1f1603;
+      --accent-text: #845800;
+      --accent-glow: 0 8px 18px -10px rgba(242,176,30,0.8);
+      --tile-1: #f7e5b2;
+      --tile-2: #dce8da;
+      --tile-3: #d9e5f3;
+      --tile-4: #f3dccf;
+      --good: #17744a;
+      --info: #1f5bbd;
+      --bad: #b3261b;
+      --shadow: 0 1px 1px rgba(20,20,18,0.04), 0 10px 26px -18px rgba(20,20,18,0.28);
+      --shadow-lg: 0 4px 12px rgba(20,20,18,0.06), 0 22px 48px -20px rgba(20,20,18,0.34);
+    }
+    [data-theme="dark"] {
+      --bg: #121212;
+      --card: #1b1b1a;
+      --card-2: #232322;
+      --solid-2: #2b2b29;
+      --ink: #f2f1ee;
+      --ink-2: #d6d5d1;
+      --muted: #a6a59f;
+      --line: rgba(255,255,255,0.08);
+      --line-2: rgba(255,255,255,0.16);
+      --accent: #f5bb3d;
+      --accent-hi: #f8c95e;
+      --accent-ink: #1f1603;
+      --accent-text: #f7c862;
+      --tile-1: #382d10;
+      --tile-2: #1c2b20;
+      --tile-3: #1a2537;
+      --tile-4: #382119;
+      --good: #5fd39a;
+      --info: #84b2ff;
+      --bad: #ff7d70;
+      --shadow: 0 1px 2px rgba(0,0,0,0.35), 0 14px 30px -20px rgba(0,0,0,0.8);
+      --shadow-lg: 0 4px 12px rgba(0,0,0,0.45), 0 24px 48px -18px rgba(0,0,0,0.9);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Urbanist", system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1440px; margin: 0 auto; padding: 20px 20px 64px; }
+    header.top {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 14px; margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 44px; height: 44px; border-radius: 14px; background: var(--accent);
+      color: var(--accent-ink); display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 16px; letter-spacing: -0.04em; box-shadow: var(--accent-glow);
+      flex-shrink: 0;
+    }
+    h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -0.025em; line-height: 1.05; }
+    .sub { margin: 3px 0 0; font-size: 13px; color: var(--muted); font-weight: 500; }
+    .top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .search {
+      height: 38px; padding: 0 14px; border-radius: 11px; border: 1px solid var(--line);
+      background: var(--card); color: var(--ink); font: inherit; font-size: 13px; font-weight: 500;
+      min-width: 240px; outline: none; box-shadow: 0 1px 1px rgba(20,20,18,0.03);
+    }
+    .search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(242,176,30,0.2); }
+    .btn {
+      height: 38px; padding: 0 14px; border-radius: 11px; border: 1px solid var(--line);
+      background: var(--card); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: 0.15s;
+    }
+    .btn:hover { border-color: var(--line-2); transform: translateY(-1px); }
+    .btn-primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: var(--accent-glow); }
+    .btn-primary:hover { background: var(--accent-hi); }
+
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px; margin-bottom: 18px;
+    }
+    .kpi {
+      border-radius: 18px; padding: 14px 16px; border: 1px solid var(--line);
+      box-shadow: var(--shadow);
+    }
+    .kpi.t1 { background: var(--tile-1); }
+    .kpi.t2 { background: var(--tile-2); }
+    .kpi.t3 { background: var(--tile-3); }
+    .kpi.t4 { background: var(--tile-4); }
+    .kpi .lbl { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+    .kpi .val { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; }
+    .kpi .hint { font-size: 11px; color: var(--ink-2); opacity: 0.8; margin-top: 2px; }
+
+    .toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 16px;
+    }
+    .seg {
+      display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px;
+      background: var(--card-2); border: 1px solid var(--line); border-radius: 13px;
+    }
+    .seg button {
+      border: 0; background: transparent; color: var(--muted); font: inherit;
+      font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 9px; cursor: pointer;
+      transition: 0.15s;
+    }
+    .seg button.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+    .chip {
+      border: 1px solid var(--line); background: var(--card-2); color: var(--ink-2);
+      padding: 6px 12px; border-radius: 9px; font: inherit; font-size: 12px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: 0.14s;
+    }
+    .chip.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+    .chip .cnt {
+      background: rgba(0,0,0,0.08); padding: 1px 6px; border-radius: 99px; font-size: 10.5px;
+    }
+    .chip.active .cnt { background: rgba(31,22,3,0.16); }
+
+    .flow-banner {
+      background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+      padding: 18px; box-shadow: var(--shadow); margin-bottom: 20px;
+    }
+    .flow-title { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+    .flow-sub { font-size: 12.5px; color: var(--muted); margin: 0 0 14px; }
+    .flow-steps {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .step {
+      position: relative; background: var(--card-2); border: 1px solid var(--line);
+      border-radius: 14px; padding: 12px; cursor: pointer; text-align: left; font: inherit;
+      color: var(--ink); transition: 0.16s;
+    }
+    .step:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--shadow); }
+    .step .num {
+      display: inline-flex; width: 22px; height: 22px; border-radius: 7px;
+      background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 800;
+      align-items: center; justify-content: center; margin-bottom: 6px;
+    }
+    .step .stitle { font-size: 13.5px; font-weight: 700; display: block; }
+    .step .sdesc { font-size: 11px; color: var(--muted); display: block; margin-top: 3px; line-height: 1.3; }
+
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+
+    .layout { display: grid; grid-template-columns: 1fr 370px; gap: 18px; align-items: start; }
+    @media (max-width: 1060px) { .layout { grid-template-columns: 1fr; } .inspector { position: static !important; } }
+
+    .dept-section { margin-bottom: 22px; }
+    .dept-head {
+      display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px;
+      padding-bottom: 6px; border-bottom: 1px solid var(--line);
+    }
+    .dept-head h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+    .dept-head span { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+      padding: 13px; cursor: pointer; text-align: left; font: inherit; color: var(--ink);
+      box-shadow: var(--shadow); transition: 0.16s; position: relative;
+    }
+    .card:hover { border-color: var(--line-2); transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+    .card.selected { border-color: var(--accent); background: var(--tile-1); box-shadow: 0 0 0 2px var(--accent); }
+    .card.upstream { border-color: var(--info); background: var(--tile-3); }
+    .card.downstream { border-color: var(--good); background: var(--tile-2); }
+    .card.dim { opacity: 0.35; }
+    .card .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+    .card .name { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
+    .card .route {
+      font-family: "Roboto Mono", monospace; font-size: 10px; color: var(--muted);
+      background: var(--card-2); padding: 2px 6px; border-radius: 6px; max-width: 100%;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .card .desc { font-size: 11.5px; color: var(--muted); line-height: 1.35; margin: 4px 0 8px; }
+    .card .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+    .pill {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px;
+      background: var(--card-2); color: var(--ink-2);
+    }
+    .pill.up { background: var(--tile-3); color: var(--info); }
+    .pill.down { background: var(--tile-2); color: var(--good); }
+    .pill.amber { background: var(--tile-1); color: var(--accent-ink); }
+    .pill.bad { background: var(--tile-4); color: var(--bad); }
+
+    .inspector {
+      position: sticky; top: 18px; background: var(--card); border: 1px solid var(--line);
+      border-radius: 20px; padding: 18px; box-shadow: var(--shadow-lg);
+    }
+    .inspector h3 { margin: 0 0 4px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .inspector .mono {
+      font-family: "Roboto Mono", monospace; font-size: 11px; color: var(--accent-text);
+      background: var(--tile-1); display: inline-block; padding: 3px 8px; border-radius: 7px; margin-bottom: 10px;
+    }
+    .inspector p { font-size: 13px; color: var(--ink-2); line-height: 1.45; margin: 6px 0 12px; }
+    .blk { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .blk-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 7px; }
+    .feat-list { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+    .conn-btn {
+      border: 1px solid var(--line); background: var(--card-2); color: var(--ink);
+      font: inherit; font-size: 11.5px; font-weight: 600; padding: 4px 9px; border-radius: 8px;
+      cursor: pointer; margin: 2px 4px 2px 0; transition: 0.14s;
+    }
+    .conn-btn:hover { border-color: var(--accent); background: var(--tile-1); color: var(--accent-ink); }
+    .conn-btn.up { border-color: var(--info); }
+    .conn-btn.down { border-color: var(--good); }
+
+    .layers { display: grid; gap: 12px; }
+    .layer {
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      padding: 16px; box-shadow: var(--shadow);
+    }
+    .layer-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex-wrap: wrap; gap: 6px; }
+    .layer-head strong { font-size: 15px; }
+    .layer-head span { font-family: "Roboto Mono", monospace; font-size: 11px; color: var(--muted); }
+    .layer-items { display: flex; flex-wrap: wrap; gap: 6px; }
+    .layer-chip {
+      font-family: "Roboto Mono", monospace; font-size: 11px; font-weight: 500;
+      padding: 5px 9px; border-radius: 8px; background: var(--card-2); border: 1px solid var(--line);
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <div class="logo">IN</div>
+        <div>
+          <h1>Hotel OS Bhutan · Interactive System Map</h1>
+          <p class="sub">Click any module to see what connects to it, who uses it, what API/store powers it, and where to start.</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <input id="searchBox" class="search" type="search" placeholder="Search module, route, feature…" />
+        <button id="clearSel" class="btn hidden">Clear Selection</button>
+        <button id="themeBtn" class="btn btn-primary">Dark Mode</button>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi t1"><div class="lbl">Desk Modules</div><div class="val" id="statMods">0</div><div class="hint">Connected operational screens</div></div>
+      <div class="kpi t2"><div class="lbl">Domain Engines</div><div class="val">14</div><div class="hint">Pure TS rules · 129/129 tests</div></div>
+      <div class="kpi t3"><div class="lbl">Frontend Stores</div><div class="val">14</div><div class="hint">Live synced state layers</div></div>
+      <div class="kpi t4"><div class="lbl">API Modules</div><div class="val">31</div><div class="hint">Fastify backend + Postgres</div></div>
+    </section>
+
+    <div class="toolbar">
+      <div class="seg" role="tablist">
+        <button data-view="map" class="active">All Modules & Connections</button>
+        <button data-view="flow">Start Here · Daily Flow</button>
+        <button data-view="arch">Architecture Layers</button>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--accent)"></i>Selected</span>
+        <span><i class="dot" style="background:var(--info)"></i>Feeds INTO this</span>
+        <span><i class="dot" style="background:var(--good)"></i>Uses data FROM this</span>
+      </div>
+    </div>
+
+    <div id="flowPanel" class="flow-banner hidden">
+      <h2 class="flow-title">Start Here: Real-Life Hotel Day (Step by Step)</h2>
+      <p class="flow-sub">Click any step to jump straight to that module and highlight everything connected to it.</p>
+      <div class="flow-steps" id="flowSteps"></div>
+    </div>
+
+    <div id="archPanel" class="hidden">
+      <div class="layers" id="archLayers"></div>
+    </div>
+
+    <div id="mapPanel">
+      <div class="chips" id="deptChips"></div>
+      <div class="layout">
+        <div id="modulesRoot"></div>
+        <aside class="inspector" id="inspector"></aside>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEPTS = [
+      { id: "all", label: "All Departments" },
+      { id: "auth", label: "Auth & Entry" },
+      { id: "reservations", label: "Reservations & Rates" },
+      { id: "front_office", label: "Front Office" },
+      { id: "housekeeping", label: "Housekeeping" },
+      { id: "fb", label: "F&B & Stock" },
+      { id: "owner_books", label: "Owner, Finance & HR" },
+      { id: "ecosystem", label: "Partners & Field" },
+      { id: "telegram", label: "Innora Bot (Telegram)" },
+      { id: "admin", label: "Admin, CMS & Tools" },
+      { id: "core", label: "Global Modals" }
+    ];
+
+    const FLOW_STEPS = [
+      { n: 1, title: "Sign In / PIN", desc: "Staff unlock their dept home in 2 seconds", target: "pin" },
+      { n: 2, title: "Create Booking", desc: "10-sec Fast Book or agent/channel import", target: "fastbook" },
+      { n: 3, title: "Assign Rooms", desc: "Auto-assign on Desk or drag on StayView", target: "desk" },
+      { n: 4, title: "Clean Priority", desc: "Dirty arrival rooms float to top automatically", target: "housekeeping" },
+      { n: 5, title: "Print Passes", desc: "1-click Kitchen, HK, F&B 80mm, FO reg card", target: "print" },
+      { n: 6, title: "F&B & Extras", desc: "POS till, KDS kitchen, laundry post to folio", target: "pos" },
+      { n: 7, title: "Bill & Checkout", desc: "Dual folio gate clears personal balance first", target: "stayhub" },
+      { n: 8, title: "Night Audit", desc: "Fix gates, post SC+GST, close day with PIN", target: "night-audit" },
+      { n: 9, title: "Owner & DRC", desc: "Profit, GST filing, bank recon & 16 reports", target: "owner" }
+    ];
+
+    const MODULES = [
+      // AUTH
+      { id: "login", dept: "auth", name: "Unified Login", route: "/login", role: "All users", file: "UnifiedLoginPage.tsx / HotelLoginPage.tsx / PortalLoginPage.tsx",
+        desc: "Detects whether user is Hotel staff, Agent, Guide, or Driver and routes to the right home.",
+        features: ["Single login entry", "Hotel org detection before portals", "Role-based redirect", "Zero login toast spam"],
+        stores: ["auth-session"], api: ["auth-unified-login.ts", "auth-hotel-email.ts", "auth-portal-email.ts"], domain: ["auth"],
+        in: [], out: ["pin", "partner", "guide", "driver"] },
+      { id: "pin", dept: "auth", name: "PIN Gateway", route: "/pin · /", role: "All hotel staff", file: "PinGateway.tsx",
+        desc: "Fast 4-digit department PIN unlock so staff share one desk PC/tablet safely.",
+        features: ["8 default dept PINs", "Anonymous fast unlock", "Inline wrong-PIN feedback", "Routes directly to dept home"],
+        stores: ["desk-session", "desk-pin"], api: ["auth-pin.ts"], domain: ["auth", "permissions"],
+        in: ["login"], out: ["desk", "housekeeping", "pos", "kds", "owner", "reservations"] },
+
+      // RESERVATIONS
+      { id: "reservations", dept: "reservations", name: "Reservations", route: "/reservations", role: "Reservations / FO", file: "ReservationsPage.tsx",
+        desc: "Master list of arrivals, departures, in-house, unpaid balances, and CSV export.",
+        features: ["Follow-up balance flags", "Filter & sort unpaid", "CSV export", "Launch Fast Book & StayHub"],
+        stores: ["front-office-store", "commercial-store"], api: ["wave-a.ts", "wave-b.ts"], domain: ["dates", "tax", "numbering"],
+        in: ["pin", "fastbook", "channel", "groups", "partner"], out: ["desk", "stayview", "stayhub", "print"] },
+      { id: "groups", dept: "reservations", name: "Groups", route: "/groups", role: "Reservations / FO", file: "GroupsPage.tsx",
+        desc: "Tour group blocks, room allocations, master invoices, and guide/driver metadata.",
+        features: ["Group master folio", "Group invoice modal", "Room clustering", "Guide/vehicle tracking"],
+        stores: ["front-office-store"], api: ["wave-b.ts"], domain: ["tax", "fiscal"],
+        in: ["agents", "partner", "fastbook"], out: ["desk", "stayview", "agents", "print"] },
+      { id: "rates", dept: "reservations", name: "Rates & Quote Lab", route: "/rates", role: "Reservations / Manager", file: "RatesPage.tsx / RatesQuoteLab.tsx",
+        desc: "Seasonal tariff cards, meal plans (EP/CP/MAP/AP), shareable rate sheets & PDF print.",
+        features: ["Seasonal rate matrix", "Public share link (/rates/share/:id)", "SC + GST quote lab", "Rate sheet print view"],
+        stores: ["commercial-store", "settings-store"], api: ["wave-c.ts"], domain: ["tax"],
+        in: ["settings"], out: ["fastbook", "reservations", "agents", "channel"] },
+      { id: "agents", dept: "reservations", name: "Travel Agents & SOA", route: "/agents", role: "Reservations / Accounts", file: "AgentsPage.tsx / AgentPrintPackOverlay.tsx",
+        desc: "B2B agent directory, credit limits, unpaid invoices, MoU links, and printable SOA packs.",
+        features: ["Agent credit ledger", "Printable Statement of Account", "Paid/unpaid invoice splits", "Client pack presets"],
+        stores: ["mou-store", "fiscal-store", "front-office-store"], api: ["wave-c.ts", "agency-org.ts"], domain: ["agency", "fiscal", "crm"],
+        in: ["groups", "stayhub", "partner"], out: ["finance", "reports", "bank-recon"] },
+      { id: "channel", dept: "reservations", name: "Channel Manager", route: "/channel", role: "Reservations / Admin", file: "ChannelPage.tsx",
+        desc: "OTA/Channex ARI inventory sync queue and rate pushes.",
+        features: ["Force push queue", "Rate/availability sync status", "External booking pull"],
+        stores: ["commercial-store"], api: ["wave-c.ts"], domain: ["dates"],
+        in: ["rates", "stayview"], out: ["reservations", "desk"] },
+
+      // FRONT OFFICE
+      { id: "desk", dept: "front_office", name: "Front Desk (Today)", route: "/desk", role: "Front Office", file: "DeskPage.tsx",
+        desc: "Daily command center with Shift Autopilot, pastel KPIs, arrivals/departures, VIPs, Groups & Till.",
+        features: ["Shift Autopilot 1-click next task", "8 pastel KPI tiles", "Smart Auto-Assign", "Table/Card switch + VIP filter"],
+        stores: ["front-office-store", "fiscal-store", "ops-store", "extras-store"], api: ["wave-a.ts", "handlers.ts"], domain: ["ops-laws", "dates"],
+        in: ["pin", "reservations", "fastbook", "housekeeping"], out: ["stayhub", "print", "night-audit", "pos"] },
+      { id: "stayview", dept: "front_office", name: "StayView (Tape Chart)", route: "/stayview", role: "FO / Reservations", file: "StayViewPage.tsx",
+        desc: "Visual room-by-date calendar rack for room moves, extensions, and occupancy gaps.",
+        features: ["Color-coded group blocks", "Drag/move rooms", "Month stats popover", "Mobile rack view"],
+        stores: ["front-office-store"], api: ["wave-a.ts"], domain: ["dates", "ops-laws"],
+        in: ["reservations", "groups", "fastbook"], out: ["stayhub", "housekeeping", "channel"] },
+      { id: "guests", dept: "front_office", name: "Guests CRM", route: "/guests", role: "FO / Manager", file: "GuestsPage.tsx / GuestDocsPanel.tsx",
+        desc: "Guest dossiers, passport/CID records, lifetime spend, and missing-data alerts.",
+        features: ["Passport / CID gate checks", "Spend rollup (charged/paid/unpaid)", "CSV export", "Repeat guest history"],
+        stores: ["front-office-store", "fiscal-store"], api: ["wave-d.ts"], domain: ["crm", "ops-laws"],
+        in: ["stayhub", "reservations"], out: ["compliance", "loyalty", "marketing"] },
+      { id: "print", dept: "front_office", name: "Print Studio ★", route: "/print/:pass", role: "FO / HK / F&B / Kitchen", file: "PrintStudioPage.tsx / DepartmentPrintModal.tsx",
+        desc: "1-click auto-sized print hub for Kitchen Briefings, F&B 80mm Slips, HK Sheets & FO Reg Cards.",
+        features: ["Auto A4 vs 80mm selection", "Pastel KPIs + animated preview", "Reprint history drawer", "Send straight to Innora Bot"],
+        stores: ["front-office-store", "fnb-store", "ops-store", "fiscal-store"], api: ["wave-a.ts"], domain: ["crm", "fiscal"],
+        in: ["desk", "reservations", "pos", "housekeeping"], out: ["telegram"] },
+      { id: "night-audit", dept: "front_office", name: "Night Audit", route: "/night-audit", role: "Manager / FO", file: "NightAuditPage.tsx",
+        desc: "Closes the business day: verifies gates, posts SC+GST, flags no-shows & seals immutable snapshot.",
+        features: ["1-click Fix → buttons on blocked gates", "GM PIN protection", "Police & BST-3 CSV export", "Immutable audit log"],
+        stores: ["fiscal-store", "front-office-store"], api: ["wave-e.ts"], domain: ["fiscal", "tax", "ops-laws"],
+        in: ["desk", "pos", "kds", "housekeeping"], out: ["reports", "finance", "compliance", "owner"] },
+
+      // HOUSEKEEPING
+      { id: "housekeeping", dept: "housekeeping", name: "Housekeeping", route: "/housekeeping", role: "Housekeeping / FO", file: "HousekeepingPage.tsx",
+        desc: "Floor grid with automatic Arrival Priority sorting, maid assignment, OOO & FD↔HK mismatch detection.",
+        features: ["Dirty arrival rooms sorted first", "Amber 'Arrival' priority badges", "1-tap Clean/Dirty/Inspect", "1-click Print HK Sheet"],
+        stores: ["ops-store", "front-office-store"], api: ["wave-f.ts"], domain: ["ops-laws"],
+        in: ["desk", "stayview", "stayhub"], out: ["desk", "print", "night-audit"] },
+      { id: "laundry", dept: "housekeeping", name: "Laundry", route: "/laundry", role: "Housekeeping / FO", file: "LaundryPage.tsx",
+        desc: "Per-garment laundry pricing, express tags, and direct posting to guest folios.",
+        features: ["Catalog + custom cloth pricing", "Express surcharge", "Auto folio description & post"],
+        stores: ["extras-store", "front-office-store"], api: ["wave-f.ts"], domain: ["tax"],
+        in: ["stayhub"], out: ["stayhub", "finance"] },
+      { id: "floormap", dept: "housekeeping", name: "Floor Map", route: "/floormap", role: "FO / HK", file: "FloorMapPage.tsx",
+        desc: "Spatial room-by-floor occupancy and cleanliness status overview.",
+        features: ["Floor-by-floor layout", "Color status indicators", "Quick room inspect"],
+        stores: ["front-office-store", "ops-store"], api: ["wave-f.ts"], domain: [],
+        in: ["desk", "housekeeping"], out: ["desk"] },
+
+      // F&B & STOCK
+      { id: "pos", dept: "fb", name: "POS Till (Full Screen)", route: "/pos", role: "Waiter / Cashier / FO", file: "PosPage.tsx / DiningTablesPage.tsx",
+        desc: "Full-screen restaurant & bar till: table orders, room charge posting, cash/mBoB settle & 80mm bill.",
+        features: ["Server-authoritative menu pricing", "Room charge (no premature INV)", "Cash settle issues fiscal INV", "Void requires manager PIN"],
+        stores: ["fnb-store", "inventory-store", "fiscal-store"], api: ["wave-pos-ops.ts", "wave-dining.ts", "wave-menu.ts"], domain: ["pos", "bar", "tax", "fiscal"],
+        in: ["pin", "menu", "stock"], out: ["kds", "stayhub", "night-audit", "print", "sales"] },
+      { id: "kds", dept: "fb", name: "Kitchen Display (KDS)", route: "/kds", role: "Kitchen / Chef", file: "KdsPage.tsx",
+        desc: "Live ticket queue for kitchen cooks with preparation status and mobile view.",
+        features: ["Live KOT order stream", "Bump/ready states", "Mobile kitchen view"],
+        stores: ["fnb-store"], api: ["wave-pos-ops.ts"], domain: ["pos"],
+        in: ["pos", "guest-qr"], out: ["pos", "night-audit"] },
+      { id: "menu", dept: "fb", name: "Menu & QR Dining", route: "/menu · /tables · /standee", role: "F&B Manager", file: "MenuPage.tsx / DiningStandeePage.tsx / GuestTableOrderPage.tsx",
+        desc: "Menu editor, table setup, printable QR standees, and guest self-ordering from tables.",
+        features: ["Menu items & prices", "QR standee print", "Guest table order page"],
+        stores: ["fnb-store", "inventory-store"], api: ["wave-menu.ts", "wave-dining.ts"], domain: ["pos", "bar"],
+        in: ["stock"], out: ["pos", "kds"] },
+      { id: "purchases", dept: "fb", name: "Purchases / Till", route: "/purchases", role: "Store / Accounts", file: "PurchasesPage.tsx",
+        desc: "Cash advance law, vendor bills, input GST credit tracking & stock receiving.",
+        features: ["Cash advance enforcement", "Spent + change reconciliation", "Auto stock-in on receive", "Input GST tracking"],
+        stores: ["inventory-store", "enterprise-ops-store"], api: ["wave-g.ts"], domain: ["gst", "ops-laws", "bar"],
+        in: ["settings"], out: ["stock", "finance", "bank-recon"] },
+      { id: "stock", dept: "fb", name: "Stock & Bar Packs", route: "/stock · /stock/add", role: "Store / Bar", file: "StockPage.tsx / BarPackPanel.tsx / NewSpiritPage.tsx",
+        desc: "Opening/Reduced/On-hand ledger plus bottle-to-peg (ml) bar inventory tracking.",
+        features: ["30ml pek drain calculation", "Carton-to-bottle conversion", "Low-stock failsafe", "Add items & spirit packs"],
+        stores: ["inventory-store"], api: ["wave-g.ts"], domain: ["bar"],
+        in: ["purchases"], out: ["pos", "menu", "reports"] },
+
+      // OWNER, FINANCE & HR
+      { id: "owner", dept: "owner_books", name: "Owner Dashboard", route: "/owner", role: "Owner / GM", file: "OwnerPage.tsx / IntelligenceHub.tsx",
+        desc: "High-level profit/loss (income − expense), peak/lean season windows & AI outlook.",
+        features: ["YTD / Month / Peak / Lean filters", "Real money identity", "Top agents & occupancy intel"],
+        stores: ["fiscal-store", "enterprise-ops-store", "front-office-store"], api: ["wave-reports.ts"], domain: ["fiscal", "tax"],
+        in: ["night-audit", "finance", "reports"], out: [] },
+      { id: "finance", dept: "owner_books", name: "Finance & Sales", route: "/finance · /sales", role: "Accountant / Owner", file: "FinancePage.tsx / SalesPage.tsx",
+        desc: "Income/expense ledger, sales register, void tracking, and unpaid credit invoices.",
+        features: ["No folio double-counting", "Void retains gapless serial", "Income vs expense rollups"],
+        stores: ["fiscal-store", "enterprise-ops-store"], api: ["wave-h.ts", "wave-reports.ts"], domain: ["fiscal", "gst", "tax"],
+        in: ["stayhub", "pos", "purchases", "agents", "night-audit"], out: ["owner", "bank-recon", "reports", "compliance"] },
+      { id: "bank-recon", dept: "owner_books", name: "Bank Reconciliation", route: "/bank-recon", role: "Accountant", file: "BankReconPage.tsx",
+        desc: "Matches bank credits/debits against journal entries, mBoB settlements & purchases.",
+        features: ["Auto-match by journal & amount", "ATM/other flagging", "DRC GST purchase tagging"],
+        stores: ["enterprise-ops-store", "fiscal-store"], api: ["wave-h.ts"], domain: ["gst"],
+        in: ["finance", "purchases", "agents"], out: ["reports", "owner"] },
+      { id: "reports", dept: "owner_books", name: "16 DRC Reports & GST", route: "/reports · /gst", role: "Accountant / GM", file: "ReportsPage.tsx / GstHubPage.tsx / GstFilingPage.tsx",
+        desc: "Bhutan RRCO/DRC sales register, GST filing periods (July FY), remit tracking & exports.",
+        features: ["FY starts July logic", "Net payable gated by registration", "16 DRC report packs"],
+        stores: ["fiscal-store", "enterprise-ops-store"], api: ["wave-reports.ts", "gst.ts"], domain: ["gst", "fiscal", "tax"],
+        in: ["night-audit", "finance", "bank-recon"], out: ["owner", "compliance"] },
+      { id: "compliance", dept: "owner_books", name: "DOT Compliance", route: "/compliance", role: "GM / Owner", file: "CompliancePage.tsx",
+        desc: "324-item Bhutan DOT star-rating checklist (3-star / 4-star) & immigration/BST-3 exports.",
+        features: ["324-item DOT scoreboard", "20 mandatory entry gates", "BST-3 & police manifest CSV"],
+        stores: ["enterprise-ops-store", "front-office-store"], api: ["wave-i.ts"], domain: ["dot", "ops-laws"],
+        in: ["guests", "night-audit", "reports"], out: ["owner"] },
+      { id: "hr", dept: "owner_books", name: "HR, Shifts & Payroll", route: "/hr · /staff-portal", role: "HR / Manager / Staff", file: "HrPage.tsx / StaffPortalPage.tsx",
+        desc: "Staff roster, ADMS biometric punch import, late minutes, SC tip pool & payroll runs.",
+        features: ["ADMS ATTLOG punch parser", "SC tip pool (points × days)", "Staff self-service portal"],
+        stores: ["enterprise-ops-store"], api: ["wave-hr-ops.ts"], domain: ["hr", "ops-laws"],
+        in: ["settings", "night-audit"], out: ["finance", "owner"] },
+
+      // ECOSYSTEM
+      { id: "partner", dept: "ecosystem", name: "Partner Travel Agent OS", route: "/partner", role: "Travel Agencies", file: "PartnerPortalPage.tsx / PartnerTripsPanel.tsx",
+        desc: "Multi-day Bhutan itinerary builder, guide/fleet assignment, trip margin & share links.",
+        features: ["Day-by-day trip spine", "Share tier masking (guest/guide/driver)", "Trip margin calculator", "Connected hotel bookings"],
+        stores: ["partner-portal-store", "mou-store"], api: ["agency-trips.ts", "agency-trip-graph.ts", "agency-catalog.ts"], domain: ["agency"],
+        in: ["login"], out: ["reservations", "agents", "guide", "driver"] },
+      { id: "guide", dept: "ecosystem", name: "Guide Marketplace", route: "/ecosystem/guide", role: "Tour Guides", file: "GuideCompanionPage.tsx / GuideAssignmentOps.tsx",
+        desc: "Guide portal showing rooms, dietary notes & itinerary (money/rates masked).",
+        features: ["Tier-masked view (no rates)", "Rooming & diet notes", "Assignment status"],
+        stores: ["marketplace-store", "ecosystem-store"], api: ["agency-guides.ts"], domain: ["agency"],
+        in: ["login", "partner"], out: ["registry"] },
+      { id: "driver", dept: "ecosystem", name: "Fleet Marketplace", route: "/ecosystem/driver", role: "Drivers / Fleet", file: "DriverCompanionPage.tsx / DriverAssignmentOps.tsx",
+        desc: "Driver portal showing route, pickup & vehicle assignments (money & narrative masked).",
+        features: ["Driver-safe manifest", "Vehicle availability", "Trip dispatch updates"],
+        stores: ["marketplace-store", "ecosystem-store"], api: ["agency-fleet.ts"], domain: ["agency"],
+        in: ["login", "partner"], out: ["registry"] },
+      { id: "registry", dept: "ecosystem", name: "Guides & Fleet Registry", route: "/registry", role: "Manager / Ops", file: "RegistryPage.tsx",
+        desc: "Hotel-side directory of trusted guides, vehicles, and preferred contacts.",
+        features: ["Preferred sorting", "License & phone tracking"],
+        stores: ["ecosystem-store"], api: ["agency-guides.ts", "agency-fleet.ts"], domain: ["agency"],
+        in: ["guide", "driver"], out: ["groups", "partner"] },
+
+      // TELEGRAM
+      { id: "telegram", dept: "telegram", name: "Innora Bot (Telegram)", route: "/telegram/*", role: "FO / Manager / Owner", file: "TelegramLayout.tsx / TelegramChatsPage.tsx / PairWizard.tsx",
+        desc: "8-screen Telegram console: overview, chats, docs, bills, payments, alerts, logs & setup.",
+        features: ["Pair wizard", "Receive Print Studio passes", "Bills & payment alerts", "Audit log history"],
+        stores: ["ops-store"], api: ["handlers.ts"], domain: [],
+        in: ["print", "night-audit"], out: ["desk"] },
+
+      // ADMIN & TOOLS
+      { id: "settings", dept: "admin", name: "Settings", route: "/settings", role: "Admin / Owner", file: "SettingsPage.tsx",
+        desc: "Hotel profile, GST registration toggle, tax policy, doc-number prefixes (PS/DH) & PINs.",
+        features: ["GST registered switch", "Custom serial prefix", "Property metadata & theme"],
+        stores: ["settings-store"], api: ["ops-rest.ts"], domain: ["numbering", "gst", "tax"],
+        in: [], out: ["rates", "purchases", "hr", "print", "night-audit"] },
+      { id: "superadmin", dept: "admin", name: "Super-Admin SaaS", route: "/superadmin", role: "Platform Owner", file: "SuperAdminPage.tsx",
+        desc: "Multi-tenant hotel provisioning, templates & SaaS oversight.",
+        features: ["Tenant management", "Property onboarding"],
+        stores: ["settings-store"], api: ["superadmin.ts"], domain: ["auth"],
+        in: [], out: ["settings", "login"] },
+      { id: "extras", dept: "admin", name: "Events, Services, AMC & Utilities", route: "/events · /services · /amc · /utilities", role: "Ops / Manager", file: "EventsPage.tsx / ServicesPage.tsx / AmcPage.tsx / UtilitiesPage.tsx",
+        desc: "Banquets, spa/extra services, maintenance contracts (AMC) & utility bills.",
+        features: ["Event invoicing", "Service catalog", "AMC expiry tracking", "Utility meters"],
+        stores: ["extras-store", "enterprise-ops-store"], api: ["wave-i.ts"], domain: [],
+        in: [], out: ["finance", "owner"] },
+      { id: "brand", dept: "admin", name: "Loyalty, CMS, Marketing & AI", route: "/loyalty · /cms · /marketing · /innora-ai", role: "Marketing / Owner", file: "LoyaltyPage.tsx / CmsPage.tsx / MarketingPage.tsx / InnoraAiPage.tsx",
+        desc: "Guest loyalty, public website copy, social clips studio & Innora AI helper.",
+        features: ["Loyalty points", "Website hero/content editor", "Social clips studio", "AI assistant"],
+        stores: ["commercial-store", "front-office-store"], api: ["handlers.ts"], domain: [],
+        in: ["guests"], out: ["reservations"] },
+
+      // CORE GLOBAL MODALS
+      { id: "fastbook", dept: "core", name: "Fast Book Modal", route: "⌘B (Global)", role: "FO / Reservations", file: "FastBookModal.tsx",
+        desc: "10-second booking wizard from anywhere in the app with live SC+GST quote & room assign.",
+        features: ["Opens from any screen (⌘B)", "Auto rate calculation", "Optional room assignment", "Agent & guide license tags"],
+        stores: ["front-office-store", "commercial-store"], api: ["wave-a.ts"], domain: ["tax", "numbering", "dates"],
+        in: ["rates", "desk", "reservations"], out: ["reservations", "desk", "stayview", "stayhub"] },
+      { id: "stayhub", dept: "core", name: "StayHub Drawer", route: "Click any stay", role: "FO / Cashier", file: "StayHubDrawer.tsx / InvoiceModal.tsx",
+        desc: "Everything for one guest stay: room move, daily meal plan/rate, extras, folio ledger & checkout.",
+        features: ["Night-by-night meal plan & rate", "Dual folio gate (personal vs master)", "Collect mBoB/cash payment", "Print invoice & documents"],
+        stores: ["front-office-store", "fiscal-store", "extras-store"], api: ["wave-a.ts", "wave-b.ts"], domain: ["tax", "fiscal", "ops-laws"],
+        in: ["desk", "stayview", "reservations", "pos", "laundry"], out: ["finance", "guests", "agents", "print", "housekeeping"] }
+    ];
+
+    const ARCH_LAYERS = [
+      { title: "Public Sites & Marketing", path: "v2/apps/web", desc: "Standalone Vite public gateway & brand landing site.", items: ["HomePage.tsx", "styles.css", "Cloudflare-ready static build"] },
+      { title: "Live Hotel Operations Desk (PWA / Mobile / Tablet / Desktop)", path: "v2/apps/desk", desc: "React 19 + Vite 6 + Tailwind + TanStack Query + Motion. Compiled into static dist/.", items: ["App.tsx (Levena Shell)", "40+ lazy routes", "14 Zustand stores", "Print Studio", "POS full-screen", "Telegram console"] },
+      { title: "Shared Design System", path: "v2/packages/ui", desc: "Levena Warm Stone & Dark tokens, Urbanist typography, InnoraLogo, InnoraLoader, Button, KpiCard, MorphTabs, Badge, ModuleFrame.", items: ["tokens.css", "InnoraLoader.tsx", "InnoraLogo.tsx", "KpiCard.tsx", "Button.tsx", "MorphTabs.tsx", "ModuleFrame.tsx"] },
+      { title: "Shared Business Rules (Zero UI, Pure TypeScript)", path: "v2/packages/domain", desc: "Single source of truth for money, taxes, compliance & permissions. 129/129 passing tests.", items: ["tax (SC→GST)", "fiscal (gapless INV)", "gst (FY July)", "ops-laws", "dot (324 items)", "agency", "bar (ml pours)", "pos", "hr (ADMS/tip pool)", "auth", "permissions", "numbering", "crm", "dates"] },
+      { title: "Sync & Hardware Bridges", path: "v2/packages/sync + hardware", desc: "Offline idempotent command buffer, SSE live sync cursor & printer bridges.", items: ["packages/sync", "packages/hardware"] },
+      { title: "Fastify API Server", path: "v2/apps/api", desc: "High-speed Node HTTP API with 31 modules covering auth, FO, POS, HR, agency & DRC reports.", items: ["handlers.ts", "auth-*", "wave-a..i", "wave-pos-ops", "wave-dining", "wave-hr-ops", "wave-reports", "gst.ts", "agency-*", "superadmin.ts"] },
+      { title: "Database & Migrations", path: "v2/packages/db + supabase/migrations/", desc: "Self-hosted PostgreSQL / Supabase on DigitalOcean droplet. Backup before any schema or Coolify change.", items: ["PostgreSQL", "RLS multi-tenant", "Additive SQL migrations", "Daily pg_dump target"] },
+      { title: "Frozen Archive (Do Not Extend)", path: "v1/web/", desc: "Original Innora Next.js reference kept strictly as archive.", items: ["v1/web/ (read-only reference)"] }
+    ];
+
+    let activeView = "map";
+    let activeDept = "all";
+    let selectedId = "desk";
+    let query = "";
+
+    const byId = Object.fromEntries(MODULES.map(m => [m.id, m]));
+    document.getElementById("statMods").textContent = MODULES.length;
+
+    // Theme toggle
+    document.getElementById("themeBtn").onclick = () => {
+      const root = document.documentElement;
+      const dark = root.getAttribute("data-theme") === "dark";
+      root.setAttribute("data-theme", dark ? "light" : "dark");
+      document.getElementById("themeBtn").textContent = dark ? "Dark Mode" : "Light Mode";
+    };
+
+    // View tabs
+    document.querySelectorAll(".seg button").forEach(btn => {
+      btn.onclick = () => {
+        activeView = btn.dataset.view;
+        document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("active", b === btn));
+        document.getElementById("mapPanel").classList.toggle("hidden", activeView !== "map");
+        document.getElementById("flowPanel").classList.toggle("hidden", activeView !== "flow");
+        document.getElementById("archPanel").classList.toggle("hidden", activeView !== "arch");
+      };
+    });
+
+    // Search
+    document.getElementById("searchBox").oninput = (e) => {
+      query = e.target.value.trim().toLowerCase();
+      if (activeView !== "map") {
+        activeView = "map";
+        document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("active", b.dataset.view === "map"));
+        document.getElementById("mapPanel").classList.remove("hidden");
+        document.getElementById("flowPanel").classList.add("hidden");
+        document.getElementById("archPanel").classList.add("hidden");
+      }
+      renderModules();
+    };
+
+    // Clear selection
+    document.getElementById("clearSel").onclick = () => {
+      selectedId = null;
+      renderModules();
+      renderInspector();
+    };
+
+    function selectMod(id) {
+      selectedId = id;
+      if (activeView !== "map") {
+        activeView = "map";
+        document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("active", b.dataset.view === "map"));
+        document.getElementById("mapPanel").classList.remove("hidden");
+        document.getElementById("flowPanel").classList.add("hidden");
+        document.getElementById("archPanel").classList.add("hidden");
+      }
+      activeDept = "all";
+      renderChips();
+      renderModules();
+      renderInspector();
+      const el = document.querySelector(`[data-mod="${id}"]`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function renderFlow() {
+      const root = document.getElementById("flowSteps");
+      root.innerHTML = FLOW_STEPS.map(s => `
+        <button class="step" onclick="selectMod('${s.target}')">
+          <span class="num">${s.n}</span>
+          <span class="stitle">${s.title}</span>
+          <span class="sdesc">${s.desc}</span>
+        </button>
+      `).join("");
+    }
+
+    function renderArch() {
+      const root = document.getElementById("archLayers");
+      root.innerHTML = ARCH_LAYERS.map(l => `
+        <div class="layer">
+          <div class="layer-head"><strong>${l.title}</strong><span>${l.path}</span></div>
+          <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">${l.desc}</p>
+          <div class="layer-items">${l.items.map(i => `<span class="layer-chip">${i}</span>`).join("")}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderChips() {
+      const root = document.getElementById("deptChips");
+      root.innerHTML = DEPTS.map(d => {
+        const cnt = d.id === "all" ? MODULES.length : MODULES.filter(m => m.dept === d.id).length;
+        return `<button class="chip ${activeDept === d.id ? "active" : ""}" onclick="setDept('${d.id}')">${d.label}<span class="cnt">${cnt}</span></button>`;
+      }).join("");
+    }
+
+    window.setDept = (id) => {
+      activeDept = id;
+      renderChips();
+      renderModules();
+    };
+    window.selectMod = selectMod;
+
+    function renderModules() {
+      const sel = selectedId ? byId[selectedId] : null;
+      const upSet = new Set(sel ? sel.in : []);
+      const downSet = new Set(sel ? sel.out : []);
+      document.getElementById("clearSel").classList.toggle("hidden", !sel);
+
+      const matches = m => {
+        if (activeDept !== "all" && m.dept !== activeDept) return false;
+        if (!query) return true;
+        const hay = `${m.name} ${m.route} ${m.desc} ${m.role} ${m.file} ${m.features.join(" ")} ${m.stores.join(" ")} ${m.api.join(" ")}`.toLowerCase();
+        return hay.includes(query);
+      };
+
+      const visible = MODULES.filter(matches);
+      const groups = DEPTS.filter(d => d.id !== "all").map(d => ({
+        ...d,
+        items: visible.filter(m => m.dept === d.id)
+      })).filter(g => g.items.length > 0);
+
+      const root = document.getElementById("modulesRoot");
+      if (groups.length === 0) {
+        root.innerHTML = `<div class="flow-banner"><p style="margin:0;color:var(--muted)">No modules match "${query}".</p></div>`;
+        return;
+      }
+
+      root.innerHTML = groups.map(g => `
+        <section class="dept-section">
+          <div class="dept-head"><h2>${g.label}</h2><span>${g.items.length} module${g.items.length > 1 ? "s" : ""}</span></div>
+          <div class="grid">
+            ${g.items.map(m => {
+              const cls = sel
+                ? (m.id === sel.id ? "selected" : upSet.has(m.id) ? "upstream" : downSet.has(m.id) ? "downstream" : "dim")
+                : "";
+              const badge = sel && m.id === sel.id
+                ? `<span class="pill amber">Selected</span>`
+                : sel && upSet.has(m.id)
+                  ? `<span class="pill up">Feeds In</span>`
+                  : sel && downSet.has(m.id)
+                    ? `<span class="pill down">Uses Data</span>`
+                    : `<span class="pill">${m.role.split(" ")[0]}</span>`;
+              return `
+                <button class="card ${cls}" data-mod="${m.id}" onclick="selectMod('${m.id}')">
+                  <div class="row"><span class="name">${m.name}</span>${badge}</div>
+                  <div class="route">${m.route}</div>
+                  <p class="desc">${m.desc}</p>
+                  <div class="tags">
+                    <span class="pill">← ${m.in.length}</span>
+                    <span class="pill">${m.out.length} →</span>
+                    ${m.domain.length ? `<span class="pill">${m.domain[0]}</span>` : ""}
+                  </div>
+                </button>`;
+            }).join("")}
+          </div>
+        </section>
+      `).join("");
+    }
+
+    function renderInspector() {
+      const box = document.getElementById("inspector");
+      const m = selectedId ? byId[selectedId] : null;
+      if (!m) {
+        box.innerHTML = `<h3>Pick a module</h3><p>Click any card on the left to inspect its purpose, features, backend APIs, stores, domain rules, and live connections.</p>`;
+        return;
+      }
+      box.innerHTML = `
+        <h3>${m.name}</h3>
+        <div class="mono">${m.route}</div>
+        <p>${m.desc}</p>
+        <div class="tags" style="margin-bottom:4px">
+          <span class="pill amber">Who: ${m.role}</span>
+          <span class="pill">${m.file}</span>
+        </div>
+
+        <div class="blk">
+          <div class="blk-title">Key Features</div>
+          <ul class="feat-list">${m.features.map(f => `<li>${f}</li>`).join("")}</ul>
+        </div>
+
+        <div class="blk">
+          <div class="blk-title">Upstream · Feeds INTO ${m.name} (${m.in.length})</div>
+          ${m.in.length ? m.in.map(id => byId[id] ? `<button class="conn-btn up" onclick="selectMod('${id}')">← ${byId[id].name}</button>` : "").join("") : `<span style="font-size:12px;color:var(--muted)">Entry point</span>`}
+        </div>
+
+        <div class="blk">
+          <div class="blk-title">Downstream · Uses Data FROM ${m.name} (${m.out.length})</div>
+          ${m.out.length ? m.out.map(id => byId[id] ? `<button class="conn-btn down" onclick="selectMod('${id}')">${byId[id].name} →</button>` : "").join("") : `<span style="font-size:12px;color:var(--muted)">Final report / output</span>`}
+        </div>
+
+        <div class="blk">
+          <div class="blk-title">Tech Wiring</div>
+          <div style="font-size:11.5px;color:var(--muted);line-height:1.6">
+            <strong>Stores:</strong> ${m.stores.join(", ") || "—"}<br/>
+            <strong>API:</strong> ${m.api.join(", ") || "—"}<br/>
+            <strong>Domain rules:</strong> ${m.domain.join(", ") || "—"}
+          </div>
+        </div>
+      `;
+    }
+
+    renderFlow();
+    renderArch();
+    renderChips();
+    renderModules();
+    renderInspector();
+  </script>
+</body>
+</html>

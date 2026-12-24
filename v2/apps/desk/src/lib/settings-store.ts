@@ -84,6 +84,9 @@ export type PropertyPrintProfile = {
   bankName: string;
   bankAccount: string;
   mbobAccount: string;
+  gstTpn: string;
+  bankQrUrl: string;
+  invoiceDesign: unknown;
   dotStars: number | null;
   checkInTime: string;
   checkOutTime: string;
@@ -111,6 +114,7 @@ type SettingsState = {
   hotelName: string;
   dzongkhag: Dzongkhag;
   tpn: string;
+  gstTpn: string;
   dotStars: number;
   tradeLicense: string;
   checkInTime: string;
@@ -119,6 +123,8 @@ type SettingsState = {
   phone: string;
   email: string;
   logoUrl: string;
+  bankQrUrl: string;
+  invoiceDesign: unknown;
   invoiceFooter: string;
   bankName: string;
   mbobAccount: string;
@@ -170,6 +176,7 @@ type SettingsState = {
     | "hotelName"
     | "dzongkhag"
     | "tpn"
+    | "gstTpn"
     | "dotStars"
     | "tradeLicense"
     | "checkInTime"
@@ -198,9 +205,11 @@ type SettingsState = {
     | "bnbAccountNo"
     | "bankName"
     | "mbobAccount"
+    | "bankQrUrl"
     | "tillFloatLimit"
     | "tillMaxCash"
   >>) => void;
+  setInvoiceDesign: (design: unknown) => void;
   /** Floor label to pick when adding rooms; persisted on the room row (`rooms.floor`). */
   addFloor: (label: string) => void;
 };
@@ -229,6 +238,7 @@ function blankTenantFields(hotelName: string, initial: string) {
     hotelName,
     dzongkhag: "Thimphu" as Dzongkhag,
     tpn: "",
+    gstTpn: "",
     dotStars: 3,
     tradeLicense: "",
     checkInTime: "14:00",
@@ -237,6 +247,8 @@ function blankTenantFields(hotelName: string, initial: string) {
     phone: "",
     email: "",
     logoUrl: "",
+    bankQrUrl: "",
+    invoiceDesign: null,
     invoiceFooter: "",
     bankName: "",
     mbobAccount: "",
@@ -376,12 +388,15 @@ export const useSettingsStore = create<SettingsState>((set) => ({
         ...(p
           ? {
               tpn: p.tpn,
+              gstTpn: p.gstTpn ?? "",
               tradeLicense: p.tradeLicense,
               dzongkhag: asDzongkhag(p.dzongkhag, "Thimphu"),
               address: p.address,
               phone: p.phone,
               email: p.email,
               logoUrl: p.logoUrl,
+              bankQrUrl: p.bankQrUrl ?? "",
+              invoiceDesign: p.invoiceDesign ?? s.invoiceDesign,
               invoiceFooter: p.invoiceFooter,
               bankName: p.bankName,
               bnbAccountNo: p.bankAccount,
@@ -400,6 +415,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   updateProfile: (patch) => set((s) => ({ ...s, ...patch })),
   updateFiscal: (patch) => set((s) => ({ ...s, ...patch })),
   updatePayments: (patch) => set((s) => ({ ...s, ...patch })),
+  setInvoiceDesign: (design) => set({ invoiceDesign: design }),
 
   addFloor: (label) =>
     set((s) => {

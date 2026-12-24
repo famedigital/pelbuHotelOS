@@ -1392,6 +1392,68 @@ export async function rebillNightsPersist(
   }
 }
 
+export type UpdateRoomTypeError =
+  | "ROOM_TYPE_NOT_IN_PROPERTY"
+  | "ROOM_TYPE_CODE_TAKEN"
+  | "FO_ROOM_TYPE_UPDATE_FAILED";
+
+/**
+ * Edit a room type by id so the code can be renamed without creating a second type.
+ * Photos, rate cards and rooms stay linked by `room_types.id`.
+ */
+export async function updateRoomTypePersist(
+  db: Db,
+  input: {
+    propertyId: string;
+    roomTypeId: string;
+    code: string;
+    name: string;
+    baseOccupancy: number;
+  },
+): Promise<
+  | { ok: true; id: string; code: string; name: string; baseOccupancy: number }
+  | { ok: false; error: UpdateRoomTypeError }
+> {
+  try {
+    return await db.transaction(async (tx) => {
+      const locked = await tx.execute(sql`
+        select id from v2.room_types
+        where id = ${input.roomTypeId}::uuid and property_id = ${input.propertyId}::uuid
+        for update`);
+      if (locked.length === 0) return { ok: false as const, error: "ROOM_TYPE_NOT_IN_PROPERTY" as const };
+      const clash = await tx.execute(sql`
+        select id from v2.room_types
+        where property_id = ${input.propertyId}::uuid and code = ${input.code}
+          and id <> ${input.roomTypeId}::uuid
+        limit 1`);
+      if (clash.length > 0) return { ok: false as const, error: "ROOM_TYPE_CODE_TAKEN" as const };
+      await tx
+        .update(roomTypes)
+        .set({
+          code: input.code,
+          name: input.name,
+          baseOccupancy: input.baseOccupancy,
+          version: sql`${roomTypes.version} + 1`,
+        })
+        .where(and(eq(roomTypes.id, input.roomTypeId), eq(roomTypes.propertyId, input.propertyId)));
+      return {
+        ok: true as const,
+        id: input.roomTypeId,
+        code: input.code,
+        name: input.name,
+        baseOccupancy: input.baseOccupancy,
+      };
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/room_types.*code|duplicate key|23505/i.test(msg)) {
+      return { ok: false, error: "ROOM_TYPE_CODE_TAKEN" };
+    }
+    console.error("[fo-persist] updateRoomTypePersist failed", { err: msg });
+    return { ok: false, error: "FO_ROOM_TYPE_UPDATE_FAILED" };
+  }
+}
+
 /** Dual-write room type so StayView inventory survives API restart. */
 export async function upsertRoomTypePersist(
   db: Db,
@@ -1476,23 +1538,60 @@ export async function createRoomPersist(
 }
 
 /**
- * Rename a room or move it to another floor. Stays, assignments and folios
- * reference `rooms.id`, so history follows the room under its new number.
+ * Rename a room, move it to another floor, or change its category.
+ * Stays, assignments and folios reference `rooms.id`, so history follows the room.
+ * Category change is refused while the room has an active night assignment.
  */
 export async function updateRoomPersist(
   db: Db,
-  input: { propertyId: string; roomId: string; number: string; floor: string | null },
+  input: {
+    propertyId: string;
+    roomId: string;
+    number: string;
+    floor: string | null;
+    roomTypeId?: string;
+  },
 ): Promise<
-  | { ok: true; id: string; number: string; floor: string | null }
-  | { ok: false; error: "ROOM_NOT_IN_PROPERTY" | "ROOM_NUMBER_TAKEN" | "FO_ROOM_UPDATE_FAILED" }
+  | { ok: true; id: string; number: string; floor: string | null; roomTypeId: string }
+  | {
+      ok: false;
+      error:
+        | "ROOM_NOT_IN_PROPERTY"
+        | "ROOM_NUMBER_TAKEN"
+        | "ROOM_TYPE_NOT_IN_PROPERTY"
+        | "ROOM_CATEGORY_ASSIGNED"
+        | "FO_ROOM_UPDATE_FAILED";
+    }
 > {
   try {
     return await db.transaction(async (tx) => {
       const locked = await tx.execute(sql`
-        select id from v2.rooms
+        select id, room_type_id from v2.rooms
         where id = ${input.roomId}::uuid and property_id = ${input.propertyId}::uuid
         for update`);
       if (locked.length === 0) return { ok: false as const, error: "ROOM_NOT_IN_PROPERTY" as const };
+      const current = await tx
+        .select({ roomTypeId: rooms.roomTypeId })
+        .from(rooms)
+        .where(and(eq(rooms.id, input.roomId), eq(rooms.propertyId, input.propertyId)))
+        .limit(1);
+      const currentTypeId = current[0]?.roomTypeId ?? "";
+      if (!currentTypeId) return { ok: false as const, error: "FO_ROOM_UPDATE_FAILED" as const };
+      const nextTypeId = input.roomTypeId ?? currentTypeId;
+      if (input.roomTypeId && input.roomTypeId !== currentTypeId) {
+        const typeOk = await tx.execute(sql`
+          select id from v2.room_types
+          where id = ${input.roomTypeId}::uuid and property_id = ${input.propertyId}::uuid
+          limit 1`);
+        if (typeOk.length === 0) return { ok: false as const, error: "ROOM_TYPE_NOT_IN_PROPERTY" as const };
+        const assigned = await tx.execute(sql`
+          select id from v2.room_assignments
+          where property_id = ${input.propertyId}::uuid
+            and room_id = ${input.roomId}::uuid
+            and active
+          limit 1`);
+        if (assigned.length > 0) return { ok: false as const, error: "ROOM_CATEGORY_ASSIGNED" as const };
+      }
       const clash = await tx.execute(sql`
         select id from v2.rooms
         where property_id = ${input.propertyId}::uuid and number = ${input.number}
@@ -1501,9 +1600,20 @@ export async function updateRoomPersist(
       if (clash.length > 0) return { ok: false as const, error: "ROOM_NUMBER_TAKEN" as const };
       await tx
         .update(rooms)
-        .set({ number: input.number, floor: input.floor, version: sql`${rooms.version} + 1` })
+        .set({
+          number: input.number,
+          floor: input.floor,
+          roomTypeId: nextTypeId,
+          version: sql`${rooms.version} + 1`,
+        })
         .where(and(eq(rooms.id, input.roomId), eq(rooms.propertyId, input.propertyId)));
-      return { ok: true as const, id: input.roomId, number: input.number, floor: input.floor };
+      return {
+        ok: true as const,
+        id: input.roomId,
+        number: input.number,
+        floor: input.floor,
+        roomTypeId: nextTypeId,
+      };
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

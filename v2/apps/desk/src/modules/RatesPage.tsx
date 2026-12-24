@@ -23,6 +23,8 @@ import { StripGstPinPanel } from "./rates/StripGstPinPanel";
 import {
   cellBandNet,
   cellsForCard,
+  rateCardCloneLabel,
+  rateCardCloneSources,
   useCommercialStore,
   type MealPlan,
   type OccupancyBand,
@@ -264,6 +266,9 @@ export function RatesPage() {
     () => rateCards.filter((c) => c.active),
     [rateCards],
   );
+  const cloneSources = useMemo(() => rateCardCloneSources(rateCards), [rateCards]);
+  const cloneOn = cloneSources.filter((c) => c.active);
+  const cloneOff = cloneSources.filter((c) => !c.active);
   const filteredCards = useMemo(() => {
     const q = cardQuery.trim().toLowerCase();
     if (!q) return activeCards;
@@ -515,11 +520,22 @@ export function RatesPage() {
               onChange={(e) => setCloneFrom(e.target.value)}
               className="hos-input rounded-xl px-3 py-2 text-xs"
             >
-              {activeCards.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} · {c.name}
-                </option>
-              ))}
+              <optgroup label="On">
+                {cloneOn.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {rateCardCloneLabel(c)}
+                  </option>
+                ))}
+              </optgroup>
+              {cloneOff.length > 0 ? (
+                <optgroup label="Off">
+                  {cloneOff.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {rateCardCloneLabel(c)}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
             </select>
           </label>
           {agentKind ? (

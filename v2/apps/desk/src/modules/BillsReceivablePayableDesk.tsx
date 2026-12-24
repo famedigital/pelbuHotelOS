@@ -16,7 +16,16 @@ import {
 } from "@hos-v2/domain";
 import { Button, DeskSidebar } from "@hos-v2/ui";
 import { newIdempotencyKey } from "../lib/api";
+import { useCommercialStore } from "../lib/commercial-store";
 import { useFrontOfficeStore } from "../lib/front-office-store";
+import {
+  moneyReceiptVoucherNo,
+  openMoneyReceiptPrint,
+  type MoneyReceiptHotel,
+  type MoneyReceiptInput,
+} from "../lib/money-receipt-print";
+import { readDeskProperty, readDeskStaff } from "../lib/desk-session";
+import { resolveLogoSrc } from "../lib/rate-share-remote";
 import { useSettingsStore } from "../lib/settings-store";
 import {
   fetchBillsLedger,
@@ -54,10 +63,6 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function escHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
 const AGENT_CHANNEL_LABEL: Record<SettlementChannel, string> = {
   Cash: "Cash",
   mBoB: "mBoB",
@@ -81,42 +86,61 @@ type ApplyState = Record<string, { checked: boolean; applyRaw: string }>;
 
 type Slip = {
   voucherId: string;
+  voucherNo: string;
   partyName: string;
+  partyPhone: string | null;
   date: string;
   paid: number;
   tds: number;
   mop: string;
   reference: string | null;
+  notes: string | null;
   applied: { refNo: string; amount: number }[];
   onAccount: number;
 };
 
-function slipHtml(hotel: string, side: BillsSide, s: Slip): string {
-  const title = side === "payable" ? "PAYMENT VOUCHER" : "MONEY RECEIPT";
-  const rows = s.applied
-    .map((a) => `<tr><td>${escHtml(a.refNo)}</td><td class="r">${fmtNu(a.amount)}</td></tr>`)
-    .join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
-<style>body{font-family:Georgia,serif;margin:24px;color:#111;max-width:420px}h1{font-size:15px;margin:0}
-h2{font-size:13px;margin:4px 0 12px;letter-spacing:.12em}table{width:100%;border-collapse:collapse;font-size:12px}
-td,th{border-bottom:1px solid #ccc;padding:4px 2px;text-align:left}.r{text-align:right;font-variant-numeric:tabular-nums}
-.k{font-size:12px;margin:2px 0}.sig{margin-top:36px;border-top:1px solid #111;width:180px;font-size:11px;padding-top:4px}</style>
-</head><body><h1>${escHtml(hotel)}</h1><h2>${title}</h2>
-<p class="k"><b>${side === "payable" ? "Paid to" : "Received from"}:</b> ${escHtml(s.partyName)}</p>
-<p class="k"><b>Date:</b> ${escHtml(s.date)} · <b>Voucher:</b> ${escHtml(s.voucherId.slice(0, 8).toUpperCase())}</p>
-<p class="k"><b>Mode:</b> ${escHtml(s.mop)}${s.reference ? ` · <b>Ref:</b> ${escHtml(s.reference)}` : ""}</p>
-<p class="k"><b>Amount:</b> Nu ${fmtNu(s.paid)}${s.tds > 0 ? ` · TDS withheld Nu ${fmtNu(s.tds)}` : ""}</p>
-<table><thead><tr><th>Applied to bill</th><th class="r">Nu</th></tr></thead><tbody>${rows}
-${s.onAccount > 0.005 ? `<tr><td>On account</td><td class="r">${fmtNu(s.onAccount)}</td></tr>` : ""}</tbody></table>
-<div class="sig">Authorised signatory</div>
-<script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`;
+function hotelPrintProfile(): MoneyReceiptHotel {
+  const s = useSettingsStore.getState();
+  const property = readDeskProperty();
+  return {
+    slug: property?.slug ?? "",
+    name: s.hotelName,
+    dzongkhag: s.dzongkhag,
+    address: s.address,
+    phone: s.phone,
+    email: s.email,
+    tpn: s.tpn,
+    tradeLicense: s.tradeLicense,
+    logoUrl: resolveLogoSrc(s.logoUrl),
+    bankName: s.bankName,
+    bankAccount: s.bnbAccountNo,
+    mbobAccount: s.mbobAccount,
+    preparedBy: readDeskStaff()?.fullName ?? "",
+    invoiceFooter: s.invoiceFooter,
+  };
 }
 
-function openPrint(html: string): boolean {
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-  const w = window.open(url, "_blank");
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return w != null;
+function slipToPrint(side: BillsSide, s: Slip): MoneyReceiptInput {
+  return {
+    hotel: hotelPrintProfile(),
+    side,
+    voucherNo: s.voucherNo,
+    date: s.date,
+    partyName: s.partyName,
+    partyPhone: s.partyPhone,
+    paid: s.paid,
+    tds: s.tds,
+    mop: s.mop,
+    reference: s.reference,
+    notes: s.notes,
+    applied: s.applied,
+    onAccount: s.onAccount,
+    printedAt: new Date(),
+  };
+}
+
+function canReprintLedgerRow(voucherType: string): boolean {
+  return voucherType === "Receipt" || voucherType === "On account" || voucherType === "Payment";
 }
 
 function csvCell(v: string | number): string {
@@ -127,8 +151,7 @@ function csvCell(v: string | number): string {
 export function BillsReceivablePayableDesk() {
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const applyAgencyLineAcks = useFrontOfficeStore((s) => s.applyAgencyLineAcks);
-  const hotelName = useSettingsStore((s) => s.hotelName);
-
+  const hydrateAgentLedger = useCommercialStore((s) => s.hydrateAgentLedger);
   const [side, setSide] = useState<BillsSide>("receivable");
   const [view, setView] = useState<"list" | "ledger">("list");
   const [asOf, setAsOf] = useState(businessDate);
@@ -388,12 +411,15 @@ export function BillsReceivablePayableDesk() {
       }
       setLastSlip({
         voucherId: res.data.voucherId,
+        voucherNo: moneyReceiptVoucherNo(side, res.data.voucherId),
         partyName: ledger?.party.name ?? selected.name,
+        partyPhone: ledger?.party.phone ?? selected.phone,
         date: voucherDate,
         paid,
         tds,
         mop: mopLabel,
         reference: reference.trim() || null,
+        notes: notes.trim() || null,
         applied: res.data.allocations.map((a) => ({ refNo: refByTarget.get(a.targetId) ?? "—", amount: a.amount })),
         onAccount: res.data.onAccount,
       });
@@ -415,12 +441,44 @@ export function BillsReceivablePayableDesk() {
         console.error("[bills-desk] open items refresh failed", { err: errText(err) });
       }
       void loadLedger(selected);
+      if (side === "receivable") {
+        void hydrateAgentLedger().then((ledgerRes) => {
+          if (!ledgerRes.ok) console.error("[bills-desk] agent ledger refresh failed", ledgerRes.error);
+        });
+      }
     });
   };
 
-  const printSlip = () => {
-    if (!lastSlip) return;
-    if (!openPrint(slipHtml(hotelName, side, lastSlip))) toast.error("Allow pop-ups to print the slip");
+  const printSlip = (slip: Slip | null = lastSlip) => {
+    if (!slip) return;
+    if (!openMoneyReceiptPrint(slipToPrint(side, slip))) {
+      toast.error("Allow pop-ups to print the money receipt");
+    }
+  };
+
+  const reprintLedgerRow = (row: {
+    date: string;
+    amount: number;
+    voucherType: string;
+    vchNo: string;
+    label: string;
+    appliedTo?: { refNo: string; amount: number }[];
+  }) => {
+    if (!selected || !canReprintLedgerRow(row.voucherType)) return;
+    printSlip({
+      voucherId: row.vchNo,
+      voucherNo: row.vchNo,
+      partyName: ledger?.party.name ?? selected.name,
+      partyPhone: ledger?.party.phone ?? selected.phone,
+      date: row.date,
+      paid: row.amount,
+      tds: 0,
+      mop: row.label || row.voucherType,
+      reference: null,
+      notes: row.voucherType === "On account" ? "On account" : null,
+      applied: row.appliedTo ?? [],
+      onAccount: row.voucherType === "On account" ? row.amount : 0,
+    });
   };
 
   const statusBills: DeskBill[] = useMemo(() => {
@@ -695,12 +753,13 @@ export function BillsReceivablePayableDesk() {
                   <th className="px-3 py-2 text-right font-medium">Debit</th>
                   <th className="px-3 py-2 text-right font-medium">Credit</th>
                   <th className="px-3 py-2 text-right font-medium">Balance</th>
+                  <th className="px-3 py-2 font-medium">Print</th>
                 </tr>
               </thead>
               <tbody>
                 {ledgerLoading && !ledger ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-8 text-center text-[var(--hos-ink-3)]">Loading ledger…</td>
+                    <td colSpan={8} className="px-3 py-8 text-center text-[var(--hos-ink-3)]">Loading ledger…</td>
                   </tr>
                 ) : ledger ? (
                   <>
@@ -712,10 +771,11 @@ export function BillsReceivablePayableDesk() {
                       <td className="hos-num px-3 py-1.5 text-right">{ledger.opening > 0.005 ? fmtNu(ledger.opening) : ""}</td>
                       <td className="hos-num px-3 py-1.5 text-right">{ledger.opening < -0.005 ? fmtNu(-ledger.opening) : ""}</td>
                       <td className="hos-num px-3 py-1.5 text-right font-medium">{fmtNu(ledger.opening)}</td>
+                      <td />
                     </tr>
                     {ledger.rows.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-3 py-6 text-center text-[var(--hos-ink-3)]">No vouchers in this period</td>
+                        <td colSpan={8} className="px-3 py-6 text-center text-[var(--hos-ink-3)]">No vouchers in this period</td>
                       </tr>
                     ) : (
                       ledger.rows.map((r) => (
@@ -736,6 +796,20 @@ export function BillsReceivablePayableDesk() {
                           <td className="hos-num px-3 py-1.5 text-right">{r.debit > 0 ? fmtNu(r.debit) : ""}</td>
                           <td className="hos-num px-3 py-1.5 text-right">{r.credit > 0 ? fmtNu(r.credit) : ""}</td>
                           <td className="hos-num px-3 py-1.5 text-right font-medium">{fmtNu(r.balance)}</td>
+                          <td className="px-3 py-1.5">
+                            {canReprintLedgerRow(r.voucherType) ? (
+                              <button
+                                type="button"
+                                className="text-[11px] font-semibold text-[var(--hos-primary)]"
+                                data-testid={`bills-reprint-${r.id}`}
+                                onClick={() => reprintLedgerRow(r)}
+                              >
+                                Print
+                              </button>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
                         </tr>
                       ))
                     )}
@@ -747,6 +821,7 @@ export function BillsReceivablePayableDesk() {
                       <td />
                       <td />
                       <td className="hos-num px-3 py-1.5 text-right font-semibold">{fmtNu(ledger.closing)}</td>
+                      <td />
                     </tr>
                   </>
                 ) : null}
@@ -840,8 +915,8 @@ export function BillsReceivablePayableDesk() {
               footer={
                 <>
                   {lastSlip ? (
-                    <Button size="sm" variant="secondary" className="mb-2 w-full" onClick={printSlip} data-testid="bills-slip-print">
-                      <Printer className="size-3.5" /> Print slip · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
+                    <Button size="sm" variant="secondary" className="mb-2 w-full" onClick={() => printSlip()} data-testid="bills-slip-print">
+                      <Printer className="size-3.5" /> {side === "payable" ? "Print voucher" : "Print receipt"} · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
                     </Button>
                   ) : null}
                   <Button className="w-full" disabled={!canSave} onClick={submitVoucher} data-testid="bills-voucher-submit">

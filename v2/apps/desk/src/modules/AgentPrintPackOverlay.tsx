@@ -55,6 +55,9 @@ export function AgentPrintPackOverlay({
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
   const season = useCommercialStore((s) => s.season);
+  const hydrateAgentLedger = useCommercialStore((s) => s.hydrateAgentLedger);
+  const liveAgents = useCommercialStore((s) => s.agents);
+  const liveAgent = agent ? (liveAgents.find((a) => a.id === agent.id) ?? agent) : null;
 
   const rooms = useFrontOfficeStore((s) => s.rooms);
 
@@ -69,7 +72,10 @@ export function AgentPrintPackOverlay({
     if (!open || !agent) return;
     datesTouchedRef.current = false;
     setSections(sectionsForPreset("clientPack"));
-  }, [open, agent?.id]);
+    void hydrateAgentLedger().then((res) => {
+      if (!res.ok) console.error("[agent-statement] ledger refresh failed", res.error);
+    });
+  }, [open, agent?.id, hydrateAgentLedger]);
 
   /* Stays / docs hydrate after open — keep widening the default until staff edit a date. */
   useEffect(() => {
@@ -117,9 +123,9 @@ export function AgentPrintPackOverlay({
     : "";
 
   const pack = useMemo(() => {
-    if (!agent || !from || !to) return null;
+    if (!liveAgent || !from || !to) return null;
     return buildAgentPrintPack({
-      agent,
+      agent: liveAgent,
       stays,
       fiscalDocs,
       sections,
@@ -137,7 +143,7 @@ export function AgentPrintPackOverlay({
       proformaLinesForStay,
     });
   }, [
-    agent,
+    liveAgent,
     stays,
     fiscalDocs,
     sections,

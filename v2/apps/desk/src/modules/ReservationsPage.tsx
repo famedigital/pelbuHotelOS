@@ -28,6 +28,7 @@ import {
 } from "../lib/front-office-store";
 import { runCommand } from "../lib/api";
 import { buildPartneredAgentRows } from "../lib/b2b-portfolio";
+import { flagForNationality } from "../lib/nationalities";
 import { useCommercialStore } from "../lib/commercial-store";
 import { DEMO_MOU_PROPERTY_ID, useMouStore } from "../lib/mou-store";
 import { useExtrasStore } from "../lib/extras-store";
@@ -96,19 +97,6 @@ type AttentionItem = {
   onClick?: () => void;
   to?: string;
   title?: string;
-};
-
-const FLAG: Record<string, string> = {
-  French: "🇫🇷",
-  German: "🇩🇪",
-  Swiss: "🇨🇭",
-  Singaporean: "🇸🇬",
-  Bhutanese: "🇧🇹",
-  Indian: "🇮🇳",
-  Italian: "🇮🇹",
-  American: "🇺🇸",
-  British: "🇬🇧",
-  Japanese: "🇯🇵",
 };
 
 function statusTone(
@@ -755,7 +743,7 @@ export function ReservationsPage() {
   const renderMobileStay = (s: Stay) => {
                   const bal = balances[s.id] ?? 0;
                   const paid = paidById[s.id] ?? 0;
-                  const flag = FLAG[s.nationality] ?? "🏳️";
+                  const flag = flagForNationality(s.nationality);
                   return (
                     <li key={s.id}>
                       <div className="hos-cell flex min-h-12 w-full flex-col gap-2 rounded-xl p-3">
@@ -871,7 +859,7 @@ export function ReservationsPage() {
 
   const renderDesktopStay = (s: Stay, nestedIndex?: number) => {
                       const bal = balances[s.id] ?? 0;
-                      const flag = FLAG[s.nationality] ?? "🏳️";
+                      const flag = flagForNationality(s.nationality);
                       const follow = isCheckoutUnpaid(s, bal);
                       return (
                         <motion.tr

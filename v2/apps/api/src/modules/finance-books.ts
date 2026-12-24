@@ -3,7 +3,7 @@
  *
  * Reads (desk session, property from the token):
  * - GET /v1/finance/books?from&to          P&L, balance sheet, trial balance, income heads, day book
- * - GET /v1/finance/income?mode&from&to    folio (posted, incl. not invoiced) | tax_invoice (issued only)
+ * - GET /v1/finance/income?mode&from&to    folio (posted + walk-in POS) | tax_invoice (issued only)
  * - GET /v1/finance/heads                  chart of account heads (seeded on first read)
  * - GET /v1/finance/expenses?from&to
  * - GET /v1/finance/vouchers?from&to
@@ -18,6 +18,7 @@ import {
   buildFolioIncomeRows,
   buildHotelBooks,
   buildTaxInvoiceIncomeRows,
+  buildWalkInPosIncomeRows,
   folioKindHead,
   INCOME_HEAD_LABEL,
   normalizeHeadName,
@@ -27,7 +28,9 @@ import {
   validateVoucherLines,
   type AccountGroup,
   type BooksInput,
+  type FolioIncomeSource,
   type IncomeHead,
+  type PosIncomeItem,
 } from "@hos-v2/domain";
 import { queryParams, requireDb, withSqlTransaction, type TxQueryFn } from "@hos-v2/db";
 import { z } from "zod";
@@ -413,6 +416,232 @@ export async function loadDayBook(run: TxQueryFn, propertyId: string, from: stri
 
 /* ----------------------------------------------------------------- income */
 
+type FolioIncomeSql = {
+  id: string;
+  created_at: string;
+  kind: string;
+  description: string;
+  net: string;
+  sc: string;
+  gst: string;
+  total: string;
+  confirmation_no: string | null;
+  guest: string | null;
+  payer_type: string;
+  invoiced: boolean;
+  folio_id?: string;
+};
+
+function mapFolioIncomeSource(l: FolioIncomeSql, posItems?: PosIncomeItem[] | null): FolioIncomeSource {
+  return {
+    lineId: l.id,
+    postedAt: l.created_at,
+    kind: l.kind,
+    description: l.description,
+    net: n(l.net),
+    sc: n(l.sc),
+    gst: n(l.gst),
+    total: n(l.total),
+    confirmationNo: l.confirmation_no,
+    guestName: l.guest,
+    roomNumber: null,
+    payer: l.payer_type,
+    invoiced: l.invoiced,
+    posItems: posItems ?? null,
+  };
+}
+
+async function loadPosItemsByOrder(
+  run: TxQueryFn,
+  propertyId: string,
+  orderIds: string[],
+): Promise<Map<string, PosIncomeItem[]>> {
+  const out = new Map<string, PosIncomeItem[]>();
+  if (orderIds.length === 0) return out;
+  const rows = await run<{
+    order_id: string;
+    item_name: string;
+    station: string | null;
+    line_net: string;
+    voided: boolean;
+    category: string | null;
+    outlet_label: string | null;
+  }>(
+    `SELECT pol.order_id::text, pol.item_name, COALESCE(mi.station, pol.station) AS station,
+            pol.line_net::text, pol.voided, mi.category,
+            COALESCE(ou.name, ou.outlet_type) AS outlet_label
+       FROM v2.pos_order_lines pol
+       JOIN v2.pos_orders po ON po.id = pol.order_id AND po.property_id = pol.property_id
+       LEFT JOIN v2.menu_items mi ON mi.id = pol.menu_item_id AND mi.property_id = pol.property_id
+       LEFT JOIN v2.pos_outlets ou ON ou.id = po.outlet_id AND ou.property_id = po.property_id
+      WHERE pol.property_id = $1::uuid AND pol.order_id = ANY($2::uuid[])`,
+    [propertyId, orderIds],
+  );
+  for (const row of rows) {
+    const list = out.get(row.order_id) ?? [];
+    list.push({
+      name: row.item_name,
+      category: row.category,
+      station: row.station,
+      outletLabel: row.outlet_label,
+      lineNet: n(row.line_net),
+      voided: row.voided,
+    });
+    out.set(row.order_id, list);
+  }
+  return out;
+}
+
+const ORDER_ID_PREFIX_RE = /#([0-9a-f]{8})\b/i;
+
+function addOrderToLine(map: Map<string, string[]>, lineId: string, orderId: string) {
+  const list = map.get(lineId) ?? [];
+  if (!list.includes(orderId)) list.push(orderId);
+  map.set(lineId, list);
+}
+
+async function loadPosItemsByFolioLine(
+  run: TxQueryFn,
+  propertyId: string,
+  folioLineIds: string[],
+): Promise<Map<string, PosIncomeItem[]>> {
+  const out = new Map<string, PosIncomeItem[]>();
+  if (folioLineIds.length === 0) return out;
+
+  const lines = await run<{ id: string; folio_id: string; description: string; total: string }>(
+    `SELECT id::text, folio_id::text, description, total_amount::text AS total
+       FROM v2.folio_lines
+      WHERE property_id = $1::uuid AND id = ANY($2::uuid[])`,
+    [propertyId, folioLineIds],
+  );
+  const folioIds = [...new Set(lines.map((l) => l.folio_id).filter(Boolean))];
+  const payments = await run<{
+    folio_line_id: string | null;
+    folio_id: string | null;
+    order_id: string;
+    amount: string;
+  }>(
+    `SELECT pp.folio_line_id::text, pp.folio_id::text, pp.order_id::text, pp.amount::text
+       FROM v2.pos_payments pp
+      WHERE pp.property_id = $1::uuid
+        AND pp.tender = 'room_charge'
+        AND (
+          pp.folio_line_id = ANY($2::uuid[])
+          OR ($3::uuid[] <> '{}'::uuid[] AND pp.folio_id = ANY($3::uuid[]))
+        )`,
+    [propertyId, folioLineIds, folioIds],
+  );
+
+  const ordersByLine = new Map<string, string[]>();
+  const usedOrders = new Set<string>();
+  for (const pay of payments) {
+    if (!pay.folio_line_id) continue;
+    addOrderToLine(ordersByLine, pay.folio_line_id, pay.order_id);
+    usedOrders.add(pay.order_id);
+  }
+
+  const unmatched = lines.filter((line) => (ordersByLine.get(line.id) ?? []).length === 0);
+  const unusedPays = payments.filter((pay) => !usedOrders.has(pay.order_id));
+  for (const line of unmatched) {
+    const target = Number(line.total) || 0;
+    let best: { orderId: string; gap: number } | null = null;
+    for (const pay of unusedPays) {
+      if (pay.folio_id !== line.folio_id || usedOrders.has(pay.order_id)) continue;
+      const gap = Math.abs((Number(pay.amount) || 0) - target);
+      if (!best || gap < best.gap) best = { orderId: pay.order_id, gap };
+    }
+    if (best && best.gap <= 0.05) {
+      addOrderToLine(ordersByLine, line.id, best.orderId);
+      usedOrders.add(best.orderId);
+    }
+  }
+
+  const stillOpen = lines.filter((line) => (ordersByLine.get(line.id) ?? []).length === 0);
+  const prefixes = [
+    ...new Set(
+      stillOpen
+        .map((line) => ORDER_ID_PREFIX_RE.exec(line.description)?.[1]?.toLowerCase() ?? "")
+        .filter(Boolean),
+    ),
+  ];
+  if (prefixes.length > 0) {
+    const orders = await run<{ id: string; prefix: string }>(
+      `SELECT po.id::text, left(po.id::text, 8) AS prefix
+         FROM v2.pos_orders po
+        WHERE po.property_id = $1::uuid
+          AND po.status = 'settled'
+          AND left(po.id::text, 8) = ANY($2::text[])`,
+      [propertyId, prefixes],
+    );
+    const byPrefix = new Map(orders.map((o) => [o.prefix, o.id]));
+    for (const line of stillOpen) {
+      const prefix = ORDER_ID_PREFIX_RE.exec(line.description)?.[1]?.toLowerCase();
+      const orderId = prefix ? byPrefix.get(prefix) : undefined;
+      if (!orderId || usedOrders.has(orderId)) continue;
+      addOrderToLine(ordersByLine, line.id, orderId);
+      usedOrders.add(orderId);
+    }
+  }
+
+  const orderIds = [...new Set([...ordersByLine.values()].flat())];
+  const byOrder = await loadPosItemsByOrder(run, propertyId, orderIds);
+  for (const [lineId, ids] of ordersByLine) {
+    const items = ids.flatMap((id) => byOrder.get(id) ?? []);
+    if (items.length > 0) out.set(lineId, items);
+  }
+  return out;
+}
+
+async function loadFolioIncomeLines(
+  run: TxQueryFn,
+  propertyId: string,
+  from: string,
+  to: string,
+): Promise<FolioIncomeSql[]> {
+  return run<FolioIncomeSql>(
+    `SELECT fl.id::text, fl.created_at::text, fl.kind, fl.description,
+            fl.net_amount::text AS net, fl.sc_amount::text AS sc, fl.gst_amount::text AS gst,
+            fl.total_amount::text AS total, b.confirmation_no, g.full_name AS guest, f.payer_type,
+            fl.folio_id::text AS folio_id,
+            EXISTS (SELECT 1 FROM v2.fiscal_docs d
+                     WHERE d.property_id = fl.property_id AND d.folio_id = fl.folio_id
+                       AND d.kind = 'INV' AND d.status = 'issued' AND d.superseded_by IS NULL
+                       AND d.created_at >= fl.created_at) AS invoiced
+       FROM v2.folio_lines fl
+       JOIN v2.folios f ON f.id = fl.folio_id AND f.property_id = fl.property_id
+       LEFT JOIN v2.bookings b ON b.id = f.booking_id
+       LEFT JOIN v2.guests g ON g.id = b.guest_id
+      WHERE fl.property_id = $1::uuid AND ${LOCAL_DAY("fl.created_at")} BETWEEN $2::date AND $3::date
+        AND fl.kind <> ALL($4::text[])
+      ORDER BY fl.created_at
+      LIMIT 5000`,
+    [propertyId, from, to, NON_REVENUE],
+  );
+}
+
+async function loadFolioLinesForFolios(
+  run: TxQueryFn,
+  propertyId: string,
+  folioIds: string[],
+): Promise<FolioIncomeSql[]> {
+  if (folioIds.length === 0) return [];
+  return run<FolioIncomeSql>(
+    `SELECT fl.id::text, fl.created_at::text, fl.kind, fl.description,
+            fl.net_amount::text AS net, fl.sc_amount::text AS sc, fl.gst_amount::text AS gst,
+            fl.total_amount::text AS total, b.confirmation_no, g.full_name AS guest, f.payer_type,
+            fl.folio_id::text AS folio_id,
+            true AS invoiced
+       FROM v2.folio_lines fl
+       JOIN v2.folios f ON f.id = fl.folio_id AND f.property_id = fl.property_id
+       LEFT JOIN v2.bookings b ON b.id = f.booking_id
+       LEFT JOIN v2.guests g ON g.id = b.guest_id
+      WHERE fl.property_id = $1::uuid AND fl.folio_id = ANY($2::uuid[])
+        AND fl.kind <> ALL($3::text[])
+      ORDER BY fl.created_at`,
+    [propertyId, folioIds, NON_REVENUE],
+  );
+}
+
 export async function loadIncome(
   run: TxQueryFn,
   propertyId: string,
@@ -421,53 +650,61 @@ export async function loadIncome(
   to: string,
 ) {
   if (mode === "folio") {
-    const lines = await run<{
-      id: string;
-      created_at: string;
-      kind: string;
-      description: string;
-      net: string;
-      sc: string;
-      gst: string;
-      total: string;
-      confirmation_no: string | null;
-      guest: string | null;
-      payer_type: string;
-      invoiced: boolean;
-    }>(
-      `SELECT fl.id::text, fl.created_at::text, fl.kind, fl.description,
-              fl.net_amount::text AS net, fl.sc_amount::text AS sc, fl.gst_amount::text AS gst,
-              fl.total_amount::text AS total, b.confirmation_no, g.full_name AS guest, f.payer_type,
-              EXISTS (SELECT 1 FROM v2.fiscal_docs d
-                       WHERE d.property_id = fl.property_id AND d.folio_id = fl.folio_id
-                         AND d.kind = 'INV' AND d.status = 'issued' AND d.superseded_by IS NULL
-                         AND d.created_at >= fl.created_at) AS invoiced
-         FROM v2.folio_lines fl
-         JOIN v2.folios f ON f.id = fl.folio_id AND f.property_id = fl.property_id
-         LEFT JOIN v2.bookings b ON b.id = f.booking_id
-         LEFT JOIN v2.guests g ON g.id = b.guest_id
-        WHERE fl.property_id = $1::uuid AND ${LOCAL_DAY("fl.created_at")} BETWEEN $2::date AND $3::date
-          AND fl.kind <> ALL($4::text[])
-        ORDER BY fl.created_at
-        LIMIT 5000`,
-      [propertyId, from, to, NON_REVENUE],
-    );
-    const rows = buildFolioIncomeRows(
-      lines.map((l) => ({
-        lineId: l.id,
-        postedAt: l.created_at,
-        kind: l.kind,
-        description: l.description,
-        net: n(l.net),
-        sc: n(l.sc),
-        gst: n(l.gst),
-        total: n(l.total),
-        confirmationNo: l.confirmation_no,
-        guestName: l.guest,
-        roomNumber: null,
-        payer: l.payer_type,
-        invoiced: l.invoiced,
+    const [lines, walkIn] = await Promise.all([
+      loadFolioIncomeLines(run, propertyId, from, to),
+      run<{
+        id: string;
+        invoice_no: string | null;
+        day: string;
+        net: string;
+        sc: string;
+        gst: string;
+        total: string;
+        label: string | null;
+        room_paid: string;
+      }>(
+        `SELECT po.id::text, po.invoice_no,
+                COALESCE(po.business_date, ${LOCAL_DAY("po.settled_at")})::text AS day,
+                po.net_amount::text AS net, po.sc_amount::text AS sc, po.gst_amount::text AS gst,
+                po.total_amount::text AS total, po.table_label AS label,
+                COALESCE((SELECT sum(pp.amount) FROM v2.pos_payments pp
+                           WHERE pp.order_id = po.id AND pp.property_id = po.property_id
+                             AND pp.tender = 'room_charge'), 0)::text AS room_paid
+           FROM v2.pos_orders po
+          WHERE po.property_id = $1::uuid AND po.status = 'settled'
+            AND COALESCE(po.business_date, ${LOCAL_DAY("po.settled_at")}) BETWEEN $2::date AND $3::date
+          ORDER BY 3
+          LIMIT 5000`,
+        [propertyId, from, to],
+      ),
+    ]);
+    const fbIds = lines.filter((l) => l.kind === "fb" || l.kind === "adjustment").map((l) => l.id);
+    const [folioPos, walkInItems] = await Promise.all([
+      loadPosItemsByFolioLine(run, propertyId, fbIds),
+      loadPosItemsByOrder(
+        run,
+        propertyId,
+        walkIn.map((o) => o.id),
+      ),
+    ]);
+    const folioRows = buildFolioIncomeRows(lines.map((l) => mapFolioIncomeSource(l, folioPos.get(l.id) ?? null)));
+    const walkRows = buildWalkInPosIncomeRows(
+      walkIn.map((o) => ({
+        orderId: o.id,
+        postedAt: o.day,
+        invoiceNo: o.invoice_no,
+        tableLabel: o.label,
+        net: n(o.net),
+        sc: n(o.sc),
+        gst: n(o.gst),
+        total: n(o.total),
+        roomPaid: n(o.room_paid),
+        invoiced: Boolean(o.invoice_no),
+        items: walkInItems.get(o.id) ?? [],
       })),
+    );
+    const rows = [...folioRows, ...walkRows].sort(
+      (a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref) || a.id.localeCompare(b.id),
     );
     return { rows, summary: summarizeIncome("folio", rows) };
   }
@@ -486,12 +723,14 @@ export async function loadIncome(
       guest_name: string | null;
       stay_ref: string | null;
       superseded_by: string | null;
+      folio_id: string | null;
+      booking_id: string | null;
     }>(
       `SELECT d.id::text, d.doc_no, d.kind, d.status, d.created_at::text, COALESCE(d.amount, 0)::text AS amount,
               d.settlement_status,
               COALESCE((SELECT sum(p.amount) FROM v2.payments p
                          WHERE p.fiscal_doc_id = d.id AND p.property_id = d.property_id), 0)::text AS paid,
-              d.party, d.guest_name, d.stay_ref, d.superseded_by::text
+              d.party, d.guest_name, d.stay_ref, d.superseded_by::text, d.folio_id::text, d.booking_id::text
          FROM v2.fiscal_docs d
         WHERE d.property_id = $1::uuid AND d.kind IN ('INV', 'PSBN')
           AND ${LOCAL_DAY("d.created_at")} BETWEEN $2::date AND $3::date
@@ -510,21 +749,125 @@ export async function loadIncome(
       [propertyId, from, to],
     ),
   ]);
+
+  const bookingIds = [...new Set(docs.map((d) => d.booking_id).filter((id): id is string => Boolean(id)))];
+  const stayRefs = [...new Set(docs.map((d) => d.stay_ref).filter((v): v is string => Boolean(v)))];
+  const folioFromBooking =
+    bookingIds.length === 0 && stayRefs.length === 0
+      ? []
+      : await run<{
+          folio_id: string;
+          booking_id: string | null;
+          confirmation_no: string | null;
+          payer_type: string | null;
+        }>(
+          `SELECT f.id::text AS folio_id, f.booking_id::text, b.confirmation_no, f.payer_type
+             FROM v2.folios f
+             LEFT JOIN v2.bookings b ON b.id = f.booking_id AND b.property_id = f.property_id
+            WHERE f.property_id = $1::uuid
+              AND (
+                ($2::uuid[] <> '{}'::uuid[] AND f.booking_id = ANY($2::uuid[]))
+                OR ($3::text[] <> '{}'::text[] AND b.confirmation_no = ANY($3::text[]))
+              )`,
+          [propertyId, bookingIds, stayRefs],
+        );
+  const folioByBooking = new Map<string, Array<{ id: string; payer: string }>>();
+  const folioByStay = new Map<string, Array<{ id: string; payer: string }>>();
+  for (const row of folioFromBooking) {
+    const entry = { id: row.folio_id, payer: (row.payer_type ?? "guest").toLowerCase() };
+    if (row.booking_id) {
+      const list = folioByBooking.get(row.booking_id) ?? [];
+      list.push(entry);
+      folioByBooking.set(row.booking_id, list);
+    }
+    if (row.confirmation_no) {
+      const list = folioByStay.get(row.confirmation_no) ?? [];
+      list.push(entry);
+      folioByStay.set(row.confirmation_no, list);
+    }
+  }
+  const pickFolios = (rows: Array<{ id: string; payer: string }> | undefined) => {
+    if (!rows || rows.length === 0) return [];
+    if (rows.length === 1) return [rows[0]!.id];
+    const guest = rows.filter((r) => r.payer === "guest").map((r) => r.id);
+    return guest.length > 0 ? guest : rows.map((r) => r.id);
+  };
+  const folioIdsForDoc = (d: { folio_id: string | null; booking_id: string | null; stay_ref: string | null }) => {
+    if (d.folio_id) return [d.folio_id];
+    if (d.booking_id) {
+      const ids = pickFolios(folioByBooking.get(d.booking_id));
+      if (ids.length > 0) return ids;
+    }
+    if (d.stay_ref) return pickFolios(folioByStay.get(d.stay_ref));
+    return [];
+  };
+  const folioIds = [...new Set(docs.flatMap((d) => folioIdsForDoc(d)))];
+  const invoiceNos = [
+    ...new Set([
+      ...docs.filter((d) => d.kind === "PSBN" || d.doc_no.startsWith("INV-POS-")).map((d) => d.doc_no),
+      ...posInv.map((o) => o.invoice_no),
+    ]),
+  ];
+  const [folioLines, psbnOrders, posItems] = await Promise.all([
+    loadFolioLinesForFolios(run, propertyId, folioIds),
+    invoiceNos.length === 0
+      ? Promise.resolve([] as { id: string; invoice_no: string }[])
+      : run<{ id: string; invoice_no: string }>(
+          `SELECT po.id::text, po.invoice_no
+             FROM v2.pos_orders po
+            WHERE po.property_id = $1::uuid AND po.invoice_no = ANY($2::text[])`,
+          [propertyId, invoiceNos],
+        ),
+    loadPosItemsByOrder(
+      run,
+      propertyId,
+      posInv.map((o) => o.id),
+    ),
+  ]);
+  const folioLinePos = await loadPosItemsByFolioLine(
+    run,
+    propertyId,
+    folioLines.filter((l) => l.kind === "fb" || l.kind === "adjustment").map((l) => l.id),
+  );
+  const psbnItems = await loadPosItemsByOrder(
+    run,
+    propertyId,
+    psbnOrders.map((o) => o.id),
+  );
+  const linesByFolio = new Map<string, FolioIncomeSource[]>();
+  for (const line of folioLines) {
+    const folioId = line.folio_id;
+    if (!folioId) continue;
+    const list = linesByFolio.get(folioId) ?? [];
+    list.push(mapFolioIncomeSource(line, folioLinePos.get(line.id) ?? null));
+    linesByFolio.set(folioId, list);
+  }
+  const orderByInvoice = new Map(psbnOrders.map((o) => [o.invoice_no, o.id]));
+  const knownPosInvoices = new Set(posInv.map((o) => o.invoice_no));
+
   const rows = buildTaxInvoiceIncomeRows([
-    ...docs.map((d) => ({
-      docId: d.id,
-      docNo: d.doc_no,
-      kind: d.kind,
-      status: d.status,
-      issuedAt: d.created_at,
-      amount: n(d.amount),
-      settlementStatus: d.settlement_status,
-      paidAmount: n(d.paid),
-      party: d.party,
-      guestName: d.guest_name,
-      stayRef: d.stay_ref,
-      supersededBy: d.superseded_by,
-    })),
+    ...docs
+      .filter((d) => !knownPosInvoices.has(d.doc_no))
+      .map((d) => {
+        const posBill = d.kind === "PSBN" || d.doc_no.startsWith("INV-POS-");
+        const folioLines = folioIdsForDoc(d).flatMap((id) => linesByFolio.get(id) ?? []);
+        return {
+          docId: d.id,
+          docNo: d.doc_no,
+          kind: posBill ? "PSBN" : d.kind,
+          status: d.status,
+          issuedAt: d.created_at,
+          amount: n(d.amount),
+          settlementStatus: d.settlement_status,
+          paidAmount: n(d.paid),
+          party: d.party,
+          guestName: d.guest_name,
+          stayRef: d.stay_ref,
+          supersededBy: d.superseded_by,
+          folioLines: folioLines.length > 0 ? folioLines : null,
+          posItems: posBill ? (psbnItems.get(orderByInvoice.get(d.doc_no) ?? "") ?? null) : null,
+        };
+      }),
     ...posInv.map((o) => ({
       docId: o.id,
       docNo: o.invoice_no,
@@ -538,6 +881,7 @@ export async function loadIncome(
       guestName: null,
       stayRef: null,
       supersededBy: null,
+      posItems: posItems.get(o.id) ?? null,
     })),
   ]);
   return { rows, summary: summarizeIncome("tax_invoice", rows) };

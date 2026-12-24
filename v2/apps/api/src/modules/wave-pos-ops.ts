@@ -124,15 +124,139 @@ registerCommand("pos.sales.list", async (raw, ctx) => {
   if (denied) return denied;
   if (!requireDb().ok) return dbRequiredError();
   const rows = await queryParams(
-    `SELECT * FROM v2.pos_orders
-     WHERE property_id = $1::uuid
-       AND ($2::date IS NULL OR business_date >= $2::date)
-       AND ($3::date IS NULL OR business_date <= $3::date)
-     ORDER BY created_at DESC
-     LIMIT $4 OFFSET $5`,
+    `SELECT o.*,
+            (SELECT count(*)::int FROM v2.pos_order_lines l
+              WHERE l.order_id = o.id AND l.property_id = o.property_id AND NOT l.voided) AS line_count,
+            (SELECT string_agg(DISTINCT p.tender, ' + ') FROM v2.pos_payments p
+              WHERE p.order_id = o.id AND p.property_id = o.property_id) AS tenders
+       FROM v2.pos_orders o
+      WHERE o.property_id = $1::uuid
+        AND ($2::date IS NULL OR o.business_date >= $2::date)
+        AND ($3::date IS NULL OR o.business_date <= $3::date)
+      ORDER BY o.created_at DESC
+      LIMIT $4 OFFSET $5`,
     [input.propertyId, input.from ?? null, input.to ?? null, input.limit, input.offset],
   );
   return { ok: true, data: { orders: rows } };
+});
+
+registerCommand("pos.recent.list", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      query: z.string().max(80).optional(),
+      limit: z.number().int().min(1).max(200).default(100),
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("pos", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const needle = input.query?.trim() ? `%${input.query.trim()}%` : null;
+  const rows = await queryParams(
+    `SELECT o.id::text, o.status, o.sale_path, o.table_label, o.invoice_no, o.business_date::text,
+            o.net_amount, o.sc_amount, o.gst_amount, o.total_amount, o.settled_at, o.created_at,
+            (SELECT count(*)::int FROM v2.pos_order_lines l
+              WHERE l.order_id = o.id AND l.property_id = o.property_id AND NOT l.voided) AS line_count,
+            (SELECT string_agg(DISTINCT p.tender, ' + ') FROM v2.pos_payments p
+              WHERE p.order_id = o.id AND p.property_id = o.property_id) AS tenders
+       FROM v2.pos_orders o
+      WHERE o.property_id = $1::uuid
+        AND o.status IN ('settled', 'void')
+        AND (
+          $2::text IS NULL
+          OR o.invoice_no ILIKE $2
+          OR o.table_label ILIKE $2
+          OR o.id::text ILIKE $2
+        )
+      ORDER BY COALESCE(o.settled_at, o.created_at) DESC
+      LIMIT $3`,
+    [input.propertyId, needle, input.limit],
+  );
+  return { ok: true, data: { orders: rows } };
+});
+
+registerCommand("pos.sales.get", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      orderId: z.string().uuid(),
+    })
+    .parse(raw);
+  const denied = assertPermission(ctx.actor, permission("pos", "view")) ?? assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const orders = await queryParams<{
+    id: string;
+    status: string;
+    invoice_no: string | null;
+    table_label: string | null;
+    sale_path: string | null;
+    business_date: string | null;
+    booking_id: string | null;
+    net_amount: string | number | null;
+    sc_amount: string | number | null;
+    gst_amount: string | number | null;
+    total_amount: string | number | null;
+    settled_at: string | null;
+  }>(
+    `SELECT id::text, status, invoice_no, table_label, sale_path, business_date::text,
+            booking_id::text, net_amount, sc_amount, gst_amount, total_amount, settled_at::text
+       FROM v2.pos_orders
+      WHERE id = $1::uuid AND property_id = $2::uuid
+      LIMIT 1`,
+    [input.orderId, input.propertyId],
+  );
+  const order = orders[0];
+  if (!order) return { ok: false, error: "Bill not found", code: "NOT_FOUND" };
+  const lines = await queryParams<{
+    item_name: string;
+    qty: string;
+    net_unit: string;
+    station: string | null;
+    category: string | null;
+  }>(
+    `SELECT l.item_name, l.qty::text, l.net_unit::text, l.station, m.category
+       FROM v2.pos_order_lines l
+       LEFT JOIN v2.menu_items m ON m.id = l.menu_item_id AND m.property_id = l.property_id
+      WHERE l.property_id = $1::uuid AND l.order_id = $2::uuid AND NOT l.voided
+      ORDER BY l.created_at ASC`,
+    [input.propertyId, input.orderId],
+  );
+  const payments = await queryParams<{ tender: string; amount: string }>(
+    `SELECT tender, amount::text
+       FROM v2.pos_payments
+      WHERE property_id = $1::uuid AND order_id = $2::uuid
+      ORDER BY created_at ASC`,
+    [input.propertyId, input.orderId],
+  );
+  const num = (v: string | number | null) => Number(v ?? 0) || 0;
+  return {
+    ok: true,
+    data: {
+      order: {
+        id: order.id,
+        status: order.status,
+        invoiceNo: order.invoice_no,
+        tableLabel: order.table_label,
+        salePath: order.sale_path,
+        businessDate: order.business_date,
+        bookingId: order.booking_id,
+        net: num(order.net_amount),
+        sc: num(order.sc_amount),
+        gst: num(order.gst_amount),
+        total: num(order.total_amount),
+        settledAt: order.settled_at,
+        lines: lines.map((l) => ({
+          name: l.item_name,
+          qty: Number(l.qty) || 0,
+          netUnit: Number(l.net_unit) || 0,
+          station: l.station,
+          category: l.category,
+        })),
+        payments: payments.map((p) => ({ tender: p.tender, amount: Number(p.amount) || 0 })),
+      },
+    },
+  };
 });
 
 /** Settled guest checks for one business date, with lines + tenders (Print Studio F&B pass). */

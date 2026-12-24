@@ -1,7 +1,8 @@
 /** POS Counter — GoKora restaurant Counter (HospitalityTouchTill) on durable server checks (`hosp.*`). */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { sessionPropertyId } from "../lib/api";
 import { HospitalityTouchTill } from "./pos-hosp/HospitalityTouchTill";
+import { RecentBillsSheet } from "./pos-hosp/RecentBillsSheet";
 import "../styles/pos-hosp.css";
 
 function useCompact(): boolean {
@@ -19,9 +20,13 @@ function useCompact(): boolean {
 export function PosPage() {
   const compact = useCompact();
   const propertyId = sessionPropertyId();
+  const [recentOpen, setRecentOpen] = useState(false);
+  const openRecent = useCallback(() => setRecentOpen(true), []);
+  const closeRecent = useCallback(() => setRecentOpen(false), []);
   return (
-    <div className="pos-hosp h-full min-h-0" data-testid="pos-counter">
-      <HospitalityTouchTill propertyId={propertyId} compact={compact} />
+    <div className="pos-hosp relative h-full min-h-0" data-testid="pos-counter">
+      <HospitalityTouchTill propertyId={propertyId} compact={compact} onRecent={openRecent} />
+      <RecentBillsSheet open={recentOpen} onClose={closeRecent} />
     </div>
   );
 }

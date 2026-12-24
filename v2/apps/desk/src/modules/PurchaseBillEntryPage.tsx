@@ -1,15 +1,22 @@
-import { Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Button, DeskSidebar } from "@hos-v2/ui";
+import { Button, EmptyState, SheetFrame, SheetGrid, SheetRibbon } from "@hos-v2/ui";
 import { formatNu } from "../lib/front-office-store";
 import { PURCHASE_CATEGORIES, purchaseUomToReceiveUnit, type PurchaseCategoryId } from "../lib/fiscal-store";
 import { useInventoryStore } from "../lib/inventory-store";
 import { hydrateInventoryFromApi } from "../lib/inventory-remote";
 import { ensureSupplierRemote, listSuppliersRemote } from "../lib/party-ledger-remote";
-import { fetchProcurementAdvances, newIdempotencyKey, postProcurementBill, type ProcurementAdvanceRow } from "../lib/procurement-remote";
+import {
+  fetchProcurementAdvances,
+  newIdempotencyKey,
+  postProcurementBill,
+  type ProcurementAdvanceRow,
+} from "../lib/procurement-remote";
 import { sessionPropertyId } from "../lib/api";
 import { rawAmount } from "../lib/finance-books-api";
+import { thimphuDay } from "../lib/register-range";
 
 type Line = {
   key: string;
@@ -20,25 +27,24 @@ type Line = {
   cost: string;
 };
 
-function todayThimphu(): string {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Thimphu" });
-}
+const UNITS = ["ea", "bottle", "carton", "ml"] as const;
 
 function blankLine(): Line {
   return { key: crypto.randomUUID(), skuId: "", itemName: "", qty: "1", unit: "ea", cost: "" };
 }
 
-export function PurchaseBillEntrySidebar({
-  onClose,
-  onSaved,
-}: {
-  onClose: () => void;
-  onSaved: () => void;
-}) {
+function defaultUnit(barKind?: string): string {
+  if (barKind === "spirit") return "bottle";
+  if (barKind === "beer") return "carton";
+  return "ea";
+}
+
+export function PurchaseBillEntryPage() {
+  const navigate = useNavigate();
   const skus = useInventoryStore((s) => s.skus);
   const [advances, setAdvances] = useState<ProcurementAdvanceRow[]>([]);
   const [billNo, setBillNo] = useState("");
-  const [billDate, setBillDate] = useState(todayThimphu);
+  const [billDate, setBillDate] = useState(thimphuDay);
   const [supplierName, setSupplierName] = useState("");
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [category, setCategory] = useState<PurchaseCategoryId>("grocery");
@@ -46,15 +52,19 @@ export function PurchaseBillEntrySidebar({
   const [journalNo, setJournalNo] = useState("");
   const [advanceId, setAdvanceId] = useState("");
   const [gstOn, setGstOn] = useState(true);
-  const [lines, setLines] = useState<Line[]>([blankLine(), blankLine(), blankLine()]);
+  const [lines, setLines] = useState<Line[]>(() => [blankLine(), blankLine(), blankLine(), blankLine(), blankLine()]);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const idem = useRef(newIdempotencyKey());
 
   useEffect(() => {
     void hydrateInventoryFromApi();
     void listSuppliersRemote().then((res) => {
       if (res.ok) setSuppliers(res.data.suppliers.map((s) => ({ id: s.id, name: s.name })));
-      else toast.error(res.error);
+      else {
+        setLoadError(res.error);
+        toast.error(res.error);
+      }
     });
     void fetchProcurementAdvances(sessionPropertyId())
       .then(setAdvances)
@@ -76,10 +86,31 @@ export function PurchaseBillEntrySidebar({
     [lines],
   );
   const taxable = Math.round(lineTotal * 100) / 100;
-  const gst = gstOn && category !== "veg_dairy" && category !== "utilities" && category !== "payroll"
-    ? Math.round(taxable * 0.05 * 100) / 100
-    : 0;
+  const gst =
+    gstOn && category !== "veg_dairy" && category !== "utilities" && category !== "payroll"
+      ? Math.round(taxable * 0.05 * 100) / 100
+      : 0;
   const grand = Math.round((taxable + gst) * 100) / 100;
+
+  const patchLine = (key: string, patch: Partial<Line>) => {
+    setLines((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  };
+
+  const pickSku = (key: string, skuId: string) => {
+    const sku = skus.find((s) => s.id === skuId);
+    setLines((rows) =>
+      rows.map((r) =>
+        r.key === key
+          ? {
+              ...r,
+              skuId,
+              itemName: sku?.name || r.itemName,
+              unit: sku ? defaultUnit(sku.barKind) : r.unit,
+            }
+          : r,
+      ),
+    );
+  };
 
   const save = async () => {
     if (!billNo.trim() || !supplierName.trim()) {
@@ -138,7 +169,7 @@ export function PurchaseBillEntrySidebar({
         description: formatNu(res.data.total),
       });
       void hydrateInventoryFromApi();
-      onSaved();
+      navigate("/purchases");
     } catch (err) {
       console.error("[purchases] save failed", err);
       toast.error(err instanceof Error ? err.message : "Bill not saved");
@@ -148,152 +179,222 @@ export function PurchaseBillEntrySidebar({
   };
 
   return (
-    <DeskSidebar
-      open
-      kicker="New bill"
-      title="New purchase bill"
-      onClose={onClose}
-      closeDisabled={saving}
-      testId="purchase-new-bill-sidebar"
-      width="lg"
-      footer={
-        <>
-          <p className="m-0 mb-2 text-[11px] font-semibold tabular-nums text-[var(--hos-ink)]">
-            Taxable {formatNu(taxable)} · GST {formatNu(gst)} · Total {formatNu(grand)}
-          </p>
-          <Button className="w-full" disabled={saving} onClick={() => void save()} data-testid="purchase-save-bill">
+    <SheetFrame>
+      <SheetRibbon
+        title="New bill"
+        find={
+          <>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--hos-line)] px-2 py-1 text-[11px] font-semibold"
+              onClick={() => navigate("/purchases")}
+            >
+              <ArrowLeft className="size-3.5" /> Bills
+            </button>
+            <input
+              list="purchase-suppliers"
+              aria-label="Supplier name"
+              value={supplierName}
+              onChange={(e) => setSupplierName(e.target.value)}
+              placeholder="Supplier…"
+              className="min-w-[10rem] flex-1 font-semibold"
+            />
+            <datalist id="purchase-suppliers">
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.name} />
+              ))}
+            </datalist>
+            <input
+              aria-label="Invoice number"
+              value={billNo}
+              onChange={(e) => setBillNo(e.target.value)}
+              placeholder="INV…"
+              className="w-[7.5rem] font-mono font-semibold"
+            />
+            <input type="date" aria-label="Bill date" value={billDate} onChange={(e) => setBillDate(e.target.value)} />
+            <select
+              aria-label="Category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as PurchaseCategoryId)}
+            >
+              {PURCHASE_CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            {(["cash", "credit", "bank", "card"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className="rounded-md border border-[var(--hos-line)] px-2 py-1 text-[11px] font-bold capitalize"
+                style={
+                  mode === m
+                    ? { background: "var(--hos-primary)", color: "var(--hos-on-primary, #fff)" }
+                    : undefined
+                }
+                onClick={() => setMode(m)}
+              >
+                {m === "credit" ? "Credit" : m === "cash" ? "Paid" : m}
+              </button>
+            ))}
+            <label className="inline-flex items-center gap-1 text-[11px] font-semibold">
+              <input type="checkbox" checked={gstOn} onChange={(e) => setGstOn(e.target.checked)} />
+              GST 5%
+            </label>
+          </>
+        }
+        totals={`Taxable ${formatNu(taxable)} · GST ${formatNu(gst)} · Total ${formatNu(grand)}`}
+        primary={
+          <Button size="sm" disabled={saving} onClick={() => void save()} data-testid="purchase-save-bill">
             {saving ? "Saving…" : "Save bill"}
           </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-2">
-        <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-          Supplier
-          <input
-            list="purchase-suppliers"
-            value={supplierName}
-            onChange={(e) => setSupplierName(e.target.value)}
-            placeholder="Supplier…"
-            className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm font-semibold"
-          />
-          <datalist id="purchase-suppliers">
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.name} />
-            ))}
-          </datalist>
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="grid min-w-0 gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-            Bill ref
-            <input value={billNo} onChange={(e) => setBillNo(e.target.value)} placeholder="INV" className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
-          </label>
-          <label className="grid min-w-0 gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-            Date
-            <input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
-          </label>
-        </div>
-        <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-          Category
-          <select value={category} onChange={(e) => setCategory(e.target.value as PurchaseCategoryId)} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm">
-            {PURCHASE_CATEGORIES.map((c) => (
-              <option key={c.id} value={c.id}>{c.label}</option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-          Terms
-          <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm">
-            <option value="credit">Credit AP</option>
-            <option value="cash">Cash</option>
-            <option value="bank">Bank</option>
-            <option value="card">Card</option>
-          </select>
-        </label>
-        {mode === "cash" ? (
+        }
+      />
+      {mode === "cash" ? (
+        <div className="shrink-0 px-2 py-1">
           <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-            Open advance
-            <select value={advanceId} onChange={(e) => setAdvanceId(e.target.value)} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs">
+            Open CFM advance
+            <select
+              aria-label="Open advance"
+              value={advanceId}
+              onChange={(e) => setAdvanceId(e.target.value)}
+              className="max-w-md rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+            >
               <option value="">Select advance…</option>
               {openAdvances.map((a) => (
-                <option key={a.id} value={a.id}>{a.purpose} · {formatNu(a.amountBtn - a.spentBtn - a.changeReturnedBtn)}</option>
+                <option key={a.id} value={a.id}>
+                  {a.purpose} · {formatNu(a.amountBtn - a.spentBtn - a.changeReturnedBtn)}
+                </option>
               ))}
             </select>
           </label>
-        ) : null}
-        {mode === "bank" ? (
-          <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+        </div>
+      ) : null}
+      {mode === "bank" ? (
+        <div className="shrink-0 px-2 py-1">
+          <label className="grid max-w-xs gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
             Journal / cheque
-            <input value={journalNo} onChange={(e) => setJournalNo(e.target.value)} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+            <input
+              aria-label="Journal / cheque"
+              value={journalNo}
+              onChange={(e) => setJournalNo(e.target.value)}
+              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+            />
           </label>
-        ) : null}
-        <label className="flex items-center gap-2 text-xs font-semibold text-[var(--hos-ink)]">
-          <input type="checkbox" checked={gstOn} onChange={(e) => setGstOn(e.target.checked)} />
-          GST 5%
-        </label>
-
-        <p className="m-0 pt-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">Lines</p>
-        {lines.map((line, idx) => {
-          const total = (Number(line.qty) || 0) * (Number(line.cost) || 0);
-          return (
-            <div key={line.key} className="grid gap-1.5 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
-              <div className="flex items-start gap-1">
-                <input
-                  value={line.itemName}
-                  onChange={(e) => setLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, itemName: e.target.value } : r)))}
-                  placeholder={idx === 0 ? "Type product name" : "Product"}
-                  className="min-w-0 flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-xs font-semibold"
-                />
-                <button
-                  type="button"
-                  aria-label="Remove line"
-                  className="mt-1 shrink-0 text-[var(--hos-ink-3)]"
-                  onClick={() => setLines((rows) => (rows.length <= 1 ? rows : rows.filter((r) => r.key !== line.key)))}
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </div>
-              <select
-                value={line.skuId}
-                onChange={(e) => {
-                  const sku = skus.find((s) => s.id === e.target.value);
-                  setLines((rows) =>
-                    rows.map((r) =>
-                      r.key === line.key
-                        ? { ...r, skuId: e.target.value, itemName: r.itemName || sku?.name || "", unit: sku?.barKind === "spirit" ? "bottle" : r.unit }
-                        : r,
-                    ),
-                  );
-                }}
-                className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-xs"
-              >
-                <option value="">No stock</option>
-                {skus.map((s) => (
-                  <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                ))}
-              </select>
-              <div className="grid grid-cols-3 gap-1.5">
-                <label className="grid min-w-0 gap-0.5 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                  Qty
-                  <input value={line.qty} onChange={(e) => setLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, qty: rawAmount(e.target.value) } : r)))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-right text-xs tabular-nums" />
-                </label>
-                <label className="grid min-w-0 gap-0.5 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                  Unit
-                  <input value={line.unit} onChange={(e) => setLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, unit: e.target.value } : r)))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-xs" />
-                </label>
-                <label className="grid min-w-0 gap-0.5 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
-                  Cost
-                  <input value={line.cost} onChange={(e) => setLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, cost: rawAmount(e.target.value) } : r)))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-right text-xs tabular-nums" />
-                </label>
-              </div>
-              <p className="m-0 text-right text-[11px] font-semibold tabular-nums text-[var(--hos-ink)]">{formatNu(total)}</p>
-            </div>
-          );
-        })}
-        <Button size="sm" variant="secondary" onClick={() => setLines((rows) => [...rows, blankLine()])}>
-          <Plus className="mr-1 size-3.5" /> Add line
-        </Button>
-      </div>
-    </DeskSidebar>
+        </div>
+      ) : null}
+      {loadError ? (
+        <p className="px-3 py-1 text-xs text-[var(--hos-ruby)]">{loadError}</p>
+      ) : null}
+      <SheetGrid>
+        <div className="hos-sheet-scroll min-h-0 flex-1">
+          {skus.length === 0 && lines.every((l) => !l.itemName) ? (
+            <p className="px-3 pt-2 text-[11px] text-[var(--hos-ink-3)]">
+              Type a product name, or pick a stock SKU. Lines without a SKU post as expense-only.
+            </p>
+          ) : null}
+          <table data-testid="purchase-new-bill-grid">
+            <thead>
+              <tr>
+                <th className="w-8">#</th>
+                <th>Product</th>
+                <th>SKU</th>
+                <th>Unit</th>
+                <th className="text-right">Qty</th>
+                <th className="text-right">Cost</th>
+                <th className="text-right">Total</th>
+                <th className="w-8">
+                  <span className="sr-only">Remove</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((line, idx) => {
+                const total = (Number(line.qty) || 0) * (Number(line.cost) || 0);
+                return (
+                  <tr key={line.key} className="hos-sheet-row">
+                    <td className="tabular-nums text-[var(--hos-ink-3)]">{idx + 1}</td>
+                    <td>
+                      <input
+                        aria-label={`Product ${idx + 1}`}
+                        value={line.itemName}
+                        onChange={(e) => patchLine(line.key, { itemName: e.target.value })}
+                        placeholder={idx === 0 ? "Type product name" : "Product"}
+                        className="w-full min-w-[10rem] bg-transparent text-xs font-semibold"
+                      />
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`SKU ${idx + 1}`}
+                        value={line.skuId}
+                        onChange={(e) => pickSku(line.key, e.target.value)}
+                        className="w-full min-w-[8rem] bg-transparent text-xs"
+                      >
+                        <option value="">No stock</option>
+                        {skus.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.code} · {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Unit ${idx + 1}`}
+                        value={UNITS.includes(line.unit as (typeof UNITS)[number]) ? line.unit : "ea"}
+                        onChange={(e) => patchLine(line.key, { unit: e.target.value })}
+                        className="bg-transparent text-xs"
+                      >
+                        {UNITS.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        aria-label={`Qty ${idx + 1}`}
+                        value={line.qty}
+                        onChange={(e) => patchLine(line.key, { qty: rawAmount(e.target.value) })}
+                        className="w-16 bg-transparent text-right text-xs tabular-nums"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        aria-label={`Cost ${idx + 1}`}
+                        value={line.cost}
+                        onChange={(e) => patchLine(line.key, { cost: rawAmount(e.target.value) })}
+                        className="w-20 bg-transparent text-right text-xs tabular-nums"
+                      />
+                    </td>
+                    <td className="text-right font-mono text-xs font-semibold tabular-nums">{formatNu(total)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        aria-label={`Remove line ${idx + 1}`}
+                        className="text-[var(--hos-ink-3)]"
+                        onClick={() => setLines((rows) => (rows.length <= 1 ? rows : rows.filter((r) => r.key !== line.key)))}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {lines.length === 0 ? (
+            <EmptyState title="No lines" description="Add a product row to start the bill." />
+          ) : null}
+          <div className="p-2">
+            <Button size="sm" variant="secondary" onClick={() => setLines((rows) => [...rows, blankLine()])}>
+              <Plus className="mr-1 size-3.5" /> Add line
+            </Button>
+          </div>
+        </div>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

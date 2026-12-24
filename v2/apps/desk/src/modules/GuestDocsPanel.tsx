@@ -466,6 +466,8 @@ export function GuestDocsPanel({
                     <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
                       Nationality
                       <NationalityCombobox
+                        data-testid={`stayhub-guest-nat-${row.stayId}`}
+                        aria-label="Nationality"
                         value={row.nationality}
                         onChange={(nationality) => patchRow(row.stayId, { nationality })}
                         className="hos-input !min-h-11 !rounded-xl !text-[16px] md:!text-[14px]"
@@ -521,11 +523,13 @@ export function GuestDocsPanel({
                         <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
                           Nat.
                           <NationalityCombobox
+                            data-testid={`stayhub-companion-nat-${row.stayId}`}
+                            aria-label="Companion nationality"
                             value={row.companionNationality}
                             onChange={(companionNationality) =>
                               patchRow(row.stayId, { companionNationality })
                             }
-                            placeholder="Search…"
+                            placeholder="Click to pick · type to search"
                             className="hos-input !min-h-10 !rounded-xl !text-[16px] md:!text-[13px]"
                           />
                         </label>

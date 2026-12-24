@@ -3,7 +3,16 @@ import { useSearchParams } from "react-router-dom";
 import { Download, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, EmptyState } from "@hos-v2/ui";
-import type { IncomeMode, IncomeRow } from "@hos-v2/domain";
+import {
+  INCOME_DEPT_LABEL,
+  INCOME_FILTER_DEPTS,
+  parseIncomeDept,
+  resolveIncomeDept,
+  summarizeIncome,
+  type IncomeFilterDept,
+  type IncomeMode,
+  type IncomeRow,
+} from "@hos-v2/domain";
 import { fetchIncome } from "../../lib/finance-books-api";
 import { PaidUnpaidBar } from "../PaidUnpaidBar";
 import { LoadError, SkeletonRows, TableShell, TD, TH, csv, nu, useServerData } from "./finance-ui";
@@ -24,6 +33,11 @@ const STATUS_LABEL: Record<IncomeRow["status"], string> = {
   not_invoiced: "Not invoiced",
 };
 
+const DEPT_CHIPS: Array<{ id: IncomeFilterDept | "all"; label: string }> = [
+  { id: "all", label: "All" },
+  ...INCOME_FILTER_DEPTS.map((id) => ({ id, label: INCOME_DEPT_LABEL[id] })),
+];
+
 export function parseIncomeMode(raw: string | null): IncomeMode {
   return raw === "tax_invoice" ? "tax_invoice" : "folio";
 }
@@ -31,6 +45,7 @@ export function parseIncomeMode(raw: string | null): IncomeMode {
 export function IncomeTab({ from, to }: { from: string; to: string }) {
   const [params, setParams] = useSearchParams();
   const mode = parseIncomeMode(params.get("mode"));
+  const dept = parseIncomeDept(params.get("dept"));
   const [query, setQuery] = useState("");
   const income = useServerData(() => fetchIncome(mode, from, to), [mode, from, to]);
 
@@ -45,22 +60,59 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
       { replace: true },
     );
 
+  const setDept = (next: IncomeFilterDept | "all") =>
+    setParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (next === "all") p.delete("dept");
+        else p.set("dept", next);
+        return p;
+      },
+      { replace: true },
+    );
+
+  const periodRows = useMemo(() => {
+    const raw = income.data?.mode === mode ? (income.data.rows ?? []) : [];
+    return raw.map((r) => ({ ...r, dept: resolveIncomeDept(r) }));
+  }, [income.data, mode]);
+
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const all = income.data?.rows ?? [];
-    if (!q) return all;
-    return all.filter((r) => `${r.ref} ${r.party} ${r.description}`.toLowerCase().includes(q));
-  }, [income.data, query]);
+    return periodRows.filter((r) => {
+      if (dept !== "all" && r.dept !== dept) return false;
+      if (!q) return true;
+      return `${r.ref} ${r.party} ${r.description}`.toLowerCase().includes(q);
+    });
+  }, [periodRows, query, dept]);
 
-  const summary = income.data?.mode === mode ? income.data.summary : null;
+  const summary = income.data?.mode === mode ? summarizeIncome(mode, rows) : null;
+  const deptTotals = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of periodRows) m.set(r.dept, (m.get(r.dept) ?? 0) + r.total);
+    return m;
+  }, [periodRows]);
   const notInvoiced = mode === "folio" ? rows.filter((r) => r.status === "not_invoiced") : [];
   const notInvoicedTotal = notInvoiced.reduce((s, r) => s + r.total, 0);
+  const deptLabel = dept === "all" ? "All" : INCOME_DEPT_LABEL[dept];
 
   function exportRows() {
     const res = csv(
-      `income-${mode}-${from}_${to}.csv`,
-      ["Date", "Ref", "Head", "Party", "Description", "Net", "SC", "GST", "Total", "Paid", "Open", "Status"],
-      rows.map((r) => [r.date, r.ref, r.head, r.party, r.description, r.net, r.sc, r.gst, r.total, r.paid, r.open, r.status]),
+      `income-${mode}-${dept}-${from}_${to}.csv`,
+      ["Date", "Ref", "Department", "Party", "Description", "Net", "SC", "GST", "Total", "Paid", "Open", "Status"],
+      rows.map((r) => [
+        r.date,
+        r.ref,
+        INCOME_DEPT_LABEL[r.dept],
+        r.party,
+        r.description,
+        r.net,
+        r.sc,
+        r.gst,
+        r.total,
+        r.paid,
+        r.open,
+        r.status,
+      ]),
     );
     toast.success(`Exported ${res.rows} rows`, { description: res.filename });
   }
@@ -97,9 +149,41 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
         </div>
         <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
           {mode === "folio"
-            ? "Every charge posted to folios in the period, invoiced or not."
-            : "Issued tax invoices (INV) and POS bills only. Void and superseded excluded."}
+            ? "Folio charges and walk-in POS in the period, invoiced or not. Room-charged POS is counted once."
+            : "Issued tax invoices (INV) and POS bills. Department chips show that invoice’s share for Rooms, Cafe, Food, Bar, Conference, Laundry, or Spa."}
         </p>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label="Income department"
+        data-testid="finance-income-dept"
+        className="flex flex-wrap gap-1.5"
+      >
+        {DEPT_CHIPS.map((chip) => {
+          const selected = dept === chip.id;
+          const total = chip.id === "all" ? periodRows.reduce((s, r) => s + r.total, 0) : (deptTotals.get(chip.id) ?? 0);
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              data-testid={`finance-income-dept-${chip.id}`}
+              onClick={() => setDept(chip.id)}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                selected
+                  ? "border-[var(--hos-ink)] bg-[var(--hos-ink)] text-white"
+                  : "border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)] hover:bg-white/5"
+              }`}
+            >
+              {chip.label}
+              <span className={`ml-1.5 font-mono font-semibold tabular-nums ${selected ? "text-white/80" : "text-[var(--hos-ink-3)]"}`}>
+                {nu(total)}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {income.error ? <LoadError message={income.error} onRetry={income.reload} /> : null}
@@ -122,17 +206,6 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
         >
           {notInvoiced.length} folio line{notInvoiced.length === 1 ? "" : "s"} ({nu(notInvoicedTotal)}) posted but not
           yet on a tax invoice. Switch to Tax Invoice to see only what has been issued.
-        </div>
-      ) : null}
-
-      {summary && summary.byHead.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {summary.byHead.map((h) => (
-            <div key={h.head} className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-xs">
-              <span className="text-[var(--hos-ink-3)]">{h.label}</span>{" "}
-              <span className="font-mono font-semibold tabular-nums">{nu(h.total)}</span>
-            </div>
-          ))}
         </div>
       ) : null}
 
@@ -161,8 +234,14 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
         <SkeletonRows />
       ) : rows.length === 0 ? (
         <EmptyState
-          title={mode === "folio" ? "No folio charges in this period" : "No tax invoices issued in this period"}
-          description="Change the dates or switch the income source."
+          title={
+            dept === "all"
+              ? mode === "folio"
+                ? "No folio charges in this period"
+                : "No tax invoices issued in this period"
+              : `No ${deptLabel} income in this period`
+          }
+          description="Change the dates, department, or income source."
         />
       ) : (
         <TableShell minWidth={900}>
@@ -171,6 +250,7 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
               <th className={TH}>Date</th>
               <th className={TH}>{mode === "folio" ? "Stay" : "Invoice"}</th>
               <th className={TH}>Party</th>
+              <th className={TH}>Department</th>
               <th className={TH}>Description</th>
               <th className={`${TH} text-right`}>Net</th>
               <th className={`${TH} text-right`}>GST</th>
@@ -185,6 +265,7 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
                 <td className={`${TD} font-mono text-[11px]`}>{r.date}</td>
                 <td className={`${TD} font-mono font-semibold text-[var(--hos-primary)]`}>{r.ref || "—"}</td>
                 <td className={`${TD} font-semibold`}>{r.party || "—"}</td>
+                <td className={`${TD} text-[var(--hos-ink-2)]`}>{INCOME_DEPT_LABEL[r.dept]}</td>
                 <td className={`${TD} text-[var(--hos-ink-2)]`}>{r.description}</td>
                 <td className={`${TD} text-right font-mono tabular-nums`}>{nu(r.net)}</td>
                 <td className={`${TD} text-right font-mono tabular-nums`}>{nu(r.gst)}</td>

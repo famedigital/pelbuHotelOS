@@ -28,6 +28,8 @@ import { formatNu, useFrontOfficeStore } from "../../lib/front-office-store";
 import {
   cellBandNet,
   cellsForCard,
+  rateCardCloneLabel,
+  rateCardCloneSources,
   useCommercialStore,
   type MealPlan,
   type OccupancyBand,
@@ -124,6 +126,9 @@ export function RatesMobileView() {
   const [addAgentOpen, setAddAgentOpen] = useState(false);
 
   const activeCards = rateCards.filter((c) => c.active);
+  const cloneSources = rateCardCloneSources(rateCards);
+  const cloneOn = cloneSources.filter((c) => c.active);
+  const cloneOff = cloneSources.filter((c) => !c.active);
   const selected =
     activeCards.find((c) => c.id === selectedRateCardId) ?? activeCards[0];
   const visible = selected
@@ -433,11 +438,22 @@ export function RatesMobileView() {
                 onChange={(e) => setCloneFrom(e.target.value)}
                 className="hos-input w-full !min-h-11 !rounded-xl !px-3 !text-[14px]"
               >
-                {activeCards.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    Clone from {c.code}
-                  </option>
-                ))}
+                <optgroup label="On">
+                  {cloneOn.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Clone from {rateCardCloneLabel(c, { codeOnly: true })}
+                    </option>
+                  ))}
+                </optgroup>
+                {cloneOff.length > 0 ? (
+                  <optgroup label="Off">
+                    {cloneOff.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Clone from {rateCardCloneLabel(c, { codeOnly: true })}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
               </select>
               <Button
                 size="sm"

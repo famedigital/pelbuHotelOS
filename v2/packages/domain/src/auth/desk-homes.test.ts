@@ -26,6 +26,9 @@ describe("desk homes", () => {
       ["pos", "menu", "stock", "stock-add", "new-spirit", "bar-stock"],
     );
     assert.ok(simpleRailItems("fo_manager").includes("night-audit"));
+    assert.ok(simpleRailItems("owner").includes("sales"));
+    assert.ok(simpleRailItems("gm").includes("sales"));
+    assert.ok(!simpleRailItems("cashier").includes("sales"));
   });
 
   it("gives Property Admin all modules via * sentinel", () => {

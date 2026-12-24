@@ -430,6 +430,11 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
         e.stopPropagation();
         openPay();
       }
+      if (e.key === "PageUp" && onRecent) {
+        e.preventDefault();
+        e.stopPropagation();
+        onRecent();
+      }
     }
     function onHospAltL() {
       openAllMenu();
@@ -450,7 +455,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
       window.removeEventListener("hos:hosp-tender", onHospTender);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compact, placeReady]);
+  }, [compact, placeReady, onRecent]);
 
   async function ensureCheck(): Promise<string | null> {
     if (activeCheckIdRef.current) return activeCheckIdRef.current;

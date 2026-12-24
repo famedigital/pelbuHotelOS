@@ -47,7 +47,15 @@ export async function updateStayLogisticsRemote(
   return runCommandRaw("stay.updateLogistics", { ...input, idempotencyKey });
 }
 
-export type StayFnbItem = { name: string; qty: number; netUnit: number; lineNet: number; voided: boolean };
+export type StayFnbItem = {
+  name: string;
+  qty: number;
+  netUnit: number;
+  lineNet: number;
+  voided: boolean;
+  station?: string | null;
+  category?: string | null;
+};
 
 export type StayFnbOrder = {
   orderId: string;

@@ -1566,6 +1566,7 @@ export function StayHubDrawer() {
                   Nationality
                   <NationalityCombobox
                     data-testid="stayhub-doc-nat"
+                    aria-label="Nationality"
                     value={natDraft}
                     onChange={setNatDraft}
                     className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2 text-[16px] md:text-sm"

@@ -18,6 +18,7 @@ function agent(partial?: Partial<Agent>): Agent {
     contact: "ops@soultrips.bt",
     creditLimit: 200_000,
     usedCredit: 50_000,
+    onAccount: 0,
     termsDays: 30,
     rateCardId: "rc-mou",
     aging: { current: 20_000, d30: 10_000, d60: 5_000, d90: 15_000 },
@@ -367,6 +368,23 @@ describe("buildAgentPrintPack", () => {
     });
     assert.equal(pack.counts.proforma, 0);
     assert.equal(pack.counts.unpaid, 1);
+  });
+
+  it("on-account credit reduces master statement net due", () => {
+    const pack = buildAgentPrintPack({
+      agent: agent({ onAccount: 5_000 }),
+      stays: [unpaidStay],
+      fiscalDocs: [],
+      sections: sectionsForPreset("clientPack"),
+      from: "2026-10-01",
+      to: "2026-10-31",
+      statementDate: "2026-11-13",
+    });
+    assert.ok(pack.master);
+    assert.equal(pack.master!.totalDue, 11_000);
+    assert.equal(pack.master!.onAccount, 5_000);
+    assert.equal(pack.master!.netDue, 6_000);
+    assert.equal(pack.master!.creditBalance, 0);
   });
 
   it("summary buckets nights by month and meal", () => {

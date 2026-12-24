@@ -3,11 +3,16 @@
  * Uses printHtmlDocument so Chrome does not block about:blank popups.
  */
 import { escapePrintHtml, printHtmlDocument } from "./print-html";
+import { inferPosPaperDept } from "./bill-sections";
+import { hotelLetterheadFromStore } from "./hotel-letterhead";
+import { formatPaperDocNo, ledgerSerialLine, PAPER_DEPT_LABEL } from "./paper-numbers";
 
 export type GuestCheckLine = {
   name: string;
   qty: number;
   netUnit: number;
+  station?: string | null;
+  category?: string | null;
 };
 
 export type GuestCheckSlipInput = {
@@ -28,6 +33,16 @@ export type GuestCheckSlipInput = {
   paid?: number | null;
   changeGiven?: number | null;
   statusLabel: "OPEN CHECK" | "SETTLED";
+  paperNo?: string | null;
+  deptTitle?: string | null;
+  tpn?: string | null;
+  gstTpn?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  bankAccount?: string | null;
+  accountLabel?: string | null;
+  email?: string | null;
+  ledgerNo?: string | null;
 };
 
 function formatBtn(n: number): string {
@@ -69,7 +84,34 @@ function slipShell(body: string): string {
 </html>`;
 }
 
-export function buildGuestCheckHtml(input: GuestCheckSlipInput): string {
+function withHotelLetterhead(input: GuestCheckSlipInput): GuestCheckSlipInput {
+  try {
+    const h = hotelLetterheadFromStore();
+    const dept = inferPosPaperDept(input.lines, input.tableLabel);
+    return {
+      ...input,
+      propertyName: input.propertyName?.trim() || h.hotelName,
+      tpn: input.tpn ?? h.tpn,
+      gstTpn: input.gstTpn ?? h.gstTpn,
+      address: input.address ?? h.address,
+      phone: input.phone ?? h.contact,
+      bankAccount: input.bankAccount ?? h.bankAccount,
+      accountLabel: input.accountLabel ?? h.accountLabel,
+      email: input.email ?? h.email,
+      paperNo:
+        input.paperNo ??
+        (input.billNo ? formatPaperDocNo({ dept, storedDocNo: input.billNo }) : null),
+      deptTitle: input.deptTitle ?? `${PAPER_DEPT_LABEL[dept]} bill`,
+      ledgerNo: input.ledgerNo ?? (input.billNo ? ledgerSerialLine(input.billNo) : null),
+    };
+  } catch (err) {
+    console.error("[pos-print] letterhead unavailable", err);
+    return input;
+  }
+}
+
+export function buildGuestCheckHtml(raw: GuestCheckSlipInput): string {
+  const input = withHotelLetterhead(raw);
   const headBits = [
     escapePrintHtml(input.tableLabel || "Walk-up"),
     input.roomNumber ? `Rm ${escapePrintHtml(input.roomNumber)}` : null,
@@ -101,13 +143,25 @@ export function buildGuestCheckHtml(input: GuestCheckSlipInput): string {
       : "";
 
   const headerName = escapePrintHtml(input.propertyName?.trim() || "Hotel Restaurant");
+  const letterBits = [
+    input.address ? escapePrintHtml(input.address) : null,
+    input.phone ? `Contact: ${escapePrintHtml(input.phone)}` : null,
+    input.tpn ? `TPN# ${escapePrintHtml(input.tpn)}` : null,
+    input.gstTpn ? `GST TPN# ${escapePrintHtml(input.gstTpn)}` : null,
+    input.bankAccount
+      ? `${escapePrintHtml(input.accountLabel || "A/c#")} ${escapePrintHtml(input.bankAccount)}`
+      : null,
+    input.email ? escapePrintHtml(input.email) : null,
+  ].filter(Boolean);
   const body = `
   <h1>${headerName}</h1>
+  ${letterBits.map((b) => `<p class="muted">${b}</p>`).join("")}
   <p class="muted">${escapePrintHtml(input.statusLabel)}${
-    input.billNo ? ` · ${escapePrintHtml(input.billNo)}` : ""
+    input.paperNo ? ` · ${escapePrintHtml(input.paperNo)}` : input.billNo ? ` · ${escapePrintHtml(input.billNo)}` : ""
   }</p>
+  ${input.ledgerNo ? `<p class="muted">Ledger ${escapePrintHtml(input.ledgerNo)}</p>` : ""}
   <p class="muted">${headBits.join(" · ")}</p>
-  <p class="muted">${escapePrintHtml(input.title)}</p>
+  <p class="muted">${escapePrintHtml(input.deptTitle || input.title)}</p>
   <div class="rule"></div>
   <table>
     <thead>
@@ -131,5 +185,5 @@ export function buildGuestCheckHtml(input: GuestCheckSlipInput): string {
 }
 
 export function printGuestCheck(input: GuestCheckSlipInput): void {
-  printHtmlDocument(buildGuestCheckHtml(input), input.billNo || "POS Check");
+  printHtmlDocument(buildGuestCheckHtml(input), input.paperNo || input.billNo || "POS Check");
 }
