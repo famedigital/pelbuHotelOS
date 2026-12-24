@@ -38,6 +38,29 @@ export function roomNoWithCategory(
   return no || cat || "—";
 }
 
+/** Fast Book stamps extra rooms as `Name · #2`. Room number lives on the Room column. */
+export function stripStayRoomIndexSuffix(name: string): string {
+  return name.replace(/\s*[·•]\s*#\d+\s*$/u, "").trim();
+}
+
+/** Guest Details on the hotel bill: one mention per party name, no room index. */
+export function billGuestDetails(
+  names: Array<string | null | undefined>,
+  fallback = "—",
+): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const cleaned = stripStayRoomIndexSuffix((raw ?? "").trim());
+    if (!cleaned) continue;
+    const key = cleaned.toLocaleLowerCase("en");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out.join(", ") || fallback;
+}
+
 export type ItemBillRow = {
   name: string;
   qty: number;
@@ -49,6 +72,12 @@ export type BillSection =
   | { id: "room"; title: "Room"; dept: "R"; roomRows: RoomBillRow[] }
   | { id: Exclude<BillDeptId, "room">; title: string; dept: PaperDept | null; items: ItemBillRow[] };
 
+export type MealPrintRates = {
+  breakfast: number;
+  lunch: number;
+  dinner: number;
+};
+
 export type StayBillContext = {
   guestName: string;
   checkIn: string;
@@ -57,7 +86,171 @@ export type StayBillContext = {
   nights: number;
   roomNumber?: string | null;
   roomCategory?: string | null;
+  pax?: number;
+  mealRates?: MealPrintRates | null;
 };
+
+const MEAL_PLAN_LINE =
+  /^(?:meal plan\s+)?(CP|MAP|AP)(?:\s+meal plan)?(?:\s*·\s*\d{4}-\d{2}-\d{2})?$/i;
+
+export function parseMealPlanFolio(
+  description: string,
+): "CP" | "MAP" | "AP" | null {
+  const match = description.trim().match(MEAL_PLAN_LINE);
+  const plan = match?.[1]?.toUpperCase();
+  if (plan === "CP" || plan === "MAP" || plan === "AP") return plan;
+  return null;
+}
+
+function mealUnitLabel(count: number, unit: "nights" | "mornings"): string {
+  if (unit === "mornings") return count === 1 ? "morning" : "mornings";
+  return count === 1 ? "night" : "nights";
+}
+
+export function mealFoodRowName(
+  meal: "Breakfast" | "Lunch" | "Dinner",
+  pax: number,
+  rate: number,
+  count: number,
+  unit: "nights" | "mornings",
+): string {
+  const rateText = Number.isInteger(rate) ? String(rate) : money2(rate).toFixed(2);
+  return `${meal} × ${pax} pax × ${rateText} × ${count} ${mealUnitLabel(count, unit)}`;
+}
+
+const MEAL_FOOD_ROW =
+  /^(Breakfast|Lunch|Dinner) × (\d+) pax × ([0-9]+(?:\.[0-9]+)?) × (\d+) (night|nights|morning|mornings)$/;
+
+/** Combine identical meal-plan food rows across rooms on a group bill. */
+export function mergeMealFoodRows(items: ItemBillRow[]): ItemBillRow[] {
+  const out: ItemBillRow[] = [];
+  const index = new Map<string, number>();
+  for (const row of items) {
+    const parsed = row.name.match(MEAL_FOOD_ROW);
+    if (!parsed) {
+      out.push(row);
+      continue;
+    }
+    const meal = parsed[1] as "Breakfast" | "Lunch" | "Dinner";
+    const rate = Number(parsed[3]);
+    const count = Number(parsed[4]);
+    const unit = parsed[5]?.startsWith("morning") ? "mornings" : "nights";
+    const key = `${meal}|${rate}|${count}|${unit}`;
+    const at = index.get(key);
+    if (at == null) {
+      index.set(key, out.length);
+      out.push({ ...row });
+      continue;
+    }
+    const prev = out[at]!;
+    const prevPax = Number(prev.name.match(MEAL_FOOD_ROW)?.[2] ?? 0);
+    const nextPax = prevPax + Number(parsed[2]);
+    prev.qty += row.qty;
+    prev.amount = money2(prev.amount + row.amount);
+    prev.name = mealFoodRowName(meal, nextPax, rate, count, unit);
+  }
+  return out;
+}
+
+function allocateMealShare(
+  posted: number,
+  weight: number,
+  weightTotal: number,
+  last: boolean,
+  allocated: number,
+): number {
+  if (last) return money2(posted - allocated);
+  if (weightTotal <= 0) return 0;
+  return money2((posted * weight) / weightTotal);
+}
+
+function mealPlanFoodRows(input: {
+  lines: FolioLine[];
+  pax: number;
+  rates?: MealPrintRates | null;
+}): ItemBillRow[] {
+  const nights = { breakfast: 0, lunch: 0, dinner: 0 };
+  let postedNet = 0;
+  let postedTotal = 0;
+  for (const line of input.lines) {
+    const plan = parseMealPlanFolio(line.description);
+    if (!plan) continue;
+    postedNet = money2(postedNet + line.netAmount);
+    postedTotal = money2(postedTotal + line.totalAmount);
+    if (plan === "CP" || plan === "MAP" || plan === "AP") nights.breakfast += 1;
+    if (plan === "AP") nights.lunch += 1;
+    if (plan === "MAP" || plan === "AP") nights.dinner += 1;
+  }
+  if (postedTotal === 0 && postedNet === 0) return [];
+  const pax = Math.max(1, Math.floor(input.pax || 1));
+  const rates = input.rates ?? { breakfast: 0, lunch: 0, dinner: 0 };
+  const parts: Array<{
+    meal: "Breakfast" | "Lunch" | "Dinner";
+    count: number;
+    unit: "nights" | "mornings";
+    rate: number;
+    weight: number;
+  }> = [];
+  if (nights.breakfast > 0) {
+    parts.push({
+      meal: "Breakfast",
+      count: nights.breakfast,
+      unit: "mornings",
+      rate: rates.breakfast,
+      weight: Math.max(0, rates.breakfast) * pax * nights.breakfast,
+    });
+  }
+  if (nights.lunch > 0) {
+    parts.push({
+      meal: "Lunch",
+      count: nights.lunch,
+      unit: "nights",
+      rate: rates.lunch,
+      weight: Math.max(0, rates.lunch) * pax * nights.lunch,
+    });
+  }
+  if (nights.dinner > 0) {
+    parts.push({
+      meal: "Dinner",
+      count: nights.dinner,
+      unit: "nights",
+      rate: rates.dinner,
+      weight: Math.max(0, rates.dinner) * pax * nights.dinner,
+    });
+  }
+  if (parts.length === 0) return [];
+  let weightTotal = parts.reduce((sum, part) => sum + part.weight, 0);
+  if (weightTotal <= 0) {
+    for (const part of parts) part.weight = pax * part.count;
+    weightTotal = parts.reduce((sum, part) => sum + part.weight, 0);
+    for (const part of parts) {
+      part.rate = money2(postedNet / Math.max(1, weightTotal));
+    }
+  }
+  const rows: ItemBillRow[] = [];
+  let allocated = 0;
+  parts.forEach((part, i) => {
+    const amount = allocateMealShare(
+      postedTotal,
+      part.weight,
+      weightTotal,
+      i === parts.length - 1,
+      allocated,
+    );
+    allocated = money2(allocated + amount);
+    const rate =
+      part.rate > 0
+        ? money2(part.rate)
+        : money2(amount / Math.max(1, pax * part.count));
+    rows.push({
+      name: mealFoodRowName(part.meal, pax, rate, part.count, part.unit),
+      qty: pax * part.count,
+      rate,
+      amount,
+    });
+  });
+  return rows;
+}
 
 const SECTION_TITLE: Record<BillDeptId, string> = {
   room: "Room",
@@ -163,12 +356,17 @@ export function buildStayBillSections(input: {
     }
   }
 
+  const mealPlanLines: FolioLine[] = [];
   for (const line of chargeLines) {
     const dept = classifyFolioCharge(line);
+    if (dept === "food" && parseMealPlanFolio(line.description)) {
+      mealPlanLines.push(line);
+      continue;
+    }
     if (dept === "room") {
       const nights = Math.max(1, input.stay.nights || 1);
       roomRows.push({
-        name: input.stay.guestName,
+        name: stripStayRoomIndexSuffix(input.stay.guestName) || input.stay.guestName,
         roomLabel: roomNoWithCategory(input.stay.roomNumber, input.stay.roomCategory),
         checkIn: input.stay.checkIn,
         checkOut: input.stay.checkOut,
@@ -195,6 +393,14 @@ export function buildStayBillSections(input: {
       rate: money2(line.netAmount),
       amount: money2(line.totalAmount),
     });
+  }
+
+  for (const row of mealPlanFoodRows({
+    lines: mealPlanLines,
+    pax: input.stay.pax ?? 1,
+    rates: input.stay.mealRates,
+  })) {
+    pushItem("food", row);
   }
 
   const sections: BillSection[] = [];

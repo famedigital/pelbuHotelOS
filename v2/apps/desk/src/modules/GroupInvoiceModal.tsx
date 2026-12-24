@@ -29,8 +29,9 @@ import { peekGaplessDocNoExternal } from "../lib/extras-store";
 import { displayHotelDocNo } from "../lib/doc-numbers";
 import { stayModalPortalTarget } from "../lib/stay-modal-root";
 import { readDeskStaff } from "../lib/desk-session";
-import { useCommercialStore } from "../lib/commercial-store";
-import { buildStayBillSections, type BillSection } from "../lib/bill-sections";
+import { stayMealPrintRates, useCommercialStore } from "../lib/commercial-store";
+import { stayPax } from "../lib/stay-pax";
+import { billGuestDetails, buildStayBillSections, mergeMealFoodRows, stripStayRoomIndexSuffix, type BillSection } from "../lib/bill-sections";
 import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
 import { stayPaperDocNo } from "../lib/paper-numbers";
 import { HotelStayBillSheet } from "./HotelStayBillSheet";
@@ -249,13 +250,15 @@ export function GroupInvoiceModal({
       );
       const built = buildStayBillSections({
         stay: {
-          guestName: stay.guestName,
+          guestName: stripStayRoomIndexSuffix(stay.guestName) || stay.guestName,
           checkIn: stay.checkIn,
           checkOut: stay.checkOut,
           nationality: stay.nationality || "—",
           nights: nightsBetween(stay.checkIn, stay.checkOut),
           roomNumber: stay.roomNumber,
           roomCategory: roomTypeNameForStay(rooms, stay),
+          pax: stayPax(stay),
+          mealRates: stayMealPrintRates(stay),
         },
         lines: stayLines,
       });
@@ -268,13 +271,13 @@ export function GroupInvoiceModal({
         if (existing.id === "room" && section.id === "room") {
           existing.roomRows.push(...section.roomRows);
         } else if (existing.id !== "room" && section.id !== "room") {
-          existing.items.push(...section.items);
+          existing.items = mergeMealFoodRows([...existing.items, ...section.items]);
         }
       }
     }
     return merged;
   }, [peers, rooms]);
-  const guestDetails = [...new Set(peers.map((stay) => stay.guestName.trim()).filter(Boolean))].join(", ");
+  const guestDetails = billGuestDetails(peers.map((stay) => stay.guestName));
 
   if (!open) return null;
   if (typeof document === "undefined") return null;

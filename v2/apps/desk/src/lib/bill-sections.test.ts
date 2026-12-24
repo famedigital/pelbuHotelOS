@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildStayBillSections, inferPosPaperDept } from "./bill-sections.ts";
+import {
+  billGuestDetails,
+  buildStayBillSections,
+  inferPosPaperDept,
+  stripStayRoomIndexSuffix,
+} from "./bill-sections.ts";
 import type { FolioLine } from "./front-office-store.ts";
 
 const stay = {
@@ -53,6 +58,23 @@ describe("bill sections", () => {
     }
   });
 
+  it("prints the party name once and drops Fast Book room indexes", () => {
+    assert.equal(stripStayRoomIndexSuffix("ABTT260586 · #2"), "ABTT260586");
+    assert.equal(
+      billGuestDetails(["ABTT260586", "ABTT260586 · #2"]),
+      "ABTT260586",
+    );
+    const sections = buildStayBillSections({
+      stay: { ...stay, guestName: "ABTT260586 · #2", roomNumber: "C1-102", roomCategory: "Cottage" },
+      lines: [line({ id: "r1", kind: "room", description: "Cottage · 2 nights" })],
+    });
+    const room = sections[0];
+    assert.equal(room?.id, "room");
+    if (room?.id === "room") {
+      assert.equal(room.roomRows[0]?.name, "ABTT260586");
+    }
+  });
+
   it("hides empty Bar / Cafe / Conference bars on a mixed room + food bill", () => {
     const sections = buildStayBillSections({
       stay,
@@ -96,6 +118,31 @@ describe("bill sections", () => {
       sections.map((s) => s.id),
       ["bar", "cafe"],
     );
+  });
+
+  it("prints MAP food as dinner nights and breakfast mornings", () => {
+    const sections = buildStayBillSections({
+      stay: { ...stay, pax: 4, mealRates: { breakfast: 300, lunch: 0, dinner: 500 } },
+      lines: [
+        line({ id: "m1", kind: "fb", description: "MAP meal plan · 2026-12-20", netAmount: 3200, totalAmount: 3680 }),
+        line({ id: "m2", kind: "fb", description: "Meal plan MAP · 2026-12-21", netAmount: 3200, totalAmount: 3680 }),
+      ],
+    });
+    const food = sections.find((s) => s.id === "food");
+    assert.equal(food?.id, "food");
+    if (food?.id === "food") {
+      assert.deepEqual(
+        food.items.map((row) => row.name),
+        [
+          "Breakfast × 4 pax × 300 × 2 mornings",
+          "Dinner × 4 pax × 500 × 2 nights",
+        ],
+      );
+      assert.equal(
+        food.items.reduce((sum, row) => sum + row.amount, 0),
+        7360,
+      );
+    }
   });
 
   it("picks the department paper for a till bill", () => {

@@ -138,16 +138,6 @@ export function InvoiceDesignPage() {
               />
             </label>
             <label className="grid gap-1 text-xs font-medium">
-              Designation
-              <input
-                value={design.preparedByDesignation}
-                maxLength={80}
-                onChange={(e) => setDesign((d) => ({ ...d, preparedByDesignation: e.target.value }))}
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm"
-                placeholder="MANAGER"
-              />
-            </label>
-            <label className="grid gap-1 text-xs font-medium">
               Footer note
               <textarea
                 value={design.footerNote}
@@ -221,6 +211,25 @@ export function InvoiceDesignPage() {
                     nights: 2,
                     rate: 3500,
                     amount: 8050,
+                  },
+                ],
+              },
+              {
+                id: "food",
+                title: "Food",
+                dept: "F",
+                items: [
+                  {
+                    name: "Breakfast × 4 pax × 300 × 2 mornings",
+                    qty: 8,
+                    rate: 300,
+                    amount: 2760,
+                  },
+                  {
+                    name: "Dinner × 4 pax × 500 × 2 nights",
+                    qty: 8,
+                    rate: 500,
+                    amount: 4600,
                   },
                 ],
               },

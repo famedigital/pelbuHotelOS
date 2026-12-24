@@ -369,6 +369,53 @@ export function stayMealNightNet(input: {
   }).total;
 }
 
+/** Per-pax breakfast / lunch / dinner nets used on the hotel bill Food rows. */
+export function stayMealPrintRates(input: {
+  adults?: number | null;
+  children?: number | null;
+  agencyName?: string | null;
+  agentId?: string | null;
+  rateCardId?: string | null;
+}): { breakfast: number; lunch: number; dinner: number } {
+  const s = useCommercialStore.getState();
+  const cardId = resolveRateCardId({
+    agents: s.agents,
+    rateCards: s.rateCards,
+    agentId: input.agentId,
+    agencyName: input.agencyName,
+    explicitCardId: input.rateCardId,
+  });
+  const card = s.rateCards.find((c) => c.id === cardId);
+  const hasAdults = input.adults != null && Number.isFinite(Number(input.adults));
+  const hasChildren = input.children != null && Number.isFinite(Number(input.children));
+  const adults = hasAdults ? Math.max(0, Math.floor(Number(input.adults))) : hasChildren ? 0 : 1;
+  const children = hasChildren ? Math.max(0, Math.floor(Number(input.children))) : 0;
+  const pax = Math.max(1, adults + children);
+  const quoted = mealNetPerNight({
+    plan: "AP",
+    adults,
+    children,
+    cardCosts: card?.mealCosts,
+    propertyRates: s.propertyMealRates,
+  });
+  if (quoted.source === "card") {
+    const byMeal = Object.fromEntries(quoted.components.map((c) => [c.meal, c.total]));
+    return {
+      breakfast: Math.round(((byMeal.breakfast ?? 0) / pax) * 100) / 100,
+      lunch: Math.round(((byMeal.lunch ?? 0) / pax) * 100) / 100,
+      dinner: Math.round(((byMeal.dinner ?? 0) / pax) * 100) / 100,
+    };
+  }
+  const cp = Math.max(0, Number(s.propertyMealRates.cp) || 0);
+  const map = Math.max(0, Number(s.propertyMealRates.map) || 0);
+  const ap = Math.max(0, Number(s.propertyMealRates.ap) || 0);
+  return {
+    breakfast: cp,
+    dinner: Math.max(0, Math.round((map - cp) * 100) / 100),
+    lunch: Math.max(0, Math.round((ap - map) * 100) / 100),
+  };
+}
+
 const cellKey = (cardId: string, typeCode: string, season: Season, plan: MealPlan) =>
   `${cardId}|${typeCode}|${season}|${plan}`;
 

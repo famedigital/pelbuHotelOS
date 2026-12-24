@@ -124,7 +124,6 @@ export function HotelStayBillSheet({
 }: HotelStayBillSheetProps) {
   const staff =
     letterhead.design.preparedByName.trim() || preparedBy.trim() || "Front desk";
-  const designation = letterhead.design.preparedByDesignation.trim();
   const due = balance ?? Math.max(0, total - paid);
   const words = amountInWordsNu(due > 0 ? due : total);
   const groupLabel = (groupName ?? "").trim();
@@ -221,7 +220,6 @@ export function HotelStayBillSheet({
         ) : null}
         <p className="mt-2 text-center text-[9px]">{words}</p>
         <p className="mt-2">Prepared By: {staff}</p>
-        {designation ? <p>Designation: {designation}</p> : null}
         <p className="mt-2 text-center text-[9px] text-[#5c534c]">Thank you · {letterhead.hotelName}</p>
       </article>
     );
@@ -400,8 +398,6 @@ export function HotelStayBillSheet({
         <footer className="mt-auto grid grid-cols-[1.15fr_0.9fr_1fr] items-end gap-3 pt-8 text-[12.5px]">
           <div>
             <p>Prepared By: {staff}</p>
-            {designation ? <p>Designation: {designation}</p> : null}
-            <p>Printed By: {preparedBy.trim() || staff}</p>
           </div>
           <div className="pb-6 text-center">
             <p className="mt-10 border-t border-black pt-1">Customer&apos;s/ Guide&apos;s Signature</p>

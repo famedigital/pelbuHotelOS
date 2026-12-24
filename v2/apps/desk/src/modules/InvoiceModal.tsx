@@ -33,9 +33,10 @@ import {
   peekNextInvoiceNo,
 } from "../lib/doc-numbers";
 import { readDeskProperty, readDeskStaff } from "../lib/desk-session";
-import { useCommercialStore } from "../lib/commercial-store";
+import { stayMealPrintRates, useCommercialStore } from "../lib/commercial-store";
+import { stayPax } from "../lib/stay-pax";
 import { isPunatshangchuCottagesPaper } from "../lib/punatshangchu-invoice";
-import { buildStayBillSections } from "../lib/bill-sections";
+import { billGuestDetails, buildStayBillSections, stripStayRoomIndexSuffix } from "../lib/bill-sections";
 import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
 import { ledgerSerialLine, stayPaperDocNo } from "../lib/paper-numbers";
 import { useStayFnb } from "../lib/stay-logistics-remote";
@@ -216,8 +217,9 @@ export function InvoiceModal({
   const nights = nightsBetween(paper.checkIn, paper.checkOut);
   const scPct = scEnabled ? Math.round(scRate * 100) : 0;
   const gstPct = bstEnabled ? Math.round(bstRate * 100) : 0;
+  const guestPrintName = stripStayRoomIndexSuffix(paper.guestName) || paper.guestName;
   const billTo =
-    agentBill && paper.agencyName ? paper.agencyName : paper.guestName;
+    agentBill && paper.agencyName ? paper.agencyName : guestPrintName;
   const roomLabel = paper.roomNumber ?? "—";
   const emailValue = email || paper.guestEmail || "";
   const whatsappValue = whatsapp || paper.guestPhone || "";
@@ -251,13 +253,15 @@ export function InvoiceModal({
     : 0;
   const billSections = buildStayBillSections({
     stay: {
-      guestName: paper.guestName,
+      guestName: guestPrintName,
       checkIn: paper.checkIn,
       checkOut: paper.checkOut,
       nationality: paper.nationality || "—",
       nights,
       roomNumber: paper.roomNumber,
       roomCategory,
+      pax: stayPax(paper),
+      mealRates: stayMealPrintRates(paper),
     },
     lines: chargeLines,
     fnbOrders: stayFnb.data?.orders ?? [],
@@ -626,7 +630,7 @@ export function InvoiceModal({
                     ? `Contact:${paper.guestPhone}`
                     : null
               }
-              guestDetails={paper.guestName}
+              guestDetails={billGuestDetails([paper.guestName])}
               groupName={paper.groupName}
               groupRoomCount={groupRoomCount || undefined}
               checkIn={paper.checkIn}
