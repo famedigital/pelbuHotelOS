@@ -3470,6 +3470,29 @@ button.hos-mobile-kpi-cell {
   background: var(--hos-canvas);
 }
 
+.hos-sheet-ribbon-dense {
+  position: relative;
+  gap: 2px;
+  padding: 0 0 4px;
+}
+
+.hos-sheet-ribbon-dense .hos-sheet-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.hos-sheet-ribbon-dense .hos-sheet-find {
+  flex-wrap: nowrap;
+}
+
+.hos-sheet-ribbon-dense .hos-sheet-find > input[type="search"] {
+  min-width: 140px;
+  flex: 0 1 220px;
+}
+
 .hos-sheet-ribbon-row {
   display: flex;
   min-width: 0;

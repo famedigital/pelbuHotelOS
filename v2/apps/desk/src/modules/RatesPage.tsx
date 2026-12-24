@@ -121,6 +121,7 @@ export function RatesPage() {
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
   const agents = useCommercialStore((s) => s.agents);
+  const agentLinks = useCommercialStore((s) => s.agentLinks);
   const selectedRateCardId = useCommercialStore((s) => s.selectedRateCardId);
   const setSeason = useCommercialStore((s) => s.setSeason);
   const setMealPlan = useCommercialStore((s) => s.setMealPlan);
@@ -386,6 +387,7 @@ export function RatesPage() {
         chips={
           <>
             <span className="hos-sheet-chip">Meal {mealPlan}</span>
+            <span className="hos-sheet-chip">GST {gstOn ? "ON" : "OFF"}</span>
             <span className="hos-sheet-chip">Avg {formatNu(Math.round(avgNet))}</span>
             <span className="hos-sheet-chip">Sample {formatNu(sample.total)}</span>
             <span className="hos-sheet-chip">API {snapPlans}</span>
@@ -550,11 +552,18 @@ export function RatesPage() {
                 <option value="">Link later (Assign)</option>
                 {agents
                   .filter((a) => a.active)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} · {a.name}
-                    </option>
-                  ))}
+                  .map((a) => {
+                    const linkedIds = agentLinks[a.id] ?? [];
+                    const linkedCodes = linkedIds
+                      .map((id) => rateCards.find((c) => c.id === id)?.code)
+                      .filter((code): code is string => Boolean(code));
+                    return (
+                      <option key={a.id} value={a.id}>
+                        {a.code} · {a.name}
+                        {linkedCodes.length ? ` · on ${linkedCodes.join(", ")}` : ""}
+                      </option>
+                    );
+                  })}
               </select>
               {agents.length === 0 ? (
                 <span className="text-[10px] text-[var(--hos-ink-3)]">
@@ -647,7 +656,7 @@ export function RatesPage() {
             >
               <SlidersHorizontal className="size-3.5" strokeWidth={2} />
               {fieldModeLabel}
-              {!gstOn ? " · GST off" : ""}
+              {gstOn ? " · GST on" : " · GST off"}
             </button>
           </div>
 
@@ -673,19 +682,29 @@ export function RatesPage() {
                 <TaxToggle
                   label="Service charge"
                   on={scOn}
-                  onChange={setScOn}
+                  onChange={(v) => {
+                    void setScOn(v).then((res) => {
+                      if (!res.ok) toast.error("Service charge not saved", { description: res.error });
+                    });
+                  }}
                   hint="10% SC on base"
                 />
                 <TaxToggle
                   label="GST"
                   on={gstOn}
                   onChange={(v) => {
-                    setGstOn(v);
-                    if (!v) {
-                      toast.message("GST off", {
-                        action: { label: "Strip bills", onClick: runStripGstBills },
-                      });
-                    }
+                    void setGstOn(v).then((res) => {
+                      if (!res.ok) {
+                        toast.error("GST not saved", { description: res.error });
+                        return;
+                      }
+                      toast.success(v ? "GST on · saved" : "GST off · saved");
+                      if (!v) {
+                        toast.message("GST off", {
+                          action: { label: "Strip bills", onClick: runStripGstBills },
+                        });
+                      }
+                    });
                   }}
                   hint="Keep OFF until GST-eligible"
                 />
@@ -714,6 +733,7 @@ export function RatesPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <strong className="text-[14px] text-[var(--hos-ink)]">{selected.name}</strong>
                   <Badge tone="teal">{selected.kind}</Badge>
+                  <Badge tone={gstOn ? "success" : "danger"}>{gstOn ? "GST ON" : "GST OFF"}</Badge>
                   <span className="font-mono text-[11px] text-[var(--hos-ink-3)]">
                     {selected.code}
                   </span>
@@ -724,6 +744,8 @@ export function RatesPage() {
                     : selected.kind === "personal" || selected.code.toUpperCase() === "WALKIN"
                       ? "Walk-in book · FastBook uses this card unless staff pick another. Agents are assigned separately."
                       : "No agents on this card"}
+                  {" · "}
+                  GST {gstOn ? "on" : "off"}
                   {" · "}
                   Fields = {fieldModeLabel} · save on blur
                 </p>
@@ -759,7 +781,7 @@ export function RatesPage() {
 
           {assignOpen && selected ? (
             <RateCardAssignModal
-              card={{ id: selected.id, code: selected.code, name: selected.name }}
+              card={{ id: selected.id, code: selected.code, name: selected.name, kind: selected.kind }}
               onClose={() => setAssignOpen(false)}
               onAddAgent={() => {
                 setAssignOpen(false);
@@ -814,7 +836,7 @@ export function RatesPage() {
           <GlassPanel className="overflow-hidden p-0">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-surface)_90%,transparent)] px-3.5 py-2">
               <p className="m-0 text-[11px] font-medium text-[var(--hos-ink-3)]">
-                Matrix · {season} · {mealPlan} · {fieldModeLabel}
+                Matrix · {season} · {mealPlan} · {fieldModeLabel} · GST {gstOn ? "on" : "off"}
               </p>
               <span className="text-[10px] text-[var(--hos-ink-3)]">
                 {mealPlan === "EP"

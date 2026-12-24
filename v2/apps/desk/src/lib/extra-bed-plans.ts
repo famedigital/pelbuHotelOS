@@ -11,6 +11,24 @@ export function roomGetsExtraBed(index: number, beds: number, rooms: number): bo
   return index < clampExtraBeds(beds, rooms);
 }
 
+/**
+ * Extra-bed nightly net: the stay's rate-card EP Extra band when that card is loaded,
+ * otherwise the hotel extra-bed rate. The unloaded fallback is only for seed/demo
+ * before the rate cards arrive.
+ */
+export function pickExtraBedNet(input: {
+  cardExtraNet: number | null;
+  propertyExtraBed: number;
+  ratesLoaded: boolean;
+  unloadedFallback: number;
+}): number {
+  if (!input.ratesLoaded) return Math.max(0, input.unloadedFallback);
+  if (input.cardExtraNet != null && input.cardExtraNet > 0) {
+    return Math.round(input.cardExtraNet * 100) / 100;
+  }
+  return Math.max(0, Math.round((Number(input.propertyExtraBed) || 0) * 100) / 100);
+}
+
 /** One plan per night with the extra bed on; null when the room has no bed (keep default schedule). */
 export function initialExtraBedPlans(
   dates: readonly string[],

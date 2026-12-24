@@ -5,9 +5,17 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { normalizeActorRole, permission, roleAllows } from "@hos-v2/domain";
+import {
+  normalizeActorRole,
+  normalizeWizardDeptStaff,
+  permission,
+  roleAllows,
+  wizardDeptStaffError,
+  type WizardDeptStaffDraft,
+} from "@hos-v2/domain";
 import { queryParams, requireDb, withSqlTransaction, type TxQueryFn } from "@hos-v2/db";
 import { bearerToken, verifyDeskToken } from "../platform/desk-token.js";
+import { hashPin, verifyPin } from "./auth-pin.js";
 import {
   propertyProfilePatchSchema,
   syncPropertyFromDb,
@@ -66,6 +74,15 @@ const commissionBody = z.object({
   foodItems: z.array(foodItemSchema).default([]),
   liquorItems: z.array(liquorItemSchema).default([]),
   agents: z.array(agentSchema).default([]),
+  staff: z
+    .array(
+      z.object({
+        role: z.string().min(1).max(32),
+        displayName: z.string().min(1).max(80),
+        pin: z.string().min(4).max(4),
+      }),
+    )
+    .length(5),
 });
 
 type CommissionResult = {
@@ -77,6 +94,8 @@ type CommissionResult = {
   foodAdded: number;
   barAdded: number;
   agentsAdded: number;
+  staffSaved: number;
+  staff: Array<{ role: string; displayName: string; employeeCode: string }>;
 };
 
 class CommissionError extends Error {
@@ -121,6 +140,10 @@ export async function registerOnboardingCommissionRoutes(app: FastifyInstance) {
         error: "Invalid commissioning payload",
         issues: parsed.error.issues,
       });
+    }
+    const staffError = wizardDeptStaffError(parsed.data.staff);
+    if (staffError) {
+      return reply.code(400).send({ ok: false, error: staffError });
     }
 
     const body = parsed.data;
@@ -369,6 +392,8 @@ async function commissionInTransaction(
         }
       }
 
+      const staffSaved = await persistWizardDeptStaff(tx, propertyId, body.staff);
+
       const finalRooms = await tx<{ cnt: number }>(
         `SELECT count(*)::int AS cnt FROM v2.rooms WHERE property_id = $1::uuid`,
         [propertyId],
@@ -383,6 +408,8 @@ async function commissionInTransaction(
         foodAdded,
         barAdded,
         agentsAdded,
+        staffSaved: staffSaved.length,
+        staff: staffSaved,
       };
       await tx(
         `INSERT INTO v2.onboarding_commissions (property_id, idempotency_key, result, actor)
@@ -390,4 +417,102 @@ async function commissionInTransaction(
         [propertyId, body.idempotencyKey, JSON.stringify(result), actor],
       );
       return result;
+}
+
+async function persistWizardDeptStaff(
+  tx: TxQueryFn,
+  propertyId: string,
+  drafts: readonly WizardDeptStaffDraft[],
+): Promise<Array<{ role: string; displayName: string; employeeCode: string }>> {
+  const seats = normalizeWizardDeptStaff(drafts);
+  const existing = await tx<{
+    id: string;
+    employee_code: string | null;
+    pin_hash: string | null;
+    active: boolean;
+  }>(
+    `SELECT id::text, employee_code, pin_hash, active
+       FROM v2.staff
+      WHERE property_id = $1::uuid
+      FOR UPDATE`,
+    [propertyId],
+  );
+
+  const saved: Array<{ role: string; displayName: string; employeeCode: string }> = [];
+
+  for (const seat of seats) {
+    const own = existing.find(
+      (row) => (row.employee_code ?? "").trim().toUpperCase() === seat.employeeCode,
+    );
+    const taken = existing.some((row) => {
+      if (!row.active || !row.pin_hash) return false;
+      if (own && row.id === own.id) return false;
+      return verifyPin(seat.pin, row.pin_hash);
+    });
+    if (taken) {
+      throw new CommissionError(
+        `${seat.label} PIN is already used by another staff member`,
+        409,
+      );
+    }
+
+    const pinHash = hashPin(seat.pin);
+    if (own) {
+      await tx(
+        `UPDATE v2.staff
+            SET display_name = $3,
+                role = $4,
+                desk_role = $4,
+                home_route = $5,
+                pin_hash = $6,
+                pin_reset_required = false,
+                pin_set_at = now(),
+                can_login = true,
+                active = true,
+                version = version + 1
+          WHERE id = $1::uuid AND property_id = $2::uuid`,
+        [
+          own.id,
+          propertyId,
+          seat.displayName,
+          seat.deskRole,
+          seat.homeRoute,
+          pinHash,
+        ],
+      );
+      own.pin_hash = pinHash;
+      own.active = true;
+    } else {
+      const id = crypto.randomUUID();
+      await tx(
+        `INSERT INTO v2.staff
+           (id, property_id, display_name, role, desk_role, employee_code, home_route,
+            pin_hash, pin_reset_required, pin_set_at, can_login, active)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $4, $5, $6, $7, false, now(), true, true)`,
+        [
+          id,
+          propertyId,
+          seat.displayName,
+          seat.deskRole,
+          seat.employeeCode,
+          seat.homeRoute,
+          pinHash,
+        ],
+      );
+      existing.push({
+        id,
+        employee_code: seat.employeeCode,
+        pin_hash: pinHash,
+        active: true,
+      });
+    }
+
+    saved.push({
+      role: seat.role,
+      displayName: seat.displayName,
+      employeeCode: seat.employeeCode,
+    });
+  }
+
+  return saved;
 }

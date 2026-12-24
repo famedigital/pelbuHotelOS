@@ -556,17 +556,17 @@ export function GuestDocsPanel({
         </ul>
       ) : null}
 
-      <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
-        <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+      <div className="hos-excel-wrap">
+        <table className="hos-excel-grid">
           <thead>
-            <tr className="border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_3%,var(--hos-cell))] text-[10px] uppercase tracking-wide text-[var(--hos-ink-3)]">
-              <th className="px-2 py-2">Room</th>
-              <th className="px-2 py-2">Guest name</th>
-              <th className="px-2 py-2">Passport / CID</th>
-              <th className="px-2 py-2">Nationality</th>
-              <th className="px-2 py-2">Status</th>
-              <th className="px-2 py-2">Photo</th>
-              <th className="px-2 py-2"> </th>
+            <tr>
+              <th className="hos-excel-room">Room</th>
+              <th>Guest name</th>
+              <th>Passport / CID</th>
+              <th>Nationality</th>
+              <th className="hos-excel-status">Status</th>
+              <th className="hos-excel-actions">Photo</th>
+              <th className="hos-excel-save"> </th>
             </tr>
           </thead>
           <tbody>
@@ -585,21 +585,13 @@ export function GuestDocsPanel({
                 <tr
                   key={row.stayId}
                   data-testid={`stayhub-guest-row-${row.stayId}`}
-                  className={`border-b border-[var(--hos-line)] ${
-                    openStayId === row.stayId
-                      ? "bg-[color-mix(in_srgb,var(--hos-primary)_7%,var(--hos-cell))]"
-                      : "bg-[var(--hos-cell)]"
-                  }`}
+                  className={openStayId === row.stayId ? "is-open" : undefined}
                 >
-                  <td className="px-2 py-2 align-middle">
-                    <strong className="block font-mono text-[12px] text-[var(--hos-ink)]">
-                      Rm {live?.roomNumber ?? "—"}
-                    </strong>
-                    <span className="text-[10px] text-[var(--hos-ink-3)]">
-                      {live?.typeCode ?? ""}
-                    </span>
+                  <td className="hos-excel-room">
+                    <strong>Rm {live?.roomNumber ?? "—"}</strong>
+                    <span>{live?.typeCode ?? ""}</span>
                   </td>
-                  <td className="px-2 py-2 align-middle">
+                  <td className="hos-excel-edit">
                     <input
                       value={row.guestName}
                       onChange={(e) =>
@@ -607,11 +599,11 @@ export function GuestDocsPanel({
                       }
                       data-testid={`stayhub-guest-name-${row.stayId}`}
                       aria-label={`Guest name for room ${live?.roomNumber ?? row.stayId}`}
-                      className="hos-input !min-h-9 !rounded-lg !text-[13px]"
+                      className="hos-excel-input"
                       autoComplete="name"
                     />
                   </td>
-                  <td className="px-2 py-2 align-middle">
+                  <td className="hos-excel-edit">
                     <input
                       value={row.passportOrCid}
                       onChange={(e) =>
@@ -622,11 +614,11 @@ export function GuestDocsPanel({
                       placeholder="Passport / CID"
                       data-testid={`stayhub-guest-cid-${row.stayId}`}
                       aria-label={`Passport or CID for room ${live?.roomNumber ?? row.stayId}`}
-                      className="hos-input !min-h-9 !rounded-lg !font-mono !text-[13px]"
+                      className="hos-excel-input hos-excel-mono"
                       autoComplete="off"
                     />
                   </td>
-                  <td className="px-2 py-2 align-middle">
+                  <td className="hos-excel-edit">
                     <NationalityCombobox
                       data-testid={`stayhub-guest-nat-${row.stayId}`}
                       aria-label="Nationality"
@@ -634,10 +626,10 @@ export function GuestDocsPanel({
                       onChange={(nationality) =>
                         patchRow(row.stayId, { nationality })
                       }
-                      className="hos-input !min-h-9 !rounded-lg !text-[16px] md:!text-[13px]"
+                      className="hos-excel-input"
                     />
                   </td>
-                  <td className="px-2 py-2 align-middle">
+                  <td className="hos-excel-status">
                     <Badge
                       tone={
                         status === "ok"
@@ -650,45 +642,41 @@ export function GuestDocsPanel({
                       {docsStatusLabel(status)}
                     </Badge>
                   </td>
-                  <td className="px-2 py-2 align-middle">
-                    <div className="flex flex-wrap gap-1">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="!h-8 !rounded-full !px-2.5 text-[10px]"
-                        onClick={() =>
-                          setOpenStayId((cur) =>
-                            cur === row.stayId ? null : row.stayId,
-                          )
-                        }
-                      >
-                        {photos.length > 0 || previews[row.stayId]
-                          ? "View photo"
-                          : "Add photo"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="!h-8 !rounded-full !px-2.5 text-[10px]"
-                        onClick={() => {
-                          setOpenStayId(row.stayId);
-                          setCompanionOpen((p) => ({ ...p, [row.stayId]: true }));
-                        }}
-                      >
-                        Companion
-                      </Button>
-                    </div>
+                  <td className="hos-excel-actions">
+                    <button
+                      type="button"
+                      className="hos-excel-link"
+                      onClick={() =>
+                        setOpenStayId((cur) =>
+                          cur === row.stayId ? null : row.stayId,
+                        )
+                      }
+                    >
+                      {photos.length > 0 || previews[row.stayId]
+                        ? "View"
+                        : "Add"}
+                    </button>
+                    <button
+                      type="button"
+                      className="hos-excel-link"
+                      onClick={() => {
+                        setOpenStayId(row.stayId);
+                        setCompanionOpen((p) => ({ ...p, [row.stayId]: true }));
+                      }}
+                    >
+                      Companion
+                    </button>
                   </td>
-                  <td className="px-2 py-2 align-middle">
-                    <Button
-                      size="sm"
-                      className="hos-btn-ink !h-8 !rounded-full !px-2.5 text-[10px]"
+                  <td className="hos-excel-save">
+                    <button
+                      type="button"
+                      className="hos-excel-save-btn"
                       data-testid={`stayhub-guest-save-${row.stayId}`}
                       disabled={busy}
                       onClick={() => saveRow(row)}
                     >
                       {busyId === row.stayId ? "Saving…" : "Save"}
-                    </Button>
+                    </button>
                   </td>
                 </tr>
               );

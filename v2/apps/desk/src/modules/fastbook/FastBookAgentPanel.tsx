@@ -414,7 +414,8 @@ function RateStep({
   const cloneOn = cloneSources.filter((c) => c.active);
   const cloneOff = cloneSources.filter((c) => !c.active);
   const publicId = activeCards.find((c) => c.kind === "public")?.id ?? activeCards[0]?.id ?? "";
-  const linkedId = agentLinks[agentId] ?? null;
+  const linkedIds = agentLinks[agentId] ?? [];
+  const linkedId = linkedIds[0] ?? null;
   const [choice, setChoice] = useState<string>(linkedId ?? publicId);
   const [cloneFrom, setCloneFrom] = useState<string>(linkedId ?? publicId);
   const [failed, setFailed] = useState<string | null>(null);
@@ -441,8 +442,8 @@ function RateStep({
         onDone({ agentId, rateCardId: res.id });
         return;
       }
-      if (choice === linkedId || (!linkedId && choice === publicId)) {
-        onDone({ agentId, rateCardId: linkedId ?? null });
+      if (linkedIds.includes(choice) || (linkedIds.length === 0 && choice === publicId)) {
+        onDone({ agentId, rateCardId: linkedIds.includes(choice) ? choice : null });
         return;
       }
       const res = await store.assignAgentRateCard(agentId, choice);
@@ -480,8 +481,8 @@ function RateStep({
             />
             <span className="font-mono text-[11px] font-bold text-[var(--hos-ink)]">{c.code}</span>
             <span className="truncate text-[12px] text-[var(--hos-ink-2)]">{c.name}</span>
-            {c.id === linkedId ? (
-              <span className="ml-auto text-[10px] font-semibold text-[var(--hos-ink-3)]">current</span>
+            {linkedIds.includes(c.id) ? (
+              <span className="ml-auto text-[10px] font-semibold text-[var(--hos-ink-3)]">linked</span>
             ) : null}
           </label>
         ))}
@@ -534,7 +535,7 @@ function RateStep({
       <div className="flex justify-end gap-2">
         {failed ? (
           <Button size="sm" variant="ghost" disabled={pending} onClick={() => onDone({ agentId, rateCardId: linkedId })}>
-            Skip — use {linkedId ? "current card" : "PUBLIC"}
+            Skip — use {linkedId ? "linked card" : "PUBLIC"}
           </Button>
         ) : null}
         <Button size="sm" disabled={pending || (!choice && activeCards.length > 0)} onClick={apply} data-testid="fast-book-agent-rate-apply">

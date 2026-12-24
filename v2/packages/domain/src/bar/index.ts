@@ -383,3 +383,135 @@ export function applyBarSale(opts: {
     drained: drained.baseQty,
   };
 }
+
+/* ── Catalog: POS bar menu → inventory bottles ─────────────────────────── */
+
+export type BarMenuLine = {
+  name: string;
+  category: string;
+  station: string | null;
+  sellSize: string | null;
+  inventorySkuCode: string | null;
+  netPrice: number;
+};
+
+export type BarCatalogDraft = {
+  code: string;
+  name: string;
+  baseUom: "ml" | "ea";
+  packSizeMl: number | null;
+  pourMl: number | null;
+  caseSize: number;
+  barGroup: BarGroup;
+  pegPriceNu: number | null;
+  sellPriceNu: number | null;
+};
+
+const CAFE_RE = /\b(coffee|tea|chai|cappuccino|latte|americano|espresso|mocha)\b/i;
+
+/** Bottle / can size from a menu label. Pek suffixes like `· 30 ml` are ignored. */
+export function parseBottleMlFromLabel(label: string): number | null {
+  const s = label.trim();
+  if (!s) return null;
+  const litre = s.match(/(\d+(?:\.\d+)?)\s*(?:l|ltr|litre|liter)\b/i);
+  if (litre) {
+    const n = Number(litre[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 20) return Math.round(n * 1000);
+  }
+  const ml = s.match(/(\d+(?:\.\d+)?)\s*ml\b/i);
+  if (!ml) return null;
+  const n = Number(ml[1]);
+  if (!Number.isFinite(n) || n < 50 || n > 5000) return null;
+  return Math.round(n);
+}
+
+/** Pour size from a peg / glass menu name (`K5 … · 30 ml`). */
+export function pourMlFromServeName(name: string): number | null {
+  const m = name.match(/[·•]\s*(\d+(?:\.\d+)?)\s*ml\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0 || n > 500) return null;
+  return Math.round(n);
+}
+
+export function isCafeBarItem(category: string, name: string): boolean {
+  return /cafe|coffee|tea/i.test(category) || CAFE_RE.test(name);
+}
+
+function groupFromText(raw: string): BarGroup | null {
+  const t = raw.toLowerCase();
+  if (/\b(whisky|whiskey|scotch)\b/.test(t)) return "whisky";
+  if (/\bvodka\b/.test(t)) return "vodka";
+  if (/\bgin\b/.test(t)) return "gin";
+  if (/\brum\b/.test(t)) return "rum";
+  if (/\b(beer|lager|weiss)\b/.test(t)) return "beer";
+  if (/\bwine\b/.test(t)) return "wine";
+  if (/\b(ara|chang)\b/.test(t)) return "local_ara";
+  return null;
+}
+
+export function barGroupFromMenu(category: string, name: string): BarGroup {
+  return groupFromText(name) ?? groupFromText(category) ?? "other";
+}
+
+function bottleDisplayName(name: string): string {
+  return name.replace(/\s*[·•]\s*\d+(?:\.\d+)?\s*ml\s*$/i, "").trim();
+}
+
+/**
+ * Group bar menu rows by inventory SKU code into bottle drafts.
+ * Cafe / tea stay off the bottle shelf. Qty is never invented here.
+ */
+export function catalogDraftsFromBarMenu(lines: readonly BarMenuLine[]): BarCatalogDraft[] {
+  const groups = new Map<string, BarMenuLine[]>();
+  for (const line of lines) {
+    if ((line.station ?? "").trim().toLowerCase() !== "bar") continue;
+    if (isCafeBarItem(line.category, line.name)) continue;
+    const code = (line.inventorySkuCode ?? "").trim().toUpperCase();
+    if (!code) continue;
+    const sell = (line.sellSize ?? "").trim().toLowerCase();
+    if (sell && sell !== "bottle" && sell !== "pek" && sell !== "case" && sell !== "single") continue;
+    const arr = groups.get(code) ?? [];
+    arr.push(line);
+    groups.set(code, arr);
+  }
+  const out: BarCatalogDraft[] = [];
+  for (const [code, items] of groups) {
+    const bottleLine =
+      items.find((i) => (i.sellSize ?? "").trim().toLowerCase() === "bottle") ??
+      items.find((i) => (i.sellSize ?? "").trim().toLowerCase() !== "pek") ??
+      items[0]!;
+    const pekLine = items.find((i) => (i.sellSize ?? "").trim().toLowerCase() === "pek");
+    const group = barGroupFromMenu(bottleLine.category, bottleLine.name);
+    const packSizeMl =
+      parseBottleMlFromLabel(bottleLine.name) ?? parseBottleMlFromLabel(pekLine?.name ?? "");
+    const pourMl = pekLine ? (pourMlFromServeName(pekLine.name) ?? DEFAULT_PEK_ML) : null;
+    const spiritLike =
+      Boolean(pekLine) ||
+      group === "whisky" ||
+      group === "vodka" ||
+      group === "gin" ||
+      group === "rum" ||
+      group === "wine" ||
+      group === "local_ara";
+    const baseUom: "ml" | "ea" = spiritLike && packSizeMl ? "ml" : "ea";
+    const sellPrice =
+      (bottleLine.sellSize ?? "").trim().toLowerCase() === "pek"
+        ? null
+        : bottleLine.netPrice > 0
+          ? bottleLine.netPrice
+          : null;
+    out.push({
+      code,
+      name: bottleDisplayName(bottleLine.name) || bottleLine.name.trim(),
+      baseUom,
+      packSizeMl,
+      pourMl: baseUom === "ml" ? (pourMl ?? DEFAULT_PEK_ML) : null,
+      caseSize: group === "beer" ? 24 : 12,
+      barGroup: group,
+      pegPriceNu: pekLine && pekLine.netPrice > 0 ? pekLine.netPrice : null,
+      sellPriceNu: sellPrice,
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}

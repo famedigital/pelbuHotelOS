@@ -4,7 +4,7 @@
  * save `booking_lines.daily_plans` in one Postgres transaction. Shared with early departure.
  */
 import { earlyDeparturePlan, permission } from "@hos-v2/domain";
-import { getDb, rebillNightsPersist, type FoDailyPlan, type RebillLegInput } from "@hos-v2/db";
+import { getDb, queryParams, rebillNightsPersist, type FoDailyPlan, type RebillLegInput } from "@hos-v2/db";
 import { z } from "zod";
 import {
   assertPermission,
@@ -23,7 +23,21 @@ import { store, type BookingRow, type FolioRow } from "../platform/memory-store.
 import { registerCommand } from "./registry.js";
 import { quoteLineNet, reversePostedLine } from "./wave-c.js";
 
+/** Memory/demo fallback when Postgres has no property extra-bed rate. */
 export const EXTRA_BED_NIGHTLY_NET = 1500;
+
+async function propertyExtraBedRate(propertyId: string): Promise<number | null> {
+  if (!getDb()) return EXTRA_BED_NIGHTLY_NET;
+  const rows = await queryParams<{ extra_bed_rate: string }>(
+    `SELECT extra_bed_rate::text
+       FROM v2.properties
+      WHERE id = $1::uuid`,
+    [propertyId],
+  );
+  const rate = Number(rows[0]?.extra_bed_rate);
+  if (!Number.isFinite(rate) || rate < 0) return null;
+  return rate;
+}
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -130,12 +144,15 @@ function targetsFor(
   booking: BookingRow,
   baseRoomTypeId: string,
   night: RebillNight,
+  fallbackExtraBedNet: number,
 ): Target[] {
   const mode = booking.billingMode ?? "standard";
   const roomNet = ROOM_FREE_MODES.has(mode) || night.focReason ? 0 : night.nightlyNet;
   const mealNet = ALL_FREE_MODES.has(mode) || night.mealPlan === "EP" ? 0 : night.mealNet;
   const extraNet =
-    ALL_FREE_MODES.has(mode) || !night.extraBed ? 0 : night.extraBedNet ?? EXTRA_BED_NIGHTLY_NET;
+    ALL_FREE_MODES.has(mode) || !night.extraBed
+      ? 0
+      : night.extraBedNet ?? fallbackExtraBedNet;
   const typeName = roomTypeName(booking.propertyId, night.roomTypeId ?? baseRoomTypeId);
   return [
     {
@@ -254,7 +271,13 @@ export async function rebillNightsCore(
     const room = a ? store.rooms.find((r) => r.id === a.roomId) : undefined;
     return room?.roomTypeId ?? line.roomTypeId;
   };
-  for (const n of input.nights) targets.push(...targetsFor(booking, typeOnNight(n.date), n));
+  const fallbackExtraBedNet = await propertyExtraBedRate(input.propertyId);
+  if (fallbackExtraBedNet == null) {
+    return { ok: false, error: "Property extra-bed rate is missing", code: "STATE" };
+  }
+  for (const n of input.nights) {
+    targets.push(...targetsFor(booking, typeOnNight(n.date), n, fallbackExtraBedNet));
+  }
   for (const d of input.dropDates ?? []) targets.push(...zeroTargets(d));
 
   const reversals: (RebillLegInput & { originalLineId: string })[] = [];

@@ -481,6 +481,7 @@ export function RatesMobileView() {
                   {selected.name}
                 </strong>
                 <Badge tone="teal">{selected.kind}</Badge>
+                <Badge tone={gstOn ? "success" : "danger"}>{gstOn ? "GST ON" : "GST OFF"}</Badge>
               </div>
               <p className="m-0 mt-0.5 text-[11px] text-[var(--hos-ink-3)]">
                 {selected.code}
@@ -528,7 +529,7 @@ export function RatesMobileView() {
               />
               <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-[var(--hos-ink)]">
                 {fieldMode}
-                {!gstOn ? " · GST off" : ""}
+                {gstOn ? " · GST on" : " · GST off"}
               </span>
             </button>
             {!gstOn ? (
@@ -660,17 +661,31 @@ export function RatesMobileView() {
               </div>
             ) : null}
             {stripGstAsk ? <StripGstPinPanel onClose={() => setStripGstAsk(false)} /> : null}
-            <ToggleRow label="Service charge 10%" on={scOn} onChange={setScOn} />
+            <ToggleRow
+              label="Service charge 10%"
+              on={scOn}
+              onChange={(v) => {
+                void setScOn(v).then((res) => {
+                  if (!res.ok) toast.error("Service charge not saved", { description: res.error });
+                });
+              }}
+            />
             <ToggleRow
               label="GST (5%)"
               on={gstOn}
               onChange={(v) => {
-                setGstOn(v);
-                if (!v) {
-                  toast.message("GST off", {
-                    action: { label: "Strip bills", onClick: runStripGstBills },
-                  });
-                }
+                void setGstOn(v).then((res) => {
+                  if (!res.ok) {
+                    toast.error("GST not saved", { description: res.error });
+                    return;
+                  }
+                  toast.success(v ? "GST on · saved" : "GST off · saved");
+                  if (!v) {
+                    toast.message("GST off", {
+                      action: { label: "Strip bills", onClick: runStripGstBills },
+                    });
+                  }
+                });
               }}
             />
             <div className="h-px bg-[var(--hos-line)]" />
@@ -753,7 +768,7 @@ export function RatesMobileView() {
 
       {assignOpen && selected ? (
         <RateCardAssignModal
-          card={{ id: selected.id, code: selected.code, name: selected.name }}
+          card={{ id: selected.id, code: selected.code, name: selected.name, kind: selected.kind }}
           onClose={() => setAssignOpen(false)}
           onAddAgent={() => {
             setAssignOpen(false);

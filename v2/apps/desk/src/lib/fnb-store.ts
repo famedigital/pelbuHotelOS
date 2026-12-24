@@ -812,9 +812,9 @@ export function formatNu(n: number): string {
 }
 
 /** Live POS never paints hardcoded MENU; opt-in via VITE_POS_SEED=1 in DEV. */
-const LIVE_POS_BOOT = !import.meta.env.DEV;
+const LIVE_POS_BOOT = !import.meta.env?.DEV;
 const ALLOW_POS_SEED =
-  import.meta.env.DEV && String(import.meta.env.VITE_POS_SEED ?? "") === "1";
+  Boolean(import.meta.env?.DEV) && String(import.meta.env?.VITE_POS_SEED ?? "") === "1";
 
 export const useFnbStore = create<FnbState>((set, get) => ({
   menu: LIVE_POS_BOOT || !ALLOW_POS_SEED ? [] : MENU,

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
@@ -27,7 +27,10 @@ import {
   type Stay,
 } from "../lib/front-office-store";
 import { runCommand } from "../lib/api";
-import { GuestRosterImportBar } from "../components/GuestRosterImportBar";
+import {
+  GuestRosterImportBar,
+  type GuestRosterImportHandle,
+} from "../components/GuestRosterImportBar";
 import { buildPartneredAgentRows } from "../lib/b2b-portfolio";
 import { flagForNationality } from "../lib/nationalities";
 import { useCommercialStore } from "../lib/commercial-store";
@@ -157,7 +160,26 @@ export function ReservationsPage() {
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
   const updateStayGuestRoster = useFrontOfficeStore((s) => s.updateStayGuestRoster);
   const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
+  const cancelStay = useFrontOfficeStore((s) => s.cancelStay);
   const checkOut = useFrontOfficeStore((s) => s.checkOut);
+
+  const requestCancelStay = (stay: Stay) => {
+    if (!["confirmed", "held"].includes(stay.status)) {
+      toast.error("Only a confirmed or held reservation can be cancelled");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Cancel reservation ${stay.confirmationNo} for ${stay.guestName}? The room is released. Folio history stays for audit.`,
+      )
+    ) {
+      return;
+    }
+    void cancelStay(stay.id).then((res) => {
+      if (!res.ok) toast.error(res.error);
+      else toast.success(`Cancelled · ${stay.confirmationNo}`);
+    });
+  };
   const agents = useCommercialStore((s) => s.agents);
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
@@ -175,12 +197,13 @@ export function ReservationsPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [moneyChip, setMoneyChip] = useState<ResMoneyChip>("none");
-  const [sort, setSort] = useState<ResSortKey>("arrival");
+  const [sort, setSort] = useState<ResSortKey>("created");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dayKpi, setDayKpi] = useState<
     "none" | "arrivals" | "inhouse" | "dueout" | "unpaid"
   >("none");
   const sheetMenu = useSheetContextMenu();
+  const rosterImportRef = useRef<GuestRosterImportHandle>(null);
 
   const bd = businessDate || todayIso();
 
@@ -342,7 +365,7 @@ export function ReservationsPage() {
     setFromDate("");
     setToDate("");
     setMoneyChip("none");
-    setSort("arrival");
+    setSort("created");
     setDayKpi("none");
   };
 
@@ -497,7 +520,7 @@ export function ReservationsPage() {
     (sourceFilter !== "all" ? 1 : 0) +
     (agentFilter !== "all" ? 1 : 0) +
     (fromDate || toDate ? 1 : 0) +
-    (sort !== "arrival" ? 1 : 0);
+    (sort !== "created" ? 1 : 0);
 
   const activeFilters: { id: string; label: string; clear: () => void }[] = [];
   if (moneyChip !== "none") {
@@ -534,11 +557,11 @@ export function ReservationsPage() {
       },
     });
   }
-  if (sort !== "arrival") {
+  if (sort !== "created") {
     activeFilters.push({
       id: "sort",
       label: `Sorted by ${SORT_LABEL[sort].toLowerCase()}`,
-      clear: () => setSort("arrival"),
+      clear: () => setSort("created"),
     });
   }
   if (dayKpi !== "none") {
@@ -563,7 +586,7 @@ export function ReservationsPage() {
   const attention: AttentionItem[] = [
     {
       id: "unpaid",
-      label: "Unpaid now",
+      label: "Unpaid",
       value: formatNu(unpaidNow),
       tone: unpaidNow > 0.5 ? "ruby" : "ink",
       active: moneyChip === "balance_due",
@@ -572,7 +595,7 @@ export function ReservationsPage() {
     },
     {
       id: "follow",
-      label: "Checkout unpaid",
+      label: "CO unpaid",
       value: followUpCount,
       tone: followUpCount > 0 ? "ruby" : "ink",
       active: moneyChip === "follow_up",
@@ -608,7 +631,7 @@ export function ReservationsPage() {
     },
     {
       id: "changes",
-      label: "Change requests",
+      label: "Changes",
       value: pendingChanges,
       tone: pendingChanges > 0 ? "brass" : "ink",
       to: "/agents",
@@ -616,10 +639,7 @@ export function ReservationsPage() {
     },
     {
       id: "agent-dues",
-      label:
-        agentDuesRows.length === 1
-          ? "Agent dues · 1 operator"
-          : `Agent dues · ${agentDuesRows.length} operators`,
+      label: agentDuesRows.length === 1 ? "Agents · 1" : `Agents · ${agentDuesRows.length}`,
       value: formatNu(agentDuesTotal),
       tone: agentDuesTotal > 0.5 ? "ruby" : "ink",
       to: "/agents?filter=unpaid",
@@ -882,6 +902,17 @@ export function ReservationsPage() {
                               Check-in
                             </Button>
                           ) : null}
+                          {["confirmed", "held"].includes(s.status) ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="!min-h-11 flex-1 text-[var(--hos-ruby)]"
+                              data-testid={`reservation-cancel-${s.id}`}
+                              onClick={() => requestCancelStay(s)}
+                            >
+                              Cancel
+                            </Button>
+                          ) : null}
                           {s.status === "checked_in" ? (
                             <Button
                               size="sm"
@@ -963,6 +994,15 @@ export function ReservationsPage() {
                                     },
                                   ]
                                 : []),
+                              ...(["confirmed", "held"].includes(s.status)
+                                ? [
+                                    {
+                                      id: "cancel",
+                                      label: "Cancel reservation",
+                                      onSelect: () => requestCancelStay(s),
+                                    },
+                                  ]
+                                : []),
                               ...(s.source === "agent" && bal > 0.5
                                 ? [
                                     {
@@ -1033,20 +1073,36 @@ export function ReservationsPage() {
                             )}
                           </td>
                           <td className="text-right">
-                            {["confirmed", "held"].includes(s.status) && s.roomId ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void (async () => {
-                                    openCheckInCapture(s.id);
-                                  })();
-                                }}
-                              >
-                                Check-in
-                              </Button>
-                            ) : null}
+                            <div className="flex justify-end gap-1.5">
+                              {["confirmed", "held"].includes(s.status) && s.roomId ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void (async () => {
+                                      openCheckInCapture(s.id);
+                                    })();
+                                  }}
+                                >
+                                  Check-in
+                                </Button>
+                              ) : null}
+                              {["confirmed", "held"].includes(s.status) ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-[var(--hos-ruby)]"
+                                  data-testid={`reservation-cancel-${s.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    requestCancelStay(s);
+                                  }}
+                                >
+                                  Cancel
+                                </Button>
+                              ) : null}
+                            </div>
                           </td>
                         </motion.tr>
                       );
@@ -1055,6 +1111,7 @@ export function ReservationsPage() {
   return (
     <SheetFrame>
       <SheetRibbon
+        className="hos-sheet-ribbon-dense"
         title="Reservations"
         tabs={FILTERS}
         tab={filter}
@@ -1109,17 +1166,41 @@ export function ReservationsPage() {
           </>
         }
         chips={
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Needs attention">
+          <div
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            role="group"
+            aria-label="Reservation counts and needs attention"
+          >
+            {(
+              [
+                ["arrivals", "Arrivals", dayCounts.arrivals, "Arriving today"],
+                ["inhouse", "In-house", dayCounts.inhouse, "Guests in house"],
+                ["dueout", "Due out", dayCounts.dueout, "Due out today"],
+                ["unpaid", "Unpaid stays", dayCounts.unpaid, "Stays with a balance"],
+              ] as const
+            ).map(([id, label, count, title]) => (
+              <button
+                key={id}
+                type="button"
+                className="hos-sheet-chip shrink-0"
+                data-active={dayKpi === id ? "true" : "false"}
+                aria-pressed={dayKpi === id}
+                title={title}
+                onClick={() => setDayKpi((cur) => (cur === id ? "none" : id))}
+              >
+                {label} {count}
+              </button>
+            ))}
             {attention.map((a) =>
               a.to ? (
-                <Link key={a.id} to={a.to} className="hos-sheet-chip no-underline" title={a.title}>
+                <Link key={a.id} to={a.to} className="hos-sheet-chip shrink-0 no-underline" title={a.title}>
                   {a.label} {a.value}
                 </Link>
               ) : (
                 <button
                   key={a.id}
                   type="button"
-                  className="hos-sheet-chip"
+                  className="hos-sheet-chip shrink-0"
                   data-active={a.active ? "true" : "false"}
                   onClick={a.onClick}
                   aria-pressed={a.active}
@@ -1136,54 +1217,30 @@ export function ReservationsPage() {
         }`}
         more={
           <SheetMoreMenu
-            label="Export"
+            label="More"
             items={[
               { id: "csv", label: "Download CSV", onSelect: () => runExport("csv") },
               { id: "print", label: "Print list", onSelect: () => runExport("print") },
               { id: "manifest", label: "Tourist manifest (CSV)", onSelect: () => runExport("manifest") },
+              {
+                id: "import",
+                label: "Import guest IDs",
+                onSelect: () => rosterImportRef.current?.openPicker(),
+              },
+              {
+                id: "template",
+                label: "ID template",
+                onSelect: () => rosterImportRef.current?.downloadTemplate(),
+              },
             ]}
           />
         }
-        primary={
-          <Button size="sm" onClick={() => openFastBook()}>
-            Fast Book
-          </Button>
-        }
       />
-      <SheetGrid className="gap-2 p-0">
-        <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(
-              [
-                ["arrivals", "Arrivals", dayCounts.arrivals],
-                ["inhouse", "In-house", dayCounts.inhouse],
-                ["dueout", "Due out", dayCounts.dueout],
-                ["unpaid", "Unpaid", dayCounts.unpaid],
-              ] as const
-            ).map(([id, label, count]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={dayKpi === id}
-                onClick={() =>
-                  setDayKpi((cur) => (cur === id ? "none" : id))
-                }
-                className={`rounded-xl border px-3 py-2 text-left ${
-                  dayKpi === id
-                    ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))]"
-                    : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
-                }`}
-              >
-                <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
-                  {label}
-                </div>
-                <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--hos-ink)]">
-                  {count}
-                </div>
-              </button>
-            ))}
-          </div>
+      <SheetGrid className="gap-0 p-0">
+        <div className="flex min-h-0 flex-1 flex-col gap-1 p-1">
           <GuestRosterImportBar
+            ref={rosterImportRef}
+            hideActions
             stays={stays.map((s) => ({
               stayId: s.id,
               confirmationNo: s.confirmationNo,
@@ -1302,6 +1359,7 @@ export function ReservationsPage() {
             </div>
           ) : null}
 
+          {activeFilters.length > 0 || filter !== "all" || query ? (
           <div className="flex flex-wrap items-center gap-2">
             {activeFilters.map((f) => (
               <span
@@ -1319,7 +1377,6 @@ export function ReservationsPage() {
                 </button>
               </span>
             ))}
-            {activeFilters.length > 0 || filter !== "all" || query ? (
               <button
                 type="button"
                 onClick={clearFilters}
@@ -1327,8 +1384,8 @@ export function ReservationsPage() {
               >
                 Clear all
               </button>
-            ) : null}
           </div>
+          ) : null}
 
           {filtered.length === 0 ? (
             <EmptyState
@@ -1347,13 +1404,13 @@ export function ReservationsPage() {
             />
           ) : (
             <>
-              <ul className="m-0 grid list-none gap-2 p-0 lg:hidden">
+              <ul className="m-0 grid min-h-0 flex-1 list-none gap-1 overflow-auto p-0 lg:hidden">
                 {entries.map((entry) =>
                   entry.kind === "group" ? renderGroupMobile(entry) : renderMobileStay(entry.stay),
                 )}
               </ul>
 
-              <div className="hos-sheet-scroll hidden lg:block">
+              <div className="hos-sheet-scroll hidden min-h-0 flex-1 lg:block">
                 <table>
                   <thead>
                     <tr>

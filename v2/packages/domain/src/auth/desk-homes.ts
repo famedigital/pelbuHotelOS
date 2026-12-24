@@ -24,7 +24,7 @@ export function homeRouteForDeskRole(deskRole: string | null | undefined): strin
   if (role === "accountant" || role === "finance" || role === "accounts")
     return "/finance";
   if (role === "owner") return "/owner";
-  if (role === "gm") return "/desk";
+  if (role === "gm" || role === "manager") return "/desk";
   /* Property admin — full ops home (all modules on Simple rail). */
   if (role === "admin" || role === "property_admin") return "/desk";
   if (role === "hr" || role === "hr_admin") return "/hr";
@@ -67,6 +67,7 @@ export function resolveDeskHomeRoute(input: {
     role === "front_desk" ||
     role === "fo_agent" ||
     role === "fo_manager" ||
+    role === "manager" ||
     role === "front_office" ||
     role === "waiter" ||
     role === "fnb" ||

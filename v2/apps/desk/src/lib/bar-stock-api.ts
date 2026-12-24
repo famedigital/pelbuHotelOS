@@ -28,6 +28,8 @@ export type BarBoardItem = {
   /** `ml` = spirits/wine ledger in ml; `bottle` = beer/cans counted per bottle. */
   unit: "ml" | "bottle";
   bottleMl: number | null;
+  /** Label size (ml), including beer/mixer cans counted as bottles. */
+  sizeMl: number | null;
   caseSize: number | null;
   pourMl: number;
   pegPriceNu: number | null;
@@ -38,6 +40,7 @@ export type BarBoardItem = {
   parLevelBase: number;
   belowPar: boolean;
   soldTodayBase: number;
+  soldTodayNu: number;
   soldSinceCountBase: number;
   issuedSinceCountBase: number;
   receivedSinceCountBase: number;
@@ -181,6 +184,12 @@ export function fetchBarBoard(input: {
     limit: input.limit ?? 150,
     offset: input.offset ?? 0,
   });
+}
+
+export function setupBarBottlesFromMenu(): Promise<
+  Res<{ created: number; updated: number; tracked: number; codes: string[] }>
+> {
+  return runCommandRaw("bar.setup.fromMenu", { idempotencyKey: newIdempotencyKey() });
 }
 
 export function fetchSkuTimeline(skuId: string): Promise<Res<{ moves: BarMove[] }>> {

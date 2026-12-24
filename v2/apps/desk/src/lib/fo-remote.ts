@@ -1527,6 +1527,13 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
       }
     >(`/v1/settings/snapshot?propertyId=${propertyId}`);
     useSettingsStore.getState().applyServerSnapshot(propertyId, snap);
+    if (snap.property) {
+      const { useCommercialStore } = await import("./commercial-store");
+      useCommercialStore.getState().applyPropertyTaxFlags({
+        scOn: typeof snap.property.scRate === "number" ? snap.property.scRate > 0 : true,
+        gstOn: Boolean(snap.property.gstEnabled),
+      });
+    }
     try {
       const { loadInvoiceDesign } = await import("./invoice-design-remote");
       await loadInvoiceDesign();

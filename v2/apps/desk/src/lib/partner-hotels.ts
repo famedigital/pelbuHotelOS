@@ -192,6 +192,7 @@ export function resolvePartnerAgent(
     onAccount: 0,
     termsDays: template?.termsDays ?? 30,
     rateCardId: template?.rateCardId ?? "",
+    rateCardIds: template?.rateCardIds ?? [],
     aging: { current: 0, d30: 0, d60: 0, d90: 0 },
     active: true,
   };

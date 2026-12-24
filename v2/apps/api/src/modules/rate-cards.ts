@@ -1,7 +1,7 @@
 /**
  * Server-backed rate cards: card header + per room-type/season/meal-plan nets,
  * per-card meal component costs (breakfast / lunch / dinner), and agent links
- * (one open card per agent). Every mutation runs in one transaction with an
+ * (an agent may hold several open cards). Every mutation runs in one transaction with an
  * idempotency ledger (`v2.rate_card_events`).
  */
 import type { FastifyInstance } from "fastify";
@@ -164,7 +164,8 @@ export async function loadRateCardSnapshot(
     run<{ agent_id: string; rate_card_id: string; valid_from: string }>(
       `SELECT agent_id::text, rate_card_id::text, valid_from::text
          FROM v2.agent_rate_card_links
-        WHERE property_id = $1::uuid AND valid_to IS NULL`,
+        WHERE property_id = $1::uuid AND valid_to IS NULL
+        ORDER BY valid_from, created_at`,
       [propertyId],
     ),
     run<{ cp: string; map: string; ap: string; extra: string }>(
@@ -247,37 +248,93 @@ export async function insertRateCard(
   return id;
 }
 
-/** Close the agent's open link and open a new one (or none when rateCardId is null). */
+/**
+ * Add a card to the agent, unlink one card, or clear every open link.
+ * Adding a card leaves the agent's other open cards in place.
+ */
 export async function linkAgentToCard(
   tx: TxQueryFn,
-  input: { propertyId: string; agentId: string; rateCardId: string | null; actor: string },
+  input: {
+    propertyId: string;
+    agentId: string;
+    rateCardId: string | null;
+    actor: string;
+    /** Close only `rateCardId` for this agent. Requires a card id. */
+    unlink?: boolean;
+    /** Ignored. Kept so older clients that still send replace do not fail validation. */
+    replace?: boolean;
+  },
 ): Promise<void> {
   const agent = await tx<{ id: string }>(
     `SELECT id::text FROM v2.agents WHERE id = $1::uuid AND property_id = $2::uuid FOR UPDATE`,
     [input.agentId, input.propertyId],
   );
   if (!agent[0]) throw new RateCardError("Agent not found for this property", "NOT_FOUND");
-  if (input.rateCardId) {
-    const card = await tx<{ active: boolean }>(
-      `SELECT active FROM v2.rate_cards WHERE id = $1::uuid AND property_id = $2::uuid`,
-      [input.rateCardId, input.propertyId],
-    );
-    if (!card[0]) throw new RateCardError("Rate card not found for this property", "NOT_FOUND");
-    if (!card[0].active) throw new RateCardError("Rate card is archived", "STATE");
-  }
-  await tx(
-    `UPDATE v2.agent_rate_card_links
-        SET valid_to = GREATEST(valid_from, CURRENT_DATE - 1)
-      WHERE property_id = $1::uuid AND agent_id = $2::uuid AND valid_to IS NULL`,
+
+  const open = await tx<{ rate_card_id: string; code: string }>(
+    `SELECT l.rate_card_id::text, c.code
+       FROM v2.agent_rate_card_links l
+       JOIN v2.rate_cards c ON c.id = l.rate_card_id AND c.property_id = l.property_id
+      WHERE l.property_id = $1::uuid AND l.agent_id = $2::uuid AND l.valid_to IS NULL
+      FOR UPDATE OF l`,
     [input.propertyId, input.agentId],
   );
-  if (input.rateCardId) {
+
+  if (input.unlink) {
+    if (!input.rateCardId) {
+      throw new RateCardError("Pick the rate card to unlink", "VALIDATION");
+    }
     await tx(
-      `INSERT INTO v2.agent_rate_card_links (property_id, agent_id, rate_card_id, created_by)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4)`,
-      [input.propertyId, input.agentId, input.rateCardId, input.actor],
+      `UPDATE v2.agent_rate_card_links
+          SET valid_to = GREATEST(valid_from, CURRENT_DATE - 1)
+        WHERE property_id = $1::uuid AND agent_id = $2::uuid
+          AND rate_card_id = $3::uuid AND valid_to IS NULL`,
+      [input.propertyId, input.agentId, input.rateCardId],
     );
+    return;
   }
+
+  if (!input.rateCardId) {
+    await tx(
+      `UPDATE v2.agent_rate_card_links
+          SET valid_to = GREATEST(valid_from, CURRENT_DATE - 1)
+        WHERE property_id = $1::uuid AND agent_id = $2::uuid AND valid_to IS NULL`,
+      [input.propertyId, input.agentId],
+    );
+    return;
+  }
+
+  if (open.some((row) => row.rate_card_id === input.rateCardId)) return;
+
+  const card = await tx<{ active: boolean; kind: string; code: string }>(
+    `SELECT active, kind, code FROM v2.rate_cards WHERE id = $1::uuid AND property_id = $2::uuid FOR UPDATE`,
+    [input.rateCardId, input.propertyId],
+  );
+  if (!card[0]) throw new RateCardError("Rate card not found for this property", "NOT_FOUND");
+  if (!card[0].active) throw new RateCardError("Rate card is archived", "STATE");
+  if (card[0].kind === "mou") {
+    const taken = await tx<{ name: string }>(
+      `SELECT a.name
+         FROM v2.agent_rate_card_links l
+         JOIN v2.agents a ON a.id = l.agent_id AND a.property_id = l.property_id
+        WHERE l.property_id = $1::uuid AND l.rate_card_id = $2::uuid
+          AND l.valid_to IS NULL AND l.agent_id <> $3::uuid
+        LIMIT 1`,
+      [input.propertyId, input.rateCardId, input.agentId],
+    );
+    if (taken[0]) {
+      throw new RateCardError(
+        `MoU card ${card[0].code} already has ${taken[0].name}. One agent per MoU card.`,
+        "STATE",
+      );
+    }
+  }
+
+  await tx(
+    `INSERT INTO v2.agent_rate_card_links (property_id, agent_id, rate_card_id, created_by)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4)`,
+    [input.propertyId, input.agentId, input.rateCardId, input.actor],
+  );
 }
 
 async function runIdempotent(
@@ -359,6 +416,8 @@ registerCommand("rates.cardCreate", async (raw, ctx) => {
       kind: z.enum(RATE_CARD_KINDS),
       cloneFromId: z.string().uuid().optional().nullable(),
       agentId: z.string().uuid().optional().nullable(),
+      replace: z.boolean().optional(),
+      unlink: z.boolean().optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -551,6 +610,8 @@ registerCommand("rates.cardAssignAgent", async (raw, ctx) => {
       propertyId: z.string().uuid(),
       agentId: z.string().uuid(),
       rateCardId: z.string().uuid().nullable(),
+      replace: z.boolean().optional(),
+      unlink: z.boolean().optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -564,6 +625,7 @@ registerCommand("rates.cardAssignAgent", async (raw, ctx) => {
       agentId: input.agentId,
       rateCardId: input.rateCardId,
       actor: ctx.actor.staffId,
+      unlink: input.unlink === true,
     });
   });
 });

@@ -7,7 +7,6 @@ import { Badge, Button, useIsPhone } from "@hos-v2/ui";
 import { ChevronDown, Sparkles, Zap } from "lucide-react";
 import {
   ROOM_TYPE_OPTIONS,
-  EXTRA_BED_NIGHTLY_NET,
   addDays,
   formatNu,
   nightsBetween,
@@ -25,9 +24,11 @@ import {
   quoteFromCard,
   rateCardById,
   resolveRateCardId,
+  stayExtraBedNightNet,
   stayMealNightNet,
   useCommercialStore,
 } from "../lib/commercial-store";
+import { cardsForAgentPickup } from "../lib/rate-card-assign";
 import {
   agencyDirectoryKey,
   properAgentDirectory,
@@ -38,6 +39,7 @@ import {
   rateSheetTypeMeta,
   sellableTypeOptionsFromRooms,
 } from "../lib/rate-sheet-inventory";
+import { fastBookAllowsUniformPartyRate } from "../lib/fast-book-uniform";
 import { fastBookProfileFor, type FastBookProfileId } from "../lib/agent-picker";
 import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 import { holdDeskRoom, releaseDeskHold } from "../lib/room-hold";
@@ -205,6 +207,7 @@ export function FastBookModal() {
     [agents],
   );
   const rateCards = useCommercialStore((s) => s.rateCards);
+  const agentLinks = useCommercialStore((s) => s.agentLinks);
   const cells = useCommercialStore((s) => s.cells);
   const propertyMealRates = useCommercialStore((s) => s.propertyMealRates);
   const season = useCommercialStore((s) => s.season);
@@ -232,6 +235,15 @@ export function FastBookModal() {
   /* Set before setState so a same-tick Esc / outside-dismiss sees the panel as open. */
   const agentPanelOpenRef = useRef(false);
   const agentPickerRef = useRef<AgentComboboxHandle>(null);
+  const selectLockRef = useRef(false);
+  const lockNativeSelect = () => {
+    selectLockRef.current = true;
+  };
+  const unlockNativeSelect = () => {
+    window.setTimeout(() => {
+      selectLockRef.current = false;
+    }, 250);
+  };
   const cardCodeById = useMemo(
     () => Object.fromEntries(rateCards.map((c) => [c.id, c.code])),
     [rateCards],
@@ -263,7 +275,8 @@ export function FastBookModal() {
     setSelectedAgentId(pick.id);
     const publicId = useCommercialStore.getState().rateCards.find((c) => c.code === "PUBLIC")?.id ?? "";
     setRateCardId(linked ?? publicId);
-    setUniformRate(true);
+    setUniformRate(false);
+    setUniformNightlyNet(0);
     closeAgentPanel();
   };
   const [rateCardId, setRateCardId] = useState(
@@ -334,8 +347,8 @@ export function FastBookModal() {
     setRateCardId(
       defaultRateCardIdForProfile(useCommercialStore.getState().rateCards, nextProfile),
     );
-    setUniformRate(nextProfile === "agent");
-    if (nextProfile !== "agent") setUniformNightlyNet(0);
+    setUniformRate(false);
+    setUniformNightlyNet(0);
   }, [open, prefill, businessDate]);
 
   /* Agent removed from the directory (suspended / property switch) → drop the stale pick. */
@@ -345,8 +358,15 @@ export function FastBookModal() {
     setSelectedAgentId("");
   }, [bookingAgents, selectedAgentId]);
 
-  /** Agent bookings always get the control; walk-in/corporate when 2+ rooms. */
-  const showUniformRate = profile === "agent" || roomsCount >= 2;
+  /** Mixed-category parties only — never default-on, never for a single room. */
+  const showUniformRate = fastBookAllowsUniformPartyRate(roomLines);
+
+  useEffect(() => {
+    if (showUniformRate) return;
+    if (!uniformRate && uniformNightlyNet === 0) return;
+    setUniformRate(false);
+    setUniformNightlyNet(0);
+  }, [showUniformRate, uniformRate, uniformNightlyNet]);
 
   const setRoomsCountSafe = (n: number) => {
     const next = Math.max(1, Math.min(8, n));
@@ -385,6 +405,23 @@ export function FastBookModal() {
     rateSheetTypeMeta(typeCode);
   const nights = nightsBetween(checkIn, checkOut);
   const activeCards = rateCards.filter((c) => c.active);
+  const agentPickupCards = useMemo(
+    () =>
+      cardsForAgentPickup({
+        agentId: selectedAgentId || null,
+        agentLinks,
+        rateCards,
+      }),
+    [selectedAgentId, agentLinks, rateCards],
+  );
+
+  useEffect(() => {
+    if (profile !== "agent" || !selectedAgentId) return;
+    if (agentPickupCards.some((c) => c.id === rateCardId)) return;
+    const first = agentPickupCards[0]?.id;
+    if (first) setRateCardId(first);
+  }, [profile, selectedAgentId, agentPickupCards, rateCardId]);
+
   const pickupCardId = resolveRateCardId({
     agents,
     rateCards,
@@ -427,7 +464,20 @@ export function FastBookModal() {
       ),
     [mealPlan, adults, children, pickupCardId, rateCards, agents, propertyMealRates, roomLines, roomsCount, cells, season],
   );
-  const extraBedCharge = EXTRA_BED_NIGHTLY_NET * nights * Math.min(extraBeds, roomsCount);
+  const extraBedCount = Math.min(extraBeds, roomsCount);
+  const extraBedCharge = roomLines.slice(0, extraBedCount).reduce((sum, line) => {
+    const bedNet = stayExtraBedNightNet({
+      rateCardId: pickupCardId || null,
+      agentId: profile === "agent" ? selectedAgentId || null : null,
+      typeCode: line.typeCode,
+    });
+    return sum + bedNet * nights;
+  }, 0);
+  const extraBedLabelNet = stayExtraBedNightNet({
+    rateCardId: pickupCardId || null,
+    agentId: profile === "agent" ? selectedAgentId || null : null,
+    typeCode: roomLines[0]?.typeCode ?? typeCode,
+  });
 
   const quote = useMemo(() => {
     let baseRoomNet = 0;
@@ -772,8 +822,8 @@ export function FastBookModal() {
       open={open}
       onOpenChange={(next) => {
         if (next) return;
-        if (agentPanelOpenRef.current) {
-          closeAgentPanel();
+        if (agentPanelOpenRef.current || selectLockRef.current) {
+          if (agentPanelOpenRef.current) closeAgentPanel();
           return;
         }
         closeFastBook();
@@ -827,7 +877,8 @@ export function FastBookModal() {
                     data-active={active ? "true" : undefined}
                     onClick={() => {
                       setProfile(p.id);
-                      setUniformRate(p.id === "agent");
+                      setUniformRate(false);
+                      setUniformNightlyNet(0);
                       if (p.id !== "agent") {
                         setRateCardId(defaultRateCardIdForProfile(rateCards, p.id));
                       }
@@ -840,7 +891,7 @@ export function FastBookModal() {
               })}
             </div>
             {profile === "agent" ? (
-              <div className="order-last min-w-0 basis-full sm:order-none sm:max-w-sm sm:flex-1 sm:basis-auto">
+              <div className="order-last grid w-full min-w-0 basis-full grid-cols-1 gap-2 sm:order-none sm:max-w-xl sm:flex-1 sm:basis-auto sm:grid-cols-[minmax(0,1.15fr)_minmax(8.75rem,0.85fr)]">
                 <AgentCombobox
                   ref={agentPickerRef}
                   agents={bookingAgents}
@@ -850,13 +901,43 @@ export function FastBookModal() {
                   onPick={(ag) => {
                     setSelectedAgentId(ag?.id ?? "");
                     if (ag) {
-                      setRateCardId(ag.rateCardId);
-                      setUniformRate(true);
+                      const nextCards = cardsForAgentPickup({
+                        agentId: ag.id,
+                        agentLinks,
+                        rateCards,
+                      });
+                      setRateCardId(nextCards[0]?.id ?? ag.rateCardId);
+                      setUniformRate(false);
+                      setUniformNightlyNet(0);
+                    } else {
+                      setRateCardId("");
                     }
                   }}
                   onAddNew={openAgentPanel}
-                  className="min-h-11 rounded-full border px-3.5 text-[16px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:min-h-9 sm:text-[12px]"
+                  className="!min-h-11 rounded-full border px-3.5 text-[16px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] sm:!min-h-9 sm:text-[12px]"
                 />
+                <select
+                  aria-label="Rate card"
+                  data-testid="fast-book-rate-card"
+                  disabled={!selectedAgentId}
+                  value={
+                    agentPickupCards.some((c) => c.id === pickupCardId)
+                      ? pickupCardId
+                      : (agentPickupCards[0]?.id ?? "")
+                  }
+                  onPointerDown={lockNativeSelect}
+                  onFocus={lockNativeSelect}
+                  onBlur={unlockNativeSelect}
+                  onChange={(e) => setRateCardId(e.target.value)}
+                  className="!min-h-11 w-full rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3.5 text-[16px] font-semibold text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)] disabled:opacity-50 sm:!min-h-9 sm:text-[12px]"
+                >
+                  {!selectedAgentId ? <option value="">Rate card</option> : null}
+                  {agentPickupCards.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} · {c.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             ) : null}
             <Badge
@@ -997,7 +1078,7 @@ export function FastBookModal() {
                   onChange={setExtraBeds}
                 />
                 <span className="pb-2.5 font-mono text-[11px] tabular-nums text-[var(--hos-ink-3)]">
-                  +{formatNu(EXTRA_BED_NIGHTLY_NET)}/n each
+                  +{formatNu(extraBedLabelNet)}/n each
                 </span>
               </div>
             </div>
@@ -1368,25 +1449,6 @@ export function FastBookModal() {
                     className={fieldClass}
                   />
                 </label>
-                {profile === "agent" ? (
-                  <label className="grid gap-1.5">
-                    <span className="text-[11px] font-semibold text-[var(--hos-ink-2)]">
-                      Rate card
-                    </span>
-                    <select
-                      value={pickupCardId}
-                      onChange={(e) => setRateCardId(e.target.value)}
-                      className={fieldClass}
-                      data-testid="fast-book-rate-card"
-                    >
-                      {activeCards.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.code} · {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="grid gap-1.5">
                     <span className="text-[11px] font-semibold text-[var(--hos-ink-2)]">

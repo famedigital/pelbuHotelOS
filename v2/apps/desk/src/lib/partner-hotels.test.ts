@@ -76,6 +76,7 @@ describe("partner-hotels", () => {
         onAccount: 0,
         termsDays: 30,
         rateCardId: "rc-agt-common",
+        rateCardIds: ["rc-agt-common"],
         aging: { current: 0, d30: 0, d60: 0, d90: 0 },
         active: true,
       },

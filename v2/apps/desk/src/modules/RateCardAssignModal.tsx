@@ -1,14 +1,16 @@
 /**
- * Assign agents to a rate card — search, tick several, save once.
- * Unticking an agent moves them back to PUBLIC (rates.cardAssignAgent with null).
+ * Assign agents to a rate card — search, tick, save once.
+ * An agent already on another card can still be ticked here; they keep the other cards.
+ * Unticking removes only this card. The agent stays on any other linked cards.
  */
 import { Check, Search, UserPlus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge, Button, EmptyState } from "@hos-v2/ui";
-import { useCommercialStore, type Agent } from "../lib/commercial-store";
+import { agentIsOnCard, agentOpenCardIds, assignBlockReason } from "../lib/rate-card-assign";
+import { useCommercialStore, type Agent, type RateCardKind } from "../lib/commercial-store";
 
-type CardRef = { id: string; code: string; name: string };
+type CardRef = { id: string; code: string; name: string; kind?: RateCardKind };
 
 export function RateCardAssignModal({
   card,
@@ -24,8 +26,9 @@ export function RateCardAssignModal({
   const agentLinks = useCommercialStore((s) => s.agentLinks);
   const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
   const active = useMemo(() => agents.filter((a) => a.active), [agents]);
+  const cardKind = card.kind ?? rateCards.find((c) => c.id === card.id)?.kind ?? "custom";
   const initial = useMemo(
-    () => new Set(active.filter((a) => agentLinks[a.id] === card.id).map((a) => a.id)),
+    () => new Set(active.filter((a) => agentIsOnCard(a.id, card.id, agentLinks)).map((a) => a.id)),
     [active, agentLinks, card.id],
   );
   const [picked, setPicked] = useState<Set<string>>(() => new Set(initial));
@@ -49,6 +52,17 @@ export function RateCardAssignModal({
   }, [saving, onClose]);
 
   const cardCode = (id: string | null | undefined) => rateCards.find((c) => c.id === id)?.code ?? "PUBLIC";
+  const agentName = (id: string) => active.find((a) => a.id === id)?.name ?? id;
+
+  const blockFor = (agentId: string) =>
+    assignBlockReason({
+      agentId,
+      targetCardId: card.id,
+      targetKind: cardKind,
+      agentLinks,
+      cardCode: (id) => cardCode(id),
+      agentName,
+    });
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -66,24 +80,35 @@ export function RateCardAssignModal({
   const toRemove = [...initial].filter((id) => !picked.has(id));
   const dirty = toAdd.length + toRemove.length > 0;
 
-  const toggle = (a: Agent) =>
+  const toggle = (a: Agent) => {
+    const blocked = blockFor(a.id);
+    if (blocked && !picked.has(a.id)) {
+      toast.error("Cannot assign this agent", { description: blocked });
+      return;
+    }
     setPicked((prev) => {
       const next = new Set(prev);
       if (next.has(a.id)) next.delete(a.id);
       else next.add(a.id);
       return next;
     });
+  };
 
   const save = async () => {
     if (!dirty || saving) return;
     setSaving(true);
     const failures: string[] = [];
     for (const id of toAdd) {
+      const blocked = blockFor(id);
+      if (blocked) {
+        failures.push(`${active.find((a) => a.id === id)?.name ?? id}: ${blocked}`);
+        continue;
+      }
       const res = await assignAgentRateCard(id, card.id);
       if (!res.ok) failures.push(`${active.find((a) => a.id === id)?.name ?? id}: ${res.error}`);
     }
     for (const id of toRemove) {
-      const res = await assignAgentRateCard(id, null);
+      const res = await assignAgentRateCard(id, card.id, { unlink: true });
       if (!res.ok) failures.push(`${active.find((a) => a.id === id)?.name ?? id}: ${res.error}`);
     }
     setSaving(false);
@@ -94,7 +119,7 @@ export function RateCardAssignModal({
       return;
     }
     toast.success(`${card.code} agents saved`, {
-      description: `${toAdd.length} added · ${toRemove.length} moved to PUBLIC`,
+      description: `${toAdd.length} added · ${toRemove.length} removed from this card`,
     });
     onClose();
   };
@@ -107,7 +132,7 @@ export function RateCardAssignModal({
           <div className="min-w-0">
             <strong className="text-sm text-[var(--hos-ink)]">Assign agents · {card.code}</strong>
             <p className="m-0 truncate text-[11px] text-[var(--hos-ink-3)]">
-              {card.name} · tick every agent who should get these rates
+              {card.name} · agents can hold several cards · tick to add this card
             </p>
           </div>
           <Button size="sm" variant="ghost" onClick={onClose} disabled={saving} aria-label="Close">
@@ -160,19 +185,23 @@ export function RateCardAssignModal({
               ) : (
                 visible.map((a) => {
                   const on = picked.has(a.id);
-                  const linkedId = agentLinks[a.id] ?? null;
-                  const elsewhere = !linkedId
-                    ? "Unlinked · PUBLIC rates"
-                    : linkedId !== card.id
-                      ? `now ${cardCode(linkedId)}`
-                      : null;
+                  const linkedIds = agentOpenCardIds(a.id, agentLinks);
+                  const otherCodes = linkedIds.filter((id) => id !== card.id).map((id) => cardCode(id));
+                  const blocked = blockFor(a.id);
+                  const elsewhere =
+                    linkedIds.length === 0
+                      ? "Unlinked · PUBLIC rates"
+                      : otherCodes.length > 0
+                        ? `also ${otherCodes.join(" · ")}`
+                        : null;
                   return (
                     <li key={a.id} className="border-b border-[var(--hos-line)] last:border-b-0">
                       <button
                         type="button"
                         onClick={() => toggle(a)}
                         aria-pressed={on}
-                        className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left hover:bg-[var(--hos-cell)]"
+                        disabled={Boolean(blocked && !on)}
+                        className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left hover:bg-[var(--hos-cell)] disabled:cursor-not-allowed disabled:opacity-70"
                         data-testid="ratecard-assign-row"
                       >
                         <span
@@ -198,7 +227,7 @@ export function RateCardAssignModal({
             <div className="flex items-center justify-between gap-2 border-t border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <span className="text-[11px] text-[var(--hos-ink-3)]">
                 {picked.size} selected
-                {dirty ? ` · ${toAdd.length} to add · ${toRemove.length} to PUBLIC` : ""}
+                {dirty ? ` · ${toAdd.length} to add · ${toRemove.length} to remove` : ""}
               </span>
               <div className="flex gap-2">
                 <Button size="sm" variant="secondary" className="!min-h-11 sm:!min-h-0" onClick={onClose} disabled={saving}>

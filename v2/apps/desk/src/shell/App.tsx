@@ -1635,7 +1635,12 @@ export function App() {
         {isChromeLess ? null : (
           <header
             data-tour="header"
-            className="z-10 flex h-[52px] max-w-full shrink-0 items-center overflow-x-hidden overflow-y-visible border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 md:h-[64px] md:border-b-0 md:bg-transparent md:px-6"
+            className={[
+              "z-10 flex max-w-full shrink-0 items-center overflow-x-hidden overflow-y-visible border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 md:border-b-0 md:bg-transparent",
+              location.pathname === "/reservations"
+                ? "h-[44px] md:h-[48px] md:px-3"
+                : "h-[52px] md:h-[64px] md:px-6",
+            ].join(" ")}
           >
             {/* Phone sticky top bar */}
             <div className="flex w-full min-w-0 items-center gap-1.5 md:hidden">
@@ -1933,7 +1938,9 @@ export function App() {
                 ? "px-0 pt-0 pb-[var(--mobile-dock-clearance)] md:px-4 md:pb-4 md:pt-1"
                 : isPrintRoute
                   ? "p-0 pb-[var(--mobile-dock-clearance)] md:pb-0"
-                  : "px-3 pt-2 pb-[var(--mobile-dock-clearance)] md:px-6 md:pb-5 md:pt-1",
+                  : location.pathname === "/reservations"
+                    ? "px-2 pt-1 pb-[var(--mobile-dock-clearance)] md:px-3 md:pb-2 md:pt-0"
+                    : "px-3 pt-2 pb-[var(--mobile-dock-clearance)] md:px-6 md:pb-5 md:pt-1",
             isZeroScrollRoute
               ? "flex flex-col overflow-hidden"
               : "hos-scrollbar-slim overflow-auto",

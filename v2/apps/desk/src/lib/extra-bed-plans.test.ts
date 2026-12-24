@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clampExtraBeds, initialExtraBedPlans, roomGetsExtraBed } from "./extra-bed-plans";
+import { clampExtraBeds, initialExtraBedPlans, pickExtraBedNet, roomGetsExtraBed } from "./extra-bed-plans";
 
 describe("clampExtraBeds", () => {
   it("caps beds at one per room and floors to whole beds", () => {
@@ -31,5 +31,43 @@ describe("initialExtraBedPlans", () => {
   it("leaves rooms without a bed on the default schedule", () => {
     assert.equal(initialExtraBedPlans(["2026-12-24"], 4500, "CP", false), undefined);
     assert.equal(initialExtraBedPlans([], 4500, "CP", true), undefined);
+  });
+});
+
+describe("pickExtraBedNet", () => {
+  it("uses the rate-card Extra band instead of the old Nu 1500 default", () => {
+    assert.equal(
+      pickExtraBedNet({
+        cardExtraNet: 1800,
+        propertyExtraBed: 1500,
+        ratesLoaded: true,
+        unloadedFallback: 1500,
+      }),
+      1800,
+    );
+  });
+
+  it("falls back to the hotel extra-bed rate when the card Extra is blank", () => {
+    assert.equal(
+      pickExtraBedNet({
+        cardExtraNet: 0,
+        propertyExtraBed: 1800,
+        ratesLoaded: true,
+        unloadedFallback: 1500,
+      }),
+      1800,
+    );
+  });
+
+  it("keeps the seed fallback only before rate cards load", () => {
+    assert.equal(
+      pickExtraBedNet({
+        cardExtraNet: 1800,
+        propertyExtraBed: 1800,
+        ratesLoaded: false,
+        unloadedFallback: 1500,
+      }),
+      1500,
+    );
   });
 });

@@ -13,7 +13,7 @@ import { Badge, Button, StaySheet, STAY_SHEET_MODAL_ROOT_ID } from "@hos-v2/ui";
 import {
   BILLING_MODE_LABEL,
   datesBetween,
-  EXTRA_BED_NIGHTLY_NET,
+  extraBedNetForStay,
   formatNu,
   folioBalance,
   folioTotals,
@@ -104,7 +104,15 @@ function billingModeToast(mode: StayBillingMode): string {
   return `Billing → ${BILLING_MODE_LABEL[mode]}`;
 }
 
-type TabId = "streams" | "group" | "guests" | "trip" | "controls" | "notes" | "audit";
+type TabId =
+  | "overview"
+  | "streams"
+  | "group"
+  | "guests"
+  | "trip"
+  | "controls"
+  | "notes"
+  | "audit";
 
 const FIT_TABS: { id: TabId; label: string }[] = [
   { id: "guests", label: "Guests & Docs" },
@@ -115,8 +123,9 @@ const FIT_TABS: { id: TabId; label: string }[] = [
   { id: "audit", label: "Audit" },
 ];
 
-/** Group StayHub — rooms party first, then this room’s folio / controls. */
+/** Group StayHub — overview, then room assignment, then this room’s folio / controls. */
 const GROUP_TABS: { id: TabId; label: string }[] = [
+  { id: "overview", label: "Overview" },
   { id: "group", label: "Rooms" },
   { id: "guests", label: "Guests & Docs" },
   { id: "trip", label: "Trip & Diet" },
@@ -532,7 +541,7 @@ export function StayHubDrawer() {
   }, [stay?.groupId, stay?.id, stay?.nightlyNet, groupMeta]);
 
   useEffect(() => {
-    if (tab === "group" && !stay?.groupId) setTab("streams");
+    if ((tab === "group" || tab === "overview") && !stay?.groupId) setTab("streams");
   }, [tab, stay?.groupId]);
 
   useEffect(() => {
@@ -1034,6 +1043,7 @@ export function StayHubDrawer() {
   return (
     <>
       <StaySheet
+        desktopWidth="wide"
         open={Boolean(selectedStayId)}
         onOpenChange={(open) => {
           if (!open) {
@@ -1380,7 +1390,7 @@ export function StayHubDrawer() {
                     variant="secondary"
                     className="!h-9 !rounded-xl !px-2.5 text-[12px]"
                     onClick={() => {
-                      setTab("group");
+                      setTab("overview");
                       setGroupInvoiceOpen(true);
                     }}
                   >
@@ -1462,7 +1472,7 @@ export function StayHubDrawer() {
                       onClick={() => {
                         if (
                           !window.confirm(
-                            `Cancel this room for ${stay.guestName}? Folio stays for audit — status becomes cancelled.`,
+                            `Cancel reservation for ${stay.guestName}? The room is released. Folio stays for audit.`,
                           )
                         ) {
                           return;
@@ -1470,13 +1480,13 @@ export function StayHubDrawer() {
                         void cancelStay(stay.id).then((res) => {
                           if (!res.ok) toast.error(res.error);
                           else {
-                            toast.success("Room cancelled");
+                            toast.success("Reservation cancelled");
                             openStay(null);
                           }
                         });
                       }}
                     >
-                      Cancel room
+                      Cancel reservation
                     </Button>
                   ) : null}
                 </>
@@ -1806,7 +1816,7 @@ export function StayHubDrawer() {
                 animate={{ opacity: 1 }}
                 className="grid gap-2"
               >
-                {tab === "group" && stay.groupId && groupRollup ? (
+                {tab === "overview" && stay.groupId && groupRollup ? (
                   <>
                     <div className="glass-card relative overflow-hidden rounded-2xl border border-white/12 p-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]">
                       <div
@@ -1933,234 +1943,11 @@ export function StayHubDrawer() {
                       </ul>
                     </div>
 
-                    <div>
-                      <p className="hos-section-label !mb-1.5 !mt-0">Apply meal to all rooms</p>
-                      <div className="flex rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] p-0.5">
-                        {MEALS.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => {
-                              void applyGroupMealPlan(stay.groupId!, m).then((res) => {
-                                if (!res.ok) toast.error(res.error);
-                                else {
-                                  setStreamFocus("master");
-                                  toast.success(`${m} on ${res.updated} rooms · Agency folios`, {
-                                    description: stay.groupName ?? undefined,
-                                  });
-                                }
-                              });
-                            }}
-                            className={`flex-1 rounded-full py-1.5 text-[11px] font-medium ${
-                              stay.mealPlan === m
-                                ? "bg-[var(--hos-primary)] text-white"
-                                : "text-[var(--hos-ink-2)]"
-                            }`}
-                          >
-                            {m}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                  </>
+                ) : null}
 
-                    <div className="rounded-xl border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.06)] p-2.5">
-                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
-                        <p className="hos-section-label !m-0">
-                          Uniform party rate · despite category
-                        </p>
-                        {groupRollup?.meta?.rateMode === "uniform" &&
-                        groupRollup.meta.uniformNightlyNet != null ? (
-                          <Badge tone="vip">
-                            Uniform · {formatNu(groupRollup.meta.uniformNightlyNet)}/n ·
-                            all types
-                          </Badge>
-                        ) : (
-                          <span className="text-[10px] text-[var(--hos-ink-3)]">
-                            Agent / walk-in contract
-                          </span>
-                        )}
-                      </div>
-                      <p className="m-0 mb-2 text-[10px] text-[var(--hos-ink-3)]">
-                        One EP room net on every peer (EXE, DLX, …). Meals stay on the
-                        meal control above.
-                      </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={0}
-                          step={50}
-                          value={partyNetDraft}
-                          onChange={(e) => setPartyNetDraft(e.target.value)}
-                          className="hos-input min-w-[7rem] flex-1 !min-h-8 !font-mono !text-[12px] !tabular-nums"
-                          placeholder="Nu / night EP"
-                          data-testid="stayhub-party-net"
-                          aria-label="Party room net EP"
-                        />
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="!h-8 !rounded-xl text-[11px] font-semibold"
-                          data-testid="stayhub-apply-party-net"
-                          onClick={() => {
-                            const net = Math.max(0, Number(partyNetDraft) || 0);
-                            void applyGroupNightlyNet(stay.groupId!, net).then((res) => {
-                              if (!res.ok) {
-                                toast.error(res.error);
-                                return;
-                              }
-                              setStreamFocus("master");
-                              toast.success(
-                                `Uniform ${formatNu(net)}/n on ${res.updated} rooms`,
-                                {
-                                  description:
-                                    "Same EP net despite room type · agency master package updated",
-                                },
-                              );
-                            });
-                          }}
-                        >
-                          Apply to all rooms
-                        </Button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap">
-                      {peers.some((p) =>
-                        ["confirmed", "held"].includes(p.status),
-                      ) ? (
-                        <Button
-                          size="sm"
-                          data-testid="stayhub-party-check-in"
-                          className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[12px] font-semibold"
-                          onClick={() => runPartyCheckIn()}
-                        >
-                          Check in party
-                        </Button>
-                      ) : null}
-                      {peers.some((p) =>
-                        ["confirmed", "held"].includes(p.status),
-                      ) ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          data-testid="stayhub-cancel-group"
-                          className="!h-9 flex-1 !rounded-xl text-[12px] font-semibold text-[var(--hos-ruby)]"
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `Cancel all held/confirmed rooms in “${stay.groupName ?? "this group"}”? In-house rooms are skipped.`,
-                              )
-                            ) {
-                              return;
-                            }
-                            void cancelGroup(stay.groupId!).then((res) => {
-                              if (!res.ok) {
-                                toast.error(res.error);
-                                return;
-                              }
-                              toast.success(`Cancelled ${res.cancelled} room(s)`, {
-                                description:
-                                  res.blocked.length > 0
-                                    ? res.blocked.slice(0, 2).join(" · ")
-                                    : undefined,
-                              });
-                              if (res.cancelled > 0) openStay(null);
-                            });
-                          }}
-                        >
-                          Cancel all rooms
-                        </Button>
-                      ) : null}
-                      {peers.length > 0 &&
-                      peers.every((p) => p.status === "checked_in") &&
-                      peers.every(
-                        (p) => folioBalance(p, "personal") <= PERSONAL_CHECKOUT_GATE_BTN,
-                      ) ? (
-                        <Button
-                          size="sm"
-                          data-testid="stayhub-party-check-out"
-                          className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[12px] font-semibold"
-                          onClick={() => {
-                            start(() => {
-                              void (async () => {
-                                let ok = 0;
-                                const blocked: string[] = [];
-                                for (const p of peers) {
-                                  const res = await checkOut(p.id);
-                                  if (res.ok) ok += 1;
-                                  else
-                                    blocked.push(
-                                      `${p.roomNumber ?? "—"}: ${res.error}`,
-                                    );
-                                }
-                                if (ok > 0)
-                                  toast.success(`Checked out ${ok} room(s)`);
-                                if (blocked.length)
-                                  toast.error("Some rooms blocked", {
-                                    description: blocked.slice(0, 2).join(" · "),
-                                  });
-                                if (ok === peers.length) openStay(null);
-                              })();
-                            });
-                          }}
-                        >
-                          Check out party
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="!h-9 flex-1 !rounded-xl text-[12px] font-semibold"
-                        onClick={() => setGroupInvoiceOpen(true)}
-                      >
-                        Print agency bill
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        data-testid="stayhub-settle-group"
-                        className="!h-9 flex-1 !rounded-xl text-[12px] font-semibold"
-                        onClick={() => {
-                          start(() => {
-                            void (async () => {
-                              const pinOk =
-                                tender === "city_ledger"
-                                  ? verifyDeskManagerPin(groupSettlePin).ok
-                                  : true;
-                              const res = await settleGroupMaster(stay.groupId!, {
-                                method: tender === "rma_qr" ? "rma_qr" : tender,
-                                pinConfirmed: pinOk,
-                              });
-                              if (!res.ok) toast.error(res.error, { duration: 8000 });
-                              else
-                                toast.success(
-                                  `Agency master settled · ${formatNu(res.totalAmount)}`,
-                                  {
-                                    description:
-                                      res.blocked.length > 0
-                                        ? res.blocked.slice(0, 2).join(" · ")
-                                        : `${res.settled} room(s) · city / cash on master`,
-                                  },
-                                );
-                              setGroupSettlePin("");
-                            })();
-                          });
-                        }}
-                      >
-                        Settle agency
-                      </Button>
-                    </div>
-                    {tender === "city_ledger" ? (
-                      <input
-                        value={groupSettlePin}
-                        onChange={(e) => setGroupSettlePin(e.target.value)}
-                        type="password"
-                        inputMode="numeric"
-                        placeholder="Manager PIN for city ledger"
-                        className="hos-input !min-h-8 !text-[12px]"
-                      />
-                    ) : null}
-
+                {tab === "group" && stay.groupId && groupRollup ? (
+                  <>
                     <div className="overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
                       <div className="border-b border-[var(--hos-line)] px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wide text-[var(--hos-ink-3)]">
                         Peers · {peers.length} · assign here
@@ -2526,6 +2313,234 @@ export function StayHubDrawer() {
                         })}
                       </ul>
                     </div>
+                    <div>
+                      <p className="hos-section-label !mb-1.5 !mt-0">Apply meal to all rooms</p>
+                      <div className="flex rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] p-0.5">
+                        {MEALS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              void applyGroupMealPlan(stay.groupId!, m).then((res) => {
+                                if (!res.ok) toast.error(res.error);
+                                else {
+                                  setStreamFocus("master");
+                                  toast.success(`${m} on ${res.updated} rooms · Agency folios`, {
+                                    description: stay.groupName ?? undefined,
+                                  });
+                                }
+                              });
+                            }}
+                            className={`flex-1 rounded-full py-1.5 text-[11px] font-medium ${
+                              stay.mealPlan === m
+                                ? "bg-[var(--hos-primary)] text-white"
+                                : "text-[var(--hos-ink-2)]"
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.06)] p-2.5">
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                        <p className="hos-section-label !m-0">
+                          Uniform party rate · despite category
+                        </p>
+                        {groupRollup?.meta?.rateMode === "uniform" &&
+                        groupRollup.meta.uniformNightlyNet != null ? (
+                          <Badge tone="vip">
+                            Uniform · {formatNu(groupRollup.meta.uniformNightlyNet)}/n ·
+                            all types
+                          </Badge>
+                        ) : (
+                          <span className="text-[10px] text-[var(--hos-ink-3)]">
+                            Agent / walk-in contract
+                          </span>
+                        )}
+                      </div>
+                      <p className="m-0 mb-2 text-[10px] text-[var(--hos-ink-3)]">
+                        One EP room net on every peer (EXE, DLX, …). Meals stay on the
+                        meal control above.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          step={50}
+                          value={partyNetDraft}
+                          onChange={(e) => setPartyNetDraft(e.target.value)}
+                          className="hos-input min-w-[7rem] flex-1 !min-h-8 !font-mono !text-[12px] !tabular-nums"
+                          placeholder="Nu / night EP"
+                          data-testid="stayhub-party-net"
+                          aria-label="Party room net EP"
+                        />
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="!h-8 !rounded-xl text-[11px] font-semibold"
+                          data-testid="stayhub-apply-party-net"
+                          onClick={() => {
+                            const net = Math.max(0, Number(partyNetDraft) || 0);
+                            void applyGroupNightlyNet(stay.groupId!, net).then((res) => {
+                              if (!res.ok) {
+                                toast.error(res.error);
+                                return;
+                              }
+                              setStreamFocus("master");
+                              toast.success(
+                                `Uniform ${formatNu(net)}/n on ${res.updated} rooms`,
+                                {
+                                  description:
+                                    "Same EP net despite room type · agency master package updated",
+                                },
+                              );
+                            });
+                          }}
+                        >
+                          Apply to all rooms
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap">
+                      {peers.some((p) =>
+                        ["confirmed", "held"].includes(p.status),
+                      ) ? (
+                        <Button
+                          size="sm"
+                          data-testid="stayhub-party-check-in"
+                          className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[12px] font-semibold"
+                          onClick={() => runPartyCheckIn()}
+                        >
+                          Check in party
+                        </Button>
+                      ) : null}
+                      {peers.some((p) =>
+                        ["confirmed", "held"].includes(p.status),
+                      ) ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-testid="stayhub-cancel-group"
+                          className="!h-9 flex-1 !rounded-xl text-[12px] font-semibold text-[var(--hos-ruby)]"
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                `Cancel all held/confirmed rooms in “${stay.groupName ?? "this group"}”? In-house rooms are skipped.`,
+                              )
+                            ) {
+                              return;
+                            }
+                            void cancelGroup(stay.groupId!).then((res) => {
+                              if (!res.ok) {
+                                toast.error(res.error);
+                                return;
+                              }
+                              toast.success(`Cancelled ${res.cancelled} room(s)`, {
+                                description:
+                                  res.blocked.length > 0
+                                    ? res.blocked.slice(0, 2).join(" · ")
+                                    : undefined,
+                              });
+                              if (res.cancelled > 0) openStay(null);
+                            });
+                          }}
+                        >
+                          Cancel all rooms
+                        </Button>
+                      ) : null}
+                      {peers.length > 0 &&
+                      peers.every((p) => p.status === "checked_in") &&
+                      peers.every(
+                        (p) => folioBalance(p, "personal") <= PERSONAL_CHECKOUT_GATE_BTN,
+                      ) ? (
+                        <Button
+                          size="sm"
+                          data-testid="stayhub-party-check-out"
+                          className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[12px] font-semibold"
+                          onClick={() => {
+                            start(() => {
+                              void (async () => {
+                                let ok = 0;
+                                const blocked: string[] = [];
+                                for (const p of peers) {
+                                  const res = await checkOut(p.id);
+                                  if (res.ok) ok += 1;
+                                  else
+                                    blocked.push(
+                                      `${p.roomNumber ?? "—"}: ${res.error}`,
+                                    );
+                                }
+                                if (ok > 0)
+                                  toast.success(`Checked out ${ok} room(s)`);
+                                if (blocked.length)
+                                  toast.error("Some rooms blocked", {
+                                    description: blocked.slice(0, 2).join(" · "),
+                                  });
+                                if (ok === peers.length) openStay(null);
+                              })();
+                            });
+                          }}
+                        >
+                          Check out party
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="!h-9 flex-1 !rounded-xl text-[12px] font-semibold"
+                        onClick={() => setGroupInvoiceOpen(true)}
+                      >
+                        Print agency bill
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        data-testid="stayhub-settle-group"
+                        className="!h-9 flex-1 !rounded-xl text-[12px] font-semibold"
+                        onClick={() => {
+                          start(() => {
+                            void (async () => {
+                              const pinOk =
+                                tender === "city_ledger"
+                                  ? verifyDeskManagerPin(groupSettlePin).ok
+                                  : true;
+                              const res = await settleGroupMaster(stay.groupId!, {
+                                method: tender === "rma_qr" ? "rma_qr" : tender,
+                                pinConfirmed: pinOk,
+                              });
+                              if (!res.ok) toast.error(res.error, { duration: 8000 });
+                              else
+                                toast.success(
+                                  `Agency master settled · ${formatNu(res.totalAmount)}`,
+                                  {
+                                    description:
+                                      res.blocked.length > 0
+                                        ? res.blocked.slice(0, 2).join(" · ")
+                                        : `${res.settled} room(s) · city / cash on master`,
+                                  },
+                                );
+                              setGroupSettlePin("");
+                            })();
+                          });
+                        }}
+                      >
+                        Settle agency
+                      </Button>
+                    </div>
+                    {tender === "city_ledger" ? (
+                      <input
+                        value={groupSettlePin}
+                        onChange={(e) => setGroupSettlePin(e.target.value)}
+                        type="password"
+                        inputMode="numeric"
+                        placeholder="Manager PIN for city ledger"
+                        className="hos-input !min-h-8 !text-[12px]"
+                      />
+                    ) : null}
+
                   </>
                 ) : null}
 
@@ -2667,7 +2682,7 @@ export function StayHubDrawer() {
                         <button
                           type="button"
                           className="ml-1 font-semibold text-[var(--hos-primary)] underline-offset-2 hover:underline"
-                          onClick={() => setTab("group")}
+                          onClick={() => setTab("overview")}
                         >
                           Group bill →
                         </button>
@@ -2821,6 +2836,26 @@ export function StayHubDrawer() {
                                     No lines here — room & meal list on{" "}
                                     {streamFocus === "master" ? "Guest" : "Agency"} folio
                                   </button>
+                                ) : stayShowsQuote(stay) ? (
+                                  <span>
+                                    No lines yet.{" "}
+                                    {streamFocus === "master"
+                                      ? "Agency package"
+                                      : preArrivalQuote && preArrivalQuote.roomPersonal <= 0 && preArrivalQuote.roomMaster > 0
+                                        ? "Guest folio stays clear; the agency package"
+                                        : "Package"}{" "}
+                                    posts at check-in
+                                    {preArrivalQuote
+                                      ? ` · quoted ${formatNu(
+                                          streamFocus === "master"
+                                            ? preArrivalQuote.roomMaster
+                                            : preArrivalQuote.roomPersonal > 0
+                                              ? preArrivalQuote.roomPersonal
+                                              : preArrivalQuote.roomMaster,
+                                        )}`
+                                      : ""}
+                                    .
+                                  </span>
                                 ) : (
                                   `No lines on ${streamFocus === "master" ? "Agency" : "Guest"} folio`
                                 )}
@@ -3398,7 +3433,7 @@ export function StayHubDrawer() {
                       <div className="max-h-[280px] overflow-y-auto space-y-2 pr-1">
                         {dailyDraft.map((plan, idx) => {
                           const mealAdd = stay ? stayMealNet(stay, plan.mealPlan) : 0;
-                          const bedAdd = plan.extraBed ? EXTRA_BED_NIGHTLY_NET : 0;
+                          const bedAdd = plan.extraBed && stay ? extraBedNetForStay(stay) : 0;
                           const nightNet = (plan.focReason ? 0 : plan.nightlyNet) + mealAdd + bedAdd;
                           const tax = taxBreakdown(nightNet);
 
@@ -3498,7 +3533,7 @@ export function StayHubDrawer() {
                                     }}
                                     className="rounded border-[var(--hos-line)]"
                                   />
-                                  <span>Extra Bed (+{formatNu(EXTRA_BED_NIGHTLY_NET)})</span>
+                                  <span>Extra Bed (+{formatNu(stay ? extraBedNetForStay(stay) : 0)})</span>
                                 </label>
                                 <span className="text-[var(--hos-ink-3)]">
                                   SC {formatNu(tax.scAmount)} · GST {formatNu(tax.bstAmount)}

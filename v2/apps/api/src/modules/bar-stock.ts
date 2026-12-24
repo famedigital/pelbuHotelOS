@@ -15,6 +15,7 @@ import {
   BAR_ISSUE_REASONS,
   barIssueNeedsManagerPin,
   barVarianceAlert,
+  catalogDraftsFromBarMenu,
   countedMl,
   DEFAULT_PEK_ML,
   expectedMlForWindow,
@@ -272,6 +273,110 @@ registerCommand("inventory.receivePurchase", async (raw, ctx) => {
     return { ok: true, data: { lines: out } };
   } catch (e) {
     return failure(e, "Receive purchase");
+  }
+});
+
+/* ── Setup: POS bar menu → tracked bottles (no invented qty) ─────────────── */
+
+registerCommand("bar.setup.fromMenu", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .strict()
+    .parse(raw);
+  const denied = gate(ctx, input.propertyId, "stock.write");
+  if (denied) return denied;
+  try {
+    const menu = await queryParams<{
+      name: string;
+      category: string;
+      station: string | null;
+      sell_size: string | null;
+      inventory_sku_code: string | null;
+      net_price: string | number;
+    }>(
+      `SELECT name, category, station, sell_size, inventory_sku_code, net_price
+         FROM v2.menu_items
+        WHERE property_id = $1::uuid AND active
+        ORDER BY name`,
+      [input.propertyId],
+    );
+    const drafts = catalogDraftsFromBarMenu(
+      menu.map((m) => ({
+        name: m.name,
+        category: m.category,
+        station: m.station,
+        sellSize: m.sell_size,
+        inventorySkuCode: m.inventory_sku_code,
+        netPrice: n(m.net_price),
+      })),
+    );
+    if (drafts.length === 0) {
+      return {
+        ok: false,
+        error: "No bar bottles on the menu to set up. Add bottle or peg items with a stock code first.",
+        code: "EMPTY_MENU",
+      };
+    }
+    const out = await withSqlTransaction(async (q) => {
+      let created = 0;
+      let updated = 0;
+      const codes: string[] = [];
+      for (const [i, d] of drafts.entries()) {
+        const rows = await q<{ id: string; inserted: boolean }>(
+          `INSERT INTO v2.inventory_skus
+             (property_id, code, name, category, base_uom, pack_uom, pack_size, case_size, pour_ml,
+              peg_price, sell_price, track_bar, bar_group, shelf_order, active, updated_at)
+           VALUES ($1::uuid, $2, $3, 'bar', $4, 'bottle', $5, $6, $7, $8, $9, true, $10, $11, true, now())
+           ON CONFLICT (property_id, code) DO UPDATE SET
+             name = EXCLUDED.name,
+             category = 'bar',
+             base_uom = EXCLUDED.base_uom,
+             pack_uom = EXCLUDED.pack_uom,
+             pack_size = COALESCE(EXCLUDED.pack_size, v2.inventory_skus.pack_size),
+             case_size = COALESCE(EXCLUDED.case_size, v2.inventory_skus.case_size),
+             pour_ml = COALESCE(EXCLUDED.pour_ml, v2.inventory_skus.pour_ml),
+             peg_price = COALESCE(EXCLUDED.peg_price, v2.inventory_skus.peg_price),
+             sell_price = COALESCE(EXCLUDED.sell_price, v2.inventory_skus.sell_price),
+             track_bar = true,
+             bar_group = COALESCE(EXCLUDED.bar_group, v2.inventory_skus.bar_group),
+             shelf_order = EXCLUDED.shelf_order,
+             active = true,
+             updated_at = now()
+           RETURNING id::text, (xmax = 0) AS inserted`,
+          [
+            input.propertyId,
+            d.code,
+            d.name,
+            d.baseUom,
+            d.packSizeMl,
+            d.caseSize,
+            d.pourMl,
+            d.pegPriceNu,
+            d.sellPriceNu,
+            d.barGroup,
+            i + 1,
+          ],
+        );
+        const row = rows[0];
+        if (!row) throw new BarError(`Could not save bottle ${d.code}`, "SKU");
+        if (row.inserted) created += 1;
+        else updated += 1;
+        codes.push(d.code);
+      }
+      return { created, updated, tracked: codes.length, codes };
+    });
+    ctx.audit({
+      action: "bar.setup.fromMenu",
+      entityType: "inventory_sku",
+      entityId: input.propertyId,
+      after: { created: out.created, updated: out.updated, tracked: out.tracked, idempotencyKey: input.idempotencyKey },
+    });
+    return { ok: true, data: out };
+  } catch (e) {
+    return failure(e, "Set up bar bottles");
   }
 });
 
@@ -1003,6 +1108,7 @@ registerCommand("bar.board", async (raw, ctx) => {
         track_bar: boolean;
         category: string;
         sold_today: string;
+        sold_today_nu: string;
         sold_since: string;
         issued_since: string;
         received_since: string;
@@ -1026,9 +1132,24 @@ registerCommand("bar.board", async (raw, ctx) => {
           WHERE m.property_id = $1::uuid
             AND m.created_at >= least((SELECT t FROM day_start), coalesce($2::timestamptz, '-infinity'::timestamptz))
           GROUP BY m.sku_id
+       ),
+       sold_nu AS (
+         SELECT upper(mi.inventory_sku_code) AS code,
+                coalesce(sum(l.line_net), 0) AS sold_today_nu
+           FROM v2.pos_order_lines l
+           JOIN v2.pos_orders o ON o.id = l.order_id AND o.property_id = l.property_id
+           JOIN v2.menu_items mi ON mi.id = l.menu_item_id AND mi.property_id = l.property_id
+          WHERE l.property_id = $1::uuid
+            AND o.status = 'settled'
+            AND NOT l.voided
+            AND coalesce(l.line_status, 'approved') = 'approved'
+            AND o.settled_at >= (SELECT t FROM day_start)
+            AND coalesce(mi.inventory_sku_code, '') <> ''
+          GROUP BY 1
        )
        SELECT ${SKU_COLS}, s.track_bar, s.category,
               coalesce(mv.sold_today, 0)::text AS sold_today,
+              coalesce(sn.sold_today_nu, 0)::text AS sold_today_nu,
               coalesce(mv.sold_since, 0)::text AS sold_since,
               coalesce(mv.issued_since, 0)::text AS issued_since,
               coalesce(mv.received_since, 0)::text AS received_since,
@@ -1038,6 +1159,7 @@ registerCommand("bar.board", async (raw, ctx) => {
               count(*) OVER ()::text AS total
          FROM v2.inventory_skus s
          LEFT JOIN mv ON mv.sku_id = s.id
+         LEFT JOIN sold_nu sn ON sn.code = upper(s.code)
          LEFT JOIN v2.bar_count_lines lv ON lv.count_id = $3::uuid AND lv.sku_id = s.id
         WHERE s.property_id = $1::uuid AND s.active
           AND ($4::boolean OR s.track_bar)
@@ -1076,6 +1198,7 @@ registerCommand("bar.board", async (raw, ctx) => {
         shelfOrder: r.shelf_order,
         unit: bottleMl ? ("ml" as const) : ("bottle" as const),
         bottleMl,
+        sizeMl: posOrNull(r.pack_size),
         caseSize: caseSizeOf(r),
         pourMl: pour,
         pegPriceNu: posOrNull(r.peg_price),
@@ -1086,6 +1209,7 @@ registerCommand("bar.board", async (raw, ctx) => {
         parLevelBase: par,
         belowPar: par > 0 && n(r.on_hand_qty) < par,
         soldTodayBase: n(r.sold_today),
+        soldTodayNu: n(r.sold_today_nu),
         soldSinceCountBase: n(r.sold_since),
         issuedSinceCountBase: n(r.issued_since),
         receivedSinceCountBase: n(r.received_since),

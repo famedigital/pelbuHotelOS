@@ -338,6 +338,63 @@ export async function updateBookingStatusPersist(
   }
 }
 
+/**
+ * Cancel a pre-arrival booking and free its room nights in one transaction.
+ * Folio rows stay append-only for audit; this never deletes money history.
+ */
+export async function cancelBookingPersist(input: {
+  propertyId: string;
+  bookingId: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await withSqlTransaction(async (tx) => {
+      const locked = await tx<{ id: string; status: string }>(
+        `SELECT id::text, status
+           FROM v2.bookings
+          WHERE id = $1::uuid AND property_id = $2::uuid
+          FOR UPDATE`,
+        [input.bookingId, input.propertyId],
+      );
+      const row = locked[0];
+      if (!row) throw new Error("BOOKING_NOT_FOUND");
+      if (row.status === "cancelled") return;
+      if (row.status === "checked_in" || row.status === "checked_out") {
+        throw new Error("BOOKING_NOT_CANCELLABLE");
+      }
+      await tx(
+        `UPDATE v2.bookings
+            SET status = 'cancelled', version = version + 1
+          WHERE id = $1::uuid AND property_id = $2::uuid`,
+        [input.bookingId, input.propertyId],
+      );
+      await tx(
+        `UPDATE v2.room_assignments
+            SET active = false, version = version + 1
+          WHERE property_id = $1::uuid
+            AND active
+            AND booking_line_id IN (
+              SELECT id FROM v2.booking_lines
+               WHERE booking_id = $2::uuid AND property_id = $1::uuid
+            )`,
+        [input.propertyId, input.bookingId],
+      );
+    });
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] cancelBookingPersist failed", {
+      err: msg,
+      propertyId: input.propertyId,
+      bookingId: input.bookingId,
+    });
+    if (msg === "BOOKING_NOT_FOUND") return { ok: false, error: "BOOKING_NOT_FOUND" };
+    if (msg === "BOOKING_NOT_CANCELLABLE") {
+      return { ok: false, error: "BOOKING_NOT_CANCELLABLE" };
+    }
+    return { ok: false, error: "FO_CANCEL_PERSIST_FAILED" };
+  }
+}
+
 /** Persist negotiated EP room net + meal plan on a booking line (pre-CI rate edits). */
 export async function updateBookingLinePersist(
   db: Db,

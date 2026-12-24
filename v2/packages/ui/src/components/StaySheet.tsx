@@ -27,6 +27,8 @@ type StaySheetProps = {
    * (those remount the drawer mid-flight and white-screen the desk).
    */
   overlay?: ReactNode;
+  /** StayHub guest grid needs a wider inspector than the default 540px sheet. */
+  desktopWidth?: "default" | "wide";
 };
 
 /**
@@ -45,6 +47,7 @@ export function StaySheet({
   className,
   compactTitle = true,
   overlay,
+  desktopWidth = "default",
 }: StaySheetProps) {
   const isPhone = useIsPhone();
   const direction = isPhone ? "bottom" : "right";
@@ -66,7 +69,9 @@ export function StaySheet({
             "hos-stay-sheet relative z-[70] flex flex-col bg-[var(--hos-cell)] text-[var(--hos-ink)] outline-none",
             isPhone
               ? "fixed inset-x-0 bottom-0 max-h-[92dvh] rounded-t-[20px] border border-[var(--hos-line)] shadow-[var(--hos-elevated-shadow)]"
-              : "fixed bottom-0 right-0 top-0 w-[min(540px,100vw)] rounded-none border-l border-[var(--hos-line)] shadow-[-8px_0_28px_-16px_rgba(0,0,0,0.45)]",
+              : desktopWidth === "wide"
+                ? "fixed bottom-0 right-0 top-0 w-[min(880px,96vw)] rounded-none border-l border-[var(--hos-line)] shadow-[-8px_0_28px_-16px_rgba(0,0,0,0.45)]"
+                : "fixed bottom-0 right-0 top-0 w-[min(540px,100vw)] rounded-none border-l border-[var(--hos-line)] shadow-[-8px_0_28px_-16px_rgba(0,0,0,0.45)]",
             className,
           )}
         >

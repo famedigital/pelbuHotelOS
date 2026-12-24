@@ -45,6 +45,8 @@ export function AgentsPage() {
   );
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
+  const agentLinks = useCommercialStore((s) => s.agentLinks);
+  const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
   const season = useCommercialStore((s) => s.season);
   const mealPlan = useCommercialStore((s) => s.mealPlan);
   const changeRequests = usePartnerPortalStore((s) => s.changeRequests);
@@ -883,9 +885,77 @@ export function AgentsPage() {
                       <Link to={`/reports?intel=agents`}>Insights</Link>
                     </Button>
                   </div>
-                  <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
-                    Card: {rateCardById(rateCards, selectedAgent.rateCardId)?.code ?? "—"}
-                  </p>
+                  <div className="flex flex-col gap-2 text-[11px] text-[var(--hos-ink-3)]">
+                    <span>Rate cards</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(selectedAgent.rateCardIds ?? []).length === 0 ? (
+                        <span className="text-[12px] text-[var(--hos-ink-2)]">PUBLIC · unlinked</span>
+                      ) : (
+                        (selectedAgent.rateCardIds ?? []).map((cardId) => {
+                          const card = rateCardById(rateCards, cardId);
+                          return (
+                            <span
+                              key={cardId}
+                              className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 text-[12px] text-[var(--hos-ink)] sm:min-h-8"
+                            >
+                              {card?.code ?? "card"}
+                              <button
+                                type="button"
+                                className="min-h-8 px-1 text-[var(--hos-ink-3)]"
+                                aria-label={`Unlink ${card?.code ?? "card"}`}
+                                data-testid="agent-rate-card-unlink"
+                                onClick={() => {
+                                  void assignAgentRateCard(selectedAgent.id, cardId, { unlink: true }).then((res) => {
+                                    if (!res.ok) toast.error("Rate card not removed", { description: res.error });
+                                    else toast.success(`${selectedAgent.name} · removed ${card?.code ?? "card"}`);
+                                  });
+                                }}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          );
+                        })
+                      )}
+                    </div>
+                    <select
+                      className="hos-input min-h-11 rounded-xl px-3 py-2 text-sm text-[var(--hos-ink)]"
+                      data-testid="agent-rate-card-change"
+                      value=""
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        if (!next) return;
+                        void assignAgentRateCard(selectedAgent.id, next).then((res) => {
+                          if (!res.ok) toast.error("Rate card not added", { description: res.error });
+                          else {
+                            const code = rateCardById(rateCards, next)?.code ?? "card";
+                            toast.success(`${selectedAgent.name} · ${code}`);
+                          }
+                        });
+                      }}
+                    >
+                      <option value="">Add a rate card…</option>
+                      {rateCards
+                        .filter((c) => c.active && !(selectedAgent.rateCardIds ?? []).includes(c.id))
+                        .map((c) => {
+                          const takenBy =
+                            c.kind === "mou"
+                              ? Object.entries(agentLinks).find(
+                                  ([id, cardIds]) => cardIds.includes(c.id) && id !== selectedAgent.id,
+                                )?.[0]
+                              : undefined;
+                          const takenName = takenBy
+                            ? vaultAgents.find((a) => a.id === takenBy)?.name
+                            : null;
+                          return (
+                            <option key={c.id} value={c.id} disabled={Boolean(takenBy)}>
+                              {c.code} · {c.name}
+                              {takenName ? ` · ${takenName}` : ""}
+                            </option>
+                          );
+                        })}
+                    </select>
+                  </div>
                 </div>
               )}
             </div>

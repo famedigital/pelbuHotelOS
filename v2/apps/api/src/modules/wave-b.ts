@@ -25,6 +25,7 @@ import {
   updateBookingLinePersist,
   updateBookingNotesPersist,
   updateBookingStatusPersist,
+  cancelBookingPersist,
   upsertGuestPersist,
 } from "@hos-v2/db";
 import { z } from "zod";
@@ -1484,6 +1485,10 @@ registerCommand("reservations.cancel", async (raw, ctx) => {
     return { ok: false, error: `Cannot cancel ${booking.status}`, code: "STATE" };
   }
   const priorStatus = booking.status;
+  const priorAssign = store.assignments
+    .filter((a) => a.bookingId === booking.id)
+    .map((a) => ({ id: a.id, active: a.active }));
+  const priorRoomIds = booking.lines.map((line) => line.roomId);
   booking.status = "cancelled";
   for (const a of store.assignments) {
     if (a.bookingId === booking.id) a.active = false;
@@ -1491,13 +1496,19 @@ registerCommand("reservations.cancel", async (raw, ctx) => {
   for (const line of booking.lines) line.roomId = null;
   const dbCancel = getDb();
   if (dbCancel) {
-    const persisted = await updateBookingStatusPersist(dbCancel, {
+    const persisted = await cancelBookingPersist({
       propertyId: input.propertyId,
       bookingId: booking.id,
-      status: "cancelled",
     });
     if (!persisted.ok) {
       booking.status = priorStatus;
+      for (const snap of priorAssign) {
+        const row = store.assignments.find((a) => a.id === snap.id);
+        if (row) row.active = snap.active;
+      }
+      booking.lines.forEach((line, i) => {
+        line.roomId = priorRoomIds[i] ?? null;
+      });
       return { ok: false, error: persisted.error, code: "PERSIST" };
     }
   }

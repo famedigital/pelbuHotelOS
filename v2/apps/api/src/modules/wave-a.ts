@@ -1,4 +1,4 @@
-import { deskPinError, quoteNight, permission, type RateEntryMode } from "@hos-v2/domain";
+import { deskPinError, homeRouteForDeskRole, quoteNight, permission, type RateEntryMode } from "@hos-v2/domain";
 import {
   createRoomPersist,
   getDb,
@@ -370,8 +370,18 @@ registerCommand("settings.updateProperty", async (raw, ctx) => {
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
+  const taxOnly =
+    input.name === undefined &&
+    input.profile === undefined &&
+    input.checkInTime === undefined &&
+    input.checkOutTime === undefined &&
+    (input.scRate !== undefined || input.gstRate !== undefined || input.gstEnabled !== undefined);
+  const settingsDenied = assertPermission(ctx.actor, permission("settings", "write"));
+  const ratesDenied = taxOnly
+    ? assertPermission(ctx.actor, permission("rates", "write"))
+    : settingsDenied;
   const denied =
-    assertPermission(ctx.actor, permission("settings", "write")) ??
+    (taxOnly ? (settingsDenied && ratesDenied ? settingsDenied : null) : settingsDenied) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
 
@@ -546,10 +556,18 @@ registerCommand("hr.createStaff", async (raw, ctx) => {
       }
       const pinHash = input.pin ? hashPin(input.pin) : null;
       await queryParams(
-        `INSERT INTO v2.staff (id, property_id, display_name, role, desk_role, pin_hash, pin_reset_required, can_login, active)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $4, $5, $6, true, true)
+        `INSERT INTO v2.staff (id, property_id, display_name, role, desk_role, home_route, pin_hash, pin_reset_required, pin_set_at, can_login, active)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $4, $5, $6, $7, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END, true, true)
          ON CONFLICT (id) DO NOTHING`,
-        [row.id, row.propertyId, row.displayName, row.role, pinHash, !input.pin],
+        [
+          row.id,
+          row.propertyId,
+          row.displayName,
+          row.role,
+          homeRouteForDeskRole(row.role),
+          pinHash,
+          !input.pin,
+        ],
       );
     } catch (err) {
       store.staff = store.staff.filter((s) => s.id !== row.id);

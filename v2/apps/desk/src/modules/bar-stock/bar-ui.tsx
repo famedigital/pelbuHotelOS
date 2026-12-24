@@ -27,7 +27,7 @@ export function Bottle3DGauge({
     clear: { top: "#7dd3fc", mid: "#0284c7", bot: "#0c4a6e", meniscus: "#e0f2fe" },
   }[color];
 
-  const cls = size === "lg" ? "h-36 w-16 shrink-0" : "h-11 w-5 shrink-0";
+  const cls = size === "lg" ? "h-40 w-[4.5rem] shrink-0" : "h-11 w-5 shrink-0";
 
   return (
     <div className="inline-flex flex-col items-center gap-1" aria-label={label ?? `${Math.round(clamped)}% full`}>

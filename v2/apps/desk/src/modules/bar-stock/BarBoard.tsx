@@ -1,5 +1,10 @@
-import { AlertTriangle, RefreshCw, Wine } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import type { BarRailBottle, BottleSilhouette } from "./BarBottleRail3D";
+
+const BarBottleRail3D = lazy(() =>
+  import("./BarBottleRail3D").then((m) => ({ default: m.BarBottleRail3D })),
+);
 import { toast } from "sonner";
 import { Badge, Button, EmptyState, KpiCard } from "@hos-v2/ui";
 import { commandsInFlightCount } from "../../lib/api";
@@ -12,6 +17,7 @@ import {
   fetchSkuTimeline,
   fmtNum,
   ISSUE_REASON_LABEL,
+  setupBarBottlesFromMenu,
   updateBarSku,
   type BarBoard as BoardData,
   type BarBoardItem,
@@ -41,6 +47,7 @@ export function BarBoard({
   const [group, setGroup] = useState<BarGroup | null>(null);
   const [q, setQ] = useState("");
   const [setup, setSetup] = useState(false);
+  const [setupBusy, setSetupBusy] = useState(false);
   const [openSku, setOpenSku] = useState<string | null>(null);
   const savingRef = useRef(false);
 
@@ -84,6 +91,7 @@ export function BarBoard({
   const kpi = useMemo(() => {
     const all = (board?.items ?? []).filter((i) => i.trackBar);
     const soldNu = all.reduce((s, i) => {
+      if (i.soldTodayNu > 0) return s + i.soldTodayNu;
       if (i.unit === "ml" && i.pegPriceNu) return s + (i.soldTodayBase / i.pourMl) * i.pegPriceNu;
       if (i.unit === "bottle" && i.sellPriceNu) return s + i.soldTodayBase * i.sellPriceNu;
       return s;
@@ -98,7 +106,71 @@ export function BarBoard({
     };
   }, [board]);
 
+  const railBottles: BarRailBottle[] | undefined = useMemo(() => {
+    const tracked = items.filter((i) => i.trackBar && i.unit === "ml").slice(0, 12);
+    if (tracked.length === 0) return undefined;
+    return tracked.map((i) => {
+      const pegsTotal = i.bottleMl && i.pourMl > 0 ? Math.max(1, Math.floor(i.bottleMl / i.pourMl)) : 25;
+      const openPegs = i.shelf.openMl > 0 && i.pourMl > 0 ? Math.round(i.shelf.openMl / i.pourMl) : i.shelf.fullBottles > 0 ? pegsTotal : 0;
+      const pegsSold = i.pourMl > 0 ? Math.round(i.soldTodayBase / i.pourMl) : 0;
+      const pricePerPegNu = i.pegPriceNu ?? 0;
+      const silhouette: BottleSilhouette =
+        i.barGroup === "rum"
+          ? "rum"
+          : i.barGroup === "gin"
+            ? "gin"
+            : i.barGroup === "vodka"
+              ? "vodka"
+              : "whiskey";
+      const colors =
+        i.barGroup === "gin"
+          ? { liq: "#38bdf8", glow: "#0ea5e9", label: "#e0f2fe" }
+          : i.barGroup === "vodka"
+            ? { liq: "#e2e8f0", glow: "#7dd3fc", label: "#f8fafc" }
+            : i.barGroup === "wine"
+              ? { liq: "#e11d48", glow: "#fb7185", label: "#fecdd3" }
+              : i.barGroup === "rum"
+                ? { liq: "#92400e", glow: "#ea580c", label: "#fed7aa" }
+                : { liq: "#d97706", glow: "#f59e0b", label: "#fef3c7" };
+      return {
+        id: i.skuId,
+        name: i.name,
+        brand: i.barGroup ? BAR_GROUP_LABEL[i.barGroup] : "Bar Reserve",
+        silhouette,
+        liquidColor: colors.liq,
+        backlightColor: colors.glow,
+        labelTint: colors.label,
+        pegsTotal,
+        pegsRemaining: Math.max(0, Math.min(pegsTotal, openPegs)),
+        pegsSold,
+        pricePerPegNu,
+        incomeNu: pegsSold * pricePerPegNu,
+      };
+    });
+  }, [items]);
+
   const open = items.find((i) => i.skuId === openSku) ?? null;
+
+  const runSetup = async () => {
+    if (setupBusy) return;
+    setSetupBusy(true);
+    savingRef.current = true;
+    const res = await setupBarBottlesFromMenu();
+    savingRef.current = false;
+    setSetupBusy(false);
+    if (!res.ok) {
+      toast.error(res.error);
+      return;
+    }
+    toast.success(
+      res.data.created > 0
+        ? `${res.data.tracked} bottles on the bar · ${res.data.created} new`
+        : `${res.data.tracked} bottles on the bar`,
+    );
+    setSetup(false);
+    setError(null);
+    await load(false);
+  };
 
   if (error && !board) {
     return (
@@ -123,6 +195,19 @@ export function BarBoard({
         <KpiCard label="Below par" value={kpi.low} delta="Reorder" />
         <KpiCard label="Oversold since count" value={kpi.oversold} delta="Manager overrides" />
       </div>
+
+      <Suspense
+        fallback={
+          <div className="flex h-[340px] w-full items-center justify-center rounded-2xl border border-amber-500/20 bg-[#09090d] text-xs font-semibold uppercase tracking-widest text-amber-200/70">
+            Loading 3D Backlit Bar Rail…
+          </div>
+        }
+      >
+        <BarBottleRail3D
+          bottles={railBottles}
+          title={railBottles ? "Live 3D Bar Bottle Rail" : "3D Backlit Bar Rail (Showcase)"}
+        />
+      </Suspense>
 
       {board?.openCount ? (
         <div className="flex items-center gap-2 rounded-xl border border-[var(--hos-brass)] bg-[var(--hos-tile-1,#f7e5b2)] px-3 py-2 text-[12.5px] font-semibold text-[var(--hos-ink)]">
@@ -163,8 +248,17 @@ export function BarBoard({
           placeholder="Search bottle…"
           className="ml-auto h-9 min-w-[180px] rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 text-sm outline-none focus:border-[var(--hos-primary)]"
         />
-        <Button variant={setup ? "primary" : "secondary"} size="sm" onClick={() => setSetup((s) => !s)} data-testid="bar-setup-toggle">
-          {setup ? "Done setup" : "Setup bottles"}
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void runSetup()}
+          disabled={setupBusy}
+          data-testid="bar-setup-toggle"
+        >
+          {setupBusy ? "Setting up…" : "Setup bottles"}
+        </Button>
+        <Button variant={setup ? "primary" : "ghost"} size="sm" onClick={() => setSetup((s) => !s)} data-testid="bar-untracked-toggle">
+          {setup ? "Hide untracked" : "Show untracked"}
         </Button>
         <Button variant="secondary" size="sm" onClick={() => void load(false)} aria-label="Refresh">
           <RefreshCw className="size-3.5" aria-hidden />
@@ -178,45 +272,34 @@ export function BarBoard({
         {items.length === 0 ? (
           <div className="p-4">
             <EmptyState
-              title={board ? "No bottles here" : "Loading the bar…"}
+              title={setupBusy ? "Setting up bottles…" : board ? "No bottles here" : "Loading the bar…"}
               description={
-                board && (board.items.length === 0 && !setup)
-                  ? "Turn on tracking for spirits and beer to put them on the bar board."
+                board && board.items.length === 0
+                  ? "Setup bottles puts every bar menu bottle on this shelf. Stock stays at the real ledger qty until you receive or count."
                   : "Change the filter."
               }
               action={
-                board && board.items.length === 0 && !setup ? (
-                  <Button onClick={() => setSetup(true)}>Setup bottles</Button>
+                board && board.items.length === 0 ? (
+                  <Button onClick={() => void runSetup()} disabled={setupBusy} data-testid="bar-setup-empty">
+                    {setupBusy ? "Setting up…" : "Setup bottles"}
+                  </Button>
                 ) : undefined
               }
             />
           </div>
         ) : (
-          <table className="w-full min-w-[980px] text-left text-[12.5px]" data-testid="bar-board-table">
-            <thead className="sticky top-0 z-10 bg-[var(--hos-cell)]">
-              <tr className="border-b border-[var(--hos-line)] text-[10.5px] uppercase tracking-[0.04em] text-[var(--hos-ink-3)]">
-                <th className="px-3 py-2.5">Bottle</th>
-                <th className="px-3 py-2.5">Size</th>
-                <th className="px-3 py-2.5 text-right">Cartons</th>
-                <th className="px-3 py-2.5 text-right">Bottles</th>
-                <th className="px-3 py-2.5 text-right">Open</th>
-                <th className="px-3 py-2.5 text-right">Total pegs</th>
-                <th className="px-3 py-2.5 text-right">Sold today</th>
-                <th className="px-3 py-2.5 text-right">Issued*</th>
-                <th className="px-3 py-2.5 text-right">Last variance</th>
-                <th className="px-3 py-2.5 text-right">Par</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--hos-line)]">
-              {items.map((i) => (
-                <BoardRow key={i.skuId} item={i} active={openSku === i.skuId} onOpen={() => setOpenSku(i.skuId)} />
-              ))}
-            </tbody>
-          </table>
+          <div
+            className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+            data-testid="bar-board-table"
+          >
+            {items.map((i) => (
+              <BottleCard key={i.skuId} item={i} active={openSku === i.skuId} onOpen={() => setOpenSku(i.skuId)} />
+            ))}
+          </div>
         )}
       </div>
       <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
-        *Issued = staff drinks, spills, comps and breakage since the last accepted count. Click a bottle for its full trail.
+        Hover a bottle for pegs sold, amount earned, and what’s left. Click for the full trail. Issued = staff drinks, spills, comps and breakage since the last accepted count.
       </p>
 
       {open ? (
@@ -282,78 +365,88 @@ function bottleColor(group: BarGroup | null | undefined, belowPar: boolean): "am
   return "emerald";
 }
 
-function BoardRow({ item: i, active, onOpen }: { item: BarBoardItem; active: boolean; onOpen: () => void }) {
+function soldTodayLabel(i: BarBoardItem): string {
+  if (i.soldTodayBase <= 0) return "0";
+  return baseToHuman(i.soldTodayBase, i);
+}
+
+function earnedTodayNu(i: BarBoardItem): number {
+  if (i.soldTodayNu > 0) return i.soldTodayNu;
+  if (i.unit === "ml" && i.pegPriceNu) return (i.soldTodayBase / i.pourMl) * i.pegPriceNu;
+  if (i.sellPriceNu) return i.soldTodayBase * i.sellPriceNu;
+  return 0;
+}
+
+function BottleCard({ item: i, active, onOpen }: { item: BarBoardItem; active: boolean; onOpen: () => void }) {
   const v = i.lastVarianceBase;
   const short = v != null && v < -1e-6;
   const over = v != null && v > 1e-6;
   const fillPct = bottleFillPct(i);
   const tint = bottleColor(i.barGroup, i.belowPar || i.shelf.negative);
+  const sizeLabel = i.sizeMl ? `${i.sizeMl} ml` : i.bottleMl ? `${i.bottleMl} ml` : "bottle";
+  const leftLabel = i.shelf.negative
+    ? "Below 0"
+    : i.unit === "ml"
+      ? `${i.shelf.fullBottles} btl · ${i.shelf.totalPegs ?? 0} pegs`
+      : `${i.shelf.fullBottles} btl`;
   return (
-    <tr
+    <button
+      type="button"
       onClick={onOpen}
       className={[
-        "cursor-pointer",
-        active ? "bg-[var(--hos-canvas-2)]" : "hover:bg-[rgba(17,17,17,0.03)]",
+        "group relative flex flex-col items-center rounded-2xl border px-3 pb-3 pt-4 text-center",
+        active
+          ? "border-[var(--hos-primary)] bg-[var(--hos-canvas-2)]"
+          : "border-[var(--hos-line)] bg-[var(--hos-cell)] hover:border-[var(--hos-primary)]",
         i.trackBar ? "" : "opacity-60",
       ].join(" ")}
       data-testid={`bar-row-${i.code}`}
     >
-      <td className="px-3 py-2">
-        <div className="flex items-center gap-2.5">
-          <Bottle3DGauge pct={fillPct} color={tint} size="sm" label={`${i.name} ${fillPct}%`} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <strong className="text-[var(--hos-ink)]">{i.name}</strong>
-              {i.oversoldSinceCount > 0 ? <Badge tone="danger">Oversold ×{i.oversoldSinceCount}</Badge> : null}
-              {!i.trackBar ? <Badge tone="muted">Not on board</Badge> : null}
-            </div>
-            <div className="text-[10.5px] text-[var(--hos-ink-3)]">
-              {i.code}
-              {i.barGroup ? ` · ${BAR_GROUP_LABEL[i.barGroup]}` : ""}
-              {i.unit === "ml" && i.shelf.openMl > 0 ? ` · Open ${fillPct}%` : ""}
-            </div>
-          </div>
-        </div>
-      </td>
-      <td className="px-3 py-2.5 text-[var(--hos-ink-2)]">
-        {i.bottleMl ? `${i.bottleMl} ml` : "bottle"}
-        {i.caseSize ? <span className="text-[var(--hos-ink-3)]"> · {i.caseSize}/ctn</span> : null}
-      </td>
-      <td className="hos-num px-3 py-2.5 text-right">{i.caseSize ? i.shelf.cartons : "—"}</td>
-      <td className="hos-num px-3 py-2.5 text-right font-semibold" data-testid={`bar-row-bottles-${i.code}`}>
-        {i.shelf.negative ? <span className="text-[var(--hos-ruby)]">below 0</span> : i.shelf.bottles}
-      </td>
-      <td className="hos-num px-3 py-2.5 text-right">
-        {i.unit === "ml" && i.shelf.openMl > 0 ? `${i.shelf.openPegs} pegs` : "—"}
-      </td>
-      <td className="hos-num px-3 py-2.5 text-right" data-testid={`bar-row-pegs-${i.code}`}>
-        {i.shelf.totalPegs ?? `${i.shelf.fullBottles} btl`}
-      </td>
-      <td className="hos-num px-3 py-2.5 text-right">{baseToHuman(i.soldTodayBase, i)}</td>
-      <td className="hos-num px-3 py-2.5 text-right">
-        {i.issuedSinceCountBase > 0 ? baseToHuman(i.issuedSinceCountBase, i) : "—"}
-      </td>
-      <td
-        className={[
-          "hos-num px-3 py-2.5 text-right font-semibold",
-          short ? "text-[var(--hos-ruby)]" : over ? "text-[var(--hos-emerald)]" : "text-[var(--hos-ink-3)]",
-        ].join(" ")}
-        data-testid={`bar-row-variance-${i.code}`}
+      <Bottle3DGauge pct={fillPct} color={tint} size="lg" label={`${i.name} ${fillPct}%`} />
+      <strong className="mt-2 line-clamp-2 text-[12.5px] leading-tight text-[var(--hos-ink)]">{i.name}</strong>
+      <div className="mt-0.5 text-[10.5px] text-[var(--hos-ink-3)]">
+        {sizeLabel}
+        {i.barGroup ? ` · ${BAR_GROUP_LABEL[i.barGroup]}` : ""}
+      </div>
+      <div
+        className={["hos-num mt-1 text-[12px] font-semibold", i.shelf.negative || i.belowPar ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"].join(" ")}
       >
-        {v == null ? "—" : short ? `Short ${baseToHuman(-v, i)}` : over ? `Over ${baseToHuman(v, i)}` : "OK"}
-        {i.lastVarianceNu ? <div className="text-[10.5px]">{formatNu(Math.abs(i.lastVarianceNu))}</div> : null}
-      </td>
-      <td className="hos-num px-3 py-2.5 text-right">
-        {i.parLevelBase > 0 ? (
-          <span className={i.belowPar ? "font-semibold text-[var(--hos-ruby)]" : ""}>
-            {i.bottleMl ? fmtNum(i.parLevelBase / i.bottleMl) : fmtNum(i.parLevelBase)} btl
-            {i.belowPar ? " · low" : ""}
-          </span>
-        ) : (
-          "—"
-        )}
-      </td>
-    </tr>
+        {leftLabel}
+      </div>
+      <span className="sr-only" data-testid={`bar-row-bottles-${i.code}`}>
+        {i.shelf.negative ? "below 0" : i.shelf.bottles}
+      </span>
+      <div className="hos-num text-[11px] text-[var(--hos-ink-2)]" data-testid={`bar-row-pegs-${i.code}`}>
+        Sold today {soldTodayLabel(i)} · {formatNu(earnedTodayNu(i))}
+      </div>
+      {i.oversoldSinceCount > 0 ? <Badge tone="danger">Oversold ×{i.oversoldSinceCount}</Badge> : null}
+      {!i.trackBar ? <Badge tone="muted">Not on board</Badge> : null}
+      <div
+        className="pointer-events-none absolute inset-x-2 bottom-2 z-10 hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2.5 text-left shadow-[var(--hos-elevated-shadow)] group-hover:block group-focus-visible:block"
+        data-testid={`bar-hover-${i.code}`}
+      >
+        <div className="text-[11px] font-bold text-[var(--hos-ink)]">{i.name}</div>
+        <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 text-[11px] text-[var(--hos-ink-2)]">
+          <dt>On shelf</dt>
+          <dd className="hos-num text-right font-semibold text-[var(--hos-ink)]">{leftLabel}</dd>
+          <dt>Open bottle</dt>
+          <dd className="hos-num text-right">{i.unit === "ml" && i.shelf.openMl > 0 ? `${fillPct}% · ${i.shelf.openPegs} pegs` : "—"}</dd>
+          <dt>Peks sold today</dt>
+          <dd className="hos-num text-right font-semibold">{soldTodayLabel(i)}</dd>
+          <dt>Amount earned</dt>
+          <dd className="hos-num text-right font-semibold text-[var(--hos-ink)]">{formatNu(earnedTodayNu(i))}</dd>
+          <dt>Issued</dt>
+          <dd className="hos-num text-right">{i.issuedSinceCountBase > 0 ? baseToHuman(i.issuedSinceCountBase, i) : "—"}</dd>
+          <dt>Last variance</dt>
+          <dd
+            className={["hos-num text-right font-semibold", short ? "text-[var(--hos-ruby)]" : over ? "text-[var(--hos-emerald)]" : ""].join(" ")}
+            data-testid={`bar-row-variance-${i.code}`}
+          >
+            {v == null ? "—" : short ? `Short ${baseToHuman(-v, i)}` : over ? `Over ${baseToHuman(v, i)}` : "OK"}
+          </dd>
+        </dl>
+      </div>
+    </button>
   );
 }
 

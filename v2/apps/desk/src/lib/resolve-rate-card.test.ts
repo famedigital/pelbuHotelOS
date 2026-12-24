@@ -34,6 +34,7 @@ function agent(partial: Pick<Agent, "id" | "name" | "code" | "rateCardId">): Age
     usedCredit: 0,
     onAccount: 0,
     termsDays: 30,
+    rateCardIds: [partial.rateCardId],
     rateCardLinked: true,
     aging: { current: 0, d30: 0, d60: 0, d90: 0 },
     active: true,
@@ -121,7 +122,12 @@ describe("agentsAssignedToCard", () => {
     const linked = agent({ id: "a1", name: "Soul", code: "SOUL", rateCardId: "agt" });
     const unlinked: Agent = {
       ...agent({ id: "a2", name: "New Co", code: "NEW", rateCardId: "pub" }),
+      rateCardIds: [],
       rateCardLinked: false,
+    };
+    const multi: Agent = {
+      ...agent({ id: "a3", name: "Dual", code: "DUAL", rateCardId: "agt" }),
+      rateCardIds: ["agt", "pub"],
     };
     assert.deepEqual(
       agentsAssignedToCard([linked, unlinked], "pub").map((a) => a.id),
@@ -130,6 +136,10 @@ describe("agentsAssignedToCard", () => {
     assert.deepEqual(
       agentsAssignedToCard([linked, unlinked], "agt").map((a) => a.id),
       ["a1"],
+    );
+    assert.deepEqual(
+      agentsAssignedToCard([linked, multi], "pub").map((a) => a.id),
+      ["a3"],
     );
   });
 });

@@ -7,8 +7,11 @@ import {
   type MealComponentCosts,
   type PropertyMealPlanRates,
 } from "@hos-v2/domain";
-import { apiGet, newIdempotencyKey, runCommand } from "./api";
+import { apiGet, newIdempotencyKey, runCommand, runCommandRaw, sessionPropertyId } from "./api";
 import { setPropertyTaxPolicy } from "./property-tax-policy";
+import { useSettingsStore } from "./settings-store";
+import { groupAgentLinks } from "./rate-card-assign";
+import { pickExtraBedNet } from "./extra-bed-plans";
 import {
   setTenantRoomTypeNets,
   subscribeTenantRoomTypes,
@@ -93,8 +96,10 @@ export type Agent = {
   /** Unapplied receipts held on account. */
   onAccount: number;
   termsDays: number;
-  /** Linked card; falls back to PUBLIC when the agent has no link. */
+  /** Default linked card (first open link); falls back to PUBLIC when the agent has no link. */
   rateCardId: string;
+  /** Every open card linked to this agent. Empty when unlinked. */
+  rateCardIds: string[];
   /** True only when `v2.agent_rate_card_links` has an open row. Unlinked agents still quote PUBLIC. */
   rateCardLinked?: boolean;
   aging: { current: number; d30: number; d60: number; d90: number };
@@ -170,7 +175,7 @@ type CommercialState = {
   cells: RateCell[];
   roomTypes: RoomTypeOption[];
   propertyMealRates: PropertyMealPlanRates & { extraBed: number };
-  agentLinks: Record<string, string>;
+  agentLinks: Record<string, string[]>;
   partnerRows: PartnerRow[];
   ledger: Record<string, AgentLedgerRow>;
   agents: Agent[];
@@ -179,10 +184,13 @@ type CommercialState = {
   agentsError: string | null;
   setAgentsError: (error: string) => void;
   setEntryMode: (m: EntryMode) => void;
-  setScOn: (v: boolean) => void;
+  setScOn: (v: boolean) => Promise<Result>;
   setScInclusive: (v: boolean) => void;
-  setGstOn: (v: boolean) => void;
+  setGstOn: (v: boolean) => Promise<Result>;
   setGstInclusive: (v: boolean) => void;
+  /** Apply DB tax flags after settings snapshot / property save. Skips while a toggle persist is in flight. */
+  applyPropertyTaxFlags: (flags: { scOn: boolean; gstOn: boolean }) => void;
+  taxPersistInFlight: boolean;
   setSeason: (s: Season) => void;
   setMealPlan: (m: MealPlan) => void;
   selectRateCard: (id: string) => void;
@@ -208,8 +216,15 @@ type CommercialState = {
   }) => Promise<{ ok: true; id: string } | { ok: false; error: string }>;
   renameRateCard: (id: string, name: string) => Promise<Result>;
   archiveRateCard: (id: string) => Promise<Result>;
-  /** Link an agent to a card (null = back to PUBLIC). */
-  assignAgentRateCard: (agentId: string, rateCardId: string | null) => Promise<Result>;
+  /**
+   * Add a card to the agent. `unlink` closes only that card.
+   * `rateCardId` null clears every open link (back to PUBLIC).
+   */
+  assignAgentRateCard: (
+    agentId: string,
+    rateCardId: string | null,
+    opts?: { unlink?: boolean },
+  ) => Promise<Result>;
   /** Replace agents with vault rows from GET /v1/partners/snapshot. */
   hydrateAgents: (rows: PartnerRow[]) => void;
   quoteDisplay: (net: number) => {
@@ -371,6 +386,44 @@ export function stayMealNightNet(input: {
   }).total;
 }
 
+/**
+ * Extra-bed nightly net for a stay. Uses the resolved rate card's EP Extra band
+ * (room only — MAP/AP Extra on the grid also includes meals). Hotel extra-bed
+ * rate fills in when that card has no Extra amount.
+ */
+export function stayExtraBedNightNet(input: {
+  agencyName?: string | null;
+  agentId?: string | null;
+  rateCardId?: string | null;
+  typeCode?: string | null;
+}): number {
+  const s = useCommercialStore.getState();
+  const cardId = resolveRateCardId({
+    agents: s.agents,
+    rateCards: s.rateCards,
+    agentId: input.agentId,
+    agencyName: input.agencyName,
+    explicitCardId: input.rateCardId,
+  });
+  const typeCode = input.typeCode?.trim() ?? "";
+  const cell =
+    typeCode && cardId
+      ? findRateCell(s.cells, cardId, typeCode, s.season, "EP") ??
+        s.cells.find(
+          (c) =>
+            c.rateCardId === cardId &&
+            c.typeCode === typeCode &&
+            c.mealPlan === "EP",
+        )
+      : undefined;
+  return pickExtraBedNet({
+    cardExtraNet: cell ? cell.extraNet : null,
+    propertyExtraBed: s.propertyMealRates.extraBed,
+    ratesLoaded: s.cardsLoaded,
+    unloadedFallback: 1500,
+  });
+}
+
 /** Per-pax breakfast / lunch / dinner nets used on the hotel bill Food rows. */
 export function stayMealPrintRates(input: {
   adults?: number | null;
@@ -481,13 +534,14 @@ function buildCells(
 
 function mapAgents(
   rows: PartnerRow[],
-  links: Record<string, string>,
+  links: Record<string, string[]>,
   ledger: Record<string, AgentLedgerRow>,
   cards: RateCard[],
 ): Agent[] {
   const publicId = cards.find((c) => c.kind === "public" && c.active)?.id ?? "";
   return rows.map((row) => {
     const led = ledger[row.id];
+    const rateCardIds = links[row.id] ?? [];
     return {
       id: row.id,
       name: cleanAgentDisplayName(row.name) || row.name,
@@ -497,8 +551,9 @@ function mapAgents(
       usedCredit: led?.outstanding ?? 0,
       onAccount: led?.onAccount ?? 0,
       termsDays: 30,
-      rateCardId: links[row.id] ?? publicId,
-      rateCardLinked: Boolean(links[row.id]),
+      rateCardId: rateCardIds[0] ?? publicId,
+      rateCardIds,
+      rateCardLinked: rateCardIds.length > 0,
       aging: led?.aging ?? ZERO_AGING,
       active:
         row.status !== "rejected" &&
@@ -511,12 +566,49 @@ function mapAgents(
   });
 }
 
+async function persistPropertyTaxFlags(flags: {
+  scOn: boolean;
+  gstOn: boolean;
+}): Promise<Result> {
+  const propertyId = sessionPropertyId();
+  if (!propertyId) return { ok: false, error: "No active property selected" };
+  const settings = useSettingsStore.getState();
+  const scRate = flags.scOn ? (settings.scRate > 0 ? settings.scRate : SC_RATE) : 0;
+  const res = await runCommandRaw<{
+    scRate: number;
+    gstRate: number;
+    gstEnabled: boolean;
+  }>("settings.updateProperty", {
+    propertyId,
+    scRate,
+    gstRate: flags.gstOn ? DEFAULT_GST_RATE : 0,
+    gstEnabled: flags.gstOn,
+    idempotencyKey: newIdempotencyKey(),
+  });
+  if (!res.ok) {
+    console.error("[commercial] tax flag persist failed", {
+      propertyId,
+      scOn: flags.scOn,
+      gstOn: flags.gstOn,
+      error: res.error,
+    });
+    return { ok: false, error: res.error };
+  }
+  useSettingsStore.getState().updateFiscal({
+    scEnabled: res.data.scRate > 0,
+    scRate: res.data.scRate > 0 ? res.data.scRate : settings.scRate,
+    bstEnabled: Boolean(res.data.gstEnabled),
+    bstRate: DEFAULT_GST_RATE,
+  });
+  return { ok: true };
+}
+
 export const useCommercialStore = create<CommercialState>((set, get) => {
   const applySnapshot = (snap: RateCardSnapshot) => {
     const rateCards: RateCard[] = snap.cards.map((c) => ({ ...c }));
     const propertyMealRates = snap.propertyMealRates;
     const cells = buildCells(rateCards, snap.cells, propertyMealRates);
-    const agentLinks = Object.fromEntries(snap.links.map((l) => [l.agentId, l.rateCardId]));
+    const agentLinks = groupAgentLinks(snap.links);
     const publicCard = rateCards.find((c) => c.kind === "public" && c.active);
     if (publicCard) {
       const nets = new Map<string, number>();
@@ -563,6 +655,7 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
     /** Default OFF — hotel not GST-eligible (new license) */
     gstOn: false,
     gstInclusive: false,
+    taxPersistInFlight: false,
     season: "peak",
     mealPlan: "EP",
     selectedRateCardId: "",
@@ -593,16 +686,43 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       setPropertyTaxPolicy({ scOn: true, gstOn: true });
       set({ entryMode: "all_in", scOn: true, scInclusive: true, gstOn: true, gstInclusive: true });
     },
-    setScOn: (v) =>
+    applyPropertyTaxFlags: ({ scOn, gstOn }) => {
+      if (get().taxPersistInFlight) return;
       set((s) => {
-        const scInclusive = v ? s.scInclusive : false;
-        setPropertyTaxPolicy({ scOn: v });
+        const scInclusive = scOn ? s.scInclusive : false;
+        const gstInclusive = gstOn ? s.gstInclusive : false;
+        setPropertyTaxPolicy({ scOn, gstOn });
         return {
-          scOn: v,
+          scOn,
+          gstOn,
           scInclusive,
-          entryMode: syncEntryMode(v, scInclusive, s.gstInclusive, s.gstOn),
+          gstInclusive,
+          entryMode: syncEntryMode(scOn, scInclusive, gstInclusive, gstOn),
         };
-      }),
+      });
+    },
+    setScOn: async (v) => {
+      const prev = get();
+      const scInclusive = v ? prev.scInclusive : false;
+      setPropertyTaxPolicy({ scOn: v });
+      set({
+        scOn: v,
+        scInclusive,
+        entryMode: syncEntryMode(v, scInclusive, prev.gstInclusive, prev.gstOn),
+        taxPersistInFlight: true,
+      });
+      const saved = await persistPropertyTaxFlags({ scOn: v, gstOn: prev.gstOn });
+      set({ taxPersistInFlight: false });
+      if (!saved.ok) {
+        setPropertyTaxPolicy({ scOn: prev.scOn });
+        set({
+          scOn: prev.scOn,
+          scInclusive: prev.scInclusive,
+          entryMode: prev.entryMode,
+        });
+      }
+      return saved;
+    },
     setScInclusive: (v) =>
       set((s) => {
         const scInclusive = s.scOn ? v : false;
@@ -611,16 +731,28 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
           entryMode: syncEntryMode(s.scOn, scInclusive, s.gstInclusive, s.gstOn),
         };
       }),
-    setGstOn: (v) =>
-      set((s) => {
-        const gstInclusive = v ? s.gstInclusive : false;
-        setPropertyTaxPolicy({ gstOn: v });
-        return {
-          gstOn: v,
-          gstInclusive,
-          entryMode: syncEntryMode(s.scOn, s.scInclusive, gstInclusive, v),
-        };
-      }),
+    setGstOn: async (v) => {
+      const prev = get();
+      const gstInclusive = v ? prev.gstInclusive : false;
+      setPropertyTaxPolicy({ gstOn: v });
+      set({
+        gstOn: v,
+        gstInclusive,
+        entryMode: syncEntryMode(prev.scOn, prev.scInclusive, gstInclusive, v),
+        taxPersistInFlight: true,
+      });
+      const saved = await persistPropertyTaxFlags({ scOn: prev.scOn, gstOn: v });
+      set({ taxPersistInFlight: false });
+      if (!saved.ok) {
+        setPropertyTaxPolicy({ gstOn: prev.gstOn });
+        set({
+          gstOn: prev.gstOn,
+          gstInclusive: prev.gstInclusive,
+          entryMode: prev.entryMode,
+        });
+      }
+      return saved;
+    },
     setGstInclusive: (v) =>
       set((s) => {
         const gstInclusive = s.gstOn ? v : false;
@@ -633,7 +765,8 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
     setMealPlan: (m) => set({ mealPlan: m }),
     selectRateCard: (id) => set({ selectedRateCardId: id }),
 
-    resetForProperty: () =>
+    resetForProperty: () => {
+      setPropertyTaxPolicy({ scOn: true, gstOn: false });
       set({
         cardsLoaded: false,
         cardsError: null,
@@ -647,7 +780,14 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
         agents: [],
         agentsLoaded: false,
         agentsError: null,
-      }),
+        scOn: true,
+        scInclusive: false,
+        gstOn: false,
+        gstInclusive: false,
+        taxPersistInFlight: false,
+        entryMode: "net",
+      });
+    },
 
     hydrateRateCards: async () => {
       try {
@@ -772,9 +912,14 @@ export const useCommercialStore = create<CommercialState>((set, get) => {
       return res.ok ? { ok: true } : res;
     },
 
-    assignAgentRateCard: async (agentId, rateCardId) => {
+    assignAgentRateCard: async (agentId, rateCardId, opts) => {
       if (!UUID_RE.test(agentId)) return { ok: false, error: "Agent not synced to the server" };
-      const res = await runCardCommand("rates.cardAssignAgent", { agentId, rateCardId });
+      if (opts?.unlink && !rateCardId) return { ok: false, error: "Pick the rate card to unlink" };
+      const res = await runCardCommand("rates.cardAssignAgent", {
+        agentId,
+        rateCardId,
+        unlink: opts?.unlink === true,
+      });
       return res.ok ? { ok: true } : res;
     },
 
@@ -910,7 +1055,9 @@ function codeEq(card: RateCard, code: string): boolean {
 /** Agents with a live `agent_rate_card_links` row on this card. Unlinked agents quote PUBLIC and do not count here. */
 export function agentsAssignedToCard(agents: Agent[], cardId: string | null | undefined): Agent[] {
   if (!cardId) return [];
-  return agents.filter((a) => a.active && a.rateCardLinked && a.rateCardId === cardId);
+  return agents.filter(
+    (a) => a.active && a.rateCardLinked && (a.rateCardIds ?? []).includes(cardId),
+  );
 }
 
 /** Desk default card for a FastBook / StayHub profile when staff have not picked one. */

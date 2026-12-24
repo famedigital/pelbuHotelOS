@@ -349,7 +349,7 @@ export const useEnterpriseOpsStore = create<EnterpriseState>((set, get) => ({
   movements: [],
   advances: [],
   // Punches / bank lines: empty until API hydrate — no demo SoT (T0/T6).
-  punches: import.meta.env.DEV && String(import.meta.env.VITE_OPS_SEED ?? "") === "1"
+  punches: Boolean(import.meta.env?.DEV) && String(import.meta.env?.VITE_OPS_SEED ?? "") === "1"
     ? seedPunches()
     : [],
   hrStaff: [],

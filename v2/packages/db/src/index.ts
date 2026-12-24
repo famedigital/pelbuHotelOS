@@ -56,6 +56,7 @@ export {
   updateBookingLinePersist,
   updateBookingNotesPersist,
   updateBookingStatusPersist,
+  cancelBookingPersist,
   upsertGuestPersist,
   upsertRoomTypePersist,
   voidLineWithReversalPersist,

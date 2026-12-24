@@ -73,6 +73,11 @@ export async function savePropertySettings(): Promise<Result> {
     },
     profile: res.data.profile,
   });
+  const { useCommercialStore } = await import("./commercial-store");
+  useCommercialStore.getState().applyPropertyTaxFlags({
+    scOn: res.data.scRate > 0,
+    gstOn: Boolean(res.data.gstEnabled),
+  });
   return { ok: true };
 }
 

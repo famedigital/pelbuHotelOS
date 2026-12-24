@@ -232,7 +232,7 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
 
       {income.loading && !income.data ? (
         <SkeletonRows />
-      ) : rows.length === 0 ? (
+      ) : income.error ? null : rows.length === 0 ? (
         <EmptyState
           title={
             dept === "all"

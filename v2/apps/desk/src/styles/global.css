@@ -486,3 +486,162 @@
     animation: none;
   }
 }
+
+/* StayHub Guests & Docs — spreadsheet cells, not separated rounded fields. */
+.hos-excel-wrap {
+  overflow-x: auto;
+  border: 1px solid color-mix(in srgb, var(--hos-ink) 22%, var(--hos-line));
+  background: var(--hos-cell);
+}
+
+.hos-excel-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+  font-size: 13px;
+  color: var(--hos-ink);
+}
+
+.hos-excel-grid th:nth-child(1),
+.hos-excel-grid td:nth-child(1) { width: 12%; }
+.hos-excel-grid th:nth-child(2),
+.hos-excel-grid td:nth-child(2) { width: 18%; }
+.hos-excel-grid th:nth-child(3),
+.hos-excel-grid td:nth-child(3) { width: 15%; }
+.hos-excel-grid th:nth-child(4),
+.hos-excel-grid td:nth-child(4) { width: 22%; }
+.hos-excel-grid th:nth-child(5),
+.hos-excel-grid td:nth-child(5) { width: 13%; }
+.hos-excel-grid th:nth-child(6),
+.hos-excel-grid td:nth-child(6) { width: 14%; }
+.hos-excel-grid th:nth-child(7),
+.hos-excel-grid td:nth-child(7) { width: 6%; }
+
+.hos-excel-grid th,
+.hos-excel-grid td {
+  border: 1px solid color-mix(in srgb, var(--hos-ink) 16%, var(--hos-line));
+  padding: 0;
+  vertical-align: middle;
+  background: var(--hos-cell);
+}
+
+.hos-excel-grid th {
+  height: 28px;
+  padding: 0 8px;
+  background: color-mix(in srgb, var(--hos-ink) 6%, var(--hos-cell));
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hos-ink-2);
+  white-space: nowrap;
+}
+
+.hos-excel-grid tbody tr.is-open td {
+  background: color-mix(in srgb, var(--hos-primary) 8%, var(--hos-cell));
+}
+
+.hos-excel-room {
+  padding: 4px 8px !important;
+}
+
+.hos-excel-room strong {
+  display: block;
+  font-family: "Roboto Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.hos-excel-room span {
+  display: block;
+  font-size: 10px;
+  color: var(--hos-ink-3);
+  line-height: 1.2;
+}
+
+.hos-excel-status {
+  padding: 4px 6px !important;
+  white-space: nowrap;
+}
+
+.hos-excel-actions {
+  padding: 0 4px !important;
+  white-space: nowrap;
+}
+
+.hos-excel-save {
+  text-align: center;
+}
+
+.hos-excel-edit {
+  height: 34px;
+}
+
+.hos-excel-edit > div {
+  width: 100%;
+  height: 100%;
+}
+
+.hos-excel-grid input.hos-excel-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]),
+.hos-excel-grid input.hos-excel-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]):hover,
+.hos-excel-grid input.hos-excel-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]):focus {
+  display: block;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--hos-ink);
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  box-shadow: none;
+  outline: none;
+}
+
+.hos-excel-grid input.hos-excel-input[role="combobox"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]) {
+  padding-right: 28px;
+}
+
+.hos-excel-mono {
+  font-family: "Roboto Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.hos-excel-edit:focus-within {
+  outline: 2px solid var(--hos-primary);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--hos-primary) 6%, var(--hos-cell));
+}
+
+.hos-excel-link,
+.hos-excel-save-btn {
+  border: 0;
+  background: transparent;
+  color: var(--hos-primary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.hos-excel-save-btn {
+  width: 100%;
+  height: 34px;
+  color: var(--hos-ink);
+}
+
+.hos-excel-save-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hos-excel-link:hover,
+.hos-excel-save-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}

@@ -21,6 +21,7 @@ function agent(partial?: Partial<Agent>): Agent {
     onAccount: 0,
     termsDays: 30,
     rateCardId: "rc-mou",
+    rateCardIds: ["rc-mou"],
     aging: { current: 20_000, d30: 10_000, d60: 5_000, d90: 15_000 },
     active: true,
     ...partial,

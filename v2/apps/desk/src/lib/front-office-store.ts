@@ -56,7 +56,7 @@ import { updateStayLogisticsRemote } from "./stay-logistics-remote";
 import { pickHydratedLogistics } from "./stay-logistics-hydrate";
 import { propertyTaxBreakdown } from "./property-tax-policy";
 import { deskCan } from "./desk-auth";
-import { stayMealNightNet } from "./commercial-store";
+import { stayExtraBedNightNet, stayMealNightNet } from "./commercial-store";
 import {
   BILLING_MODE_LABEL,
   fullFocRatePatch,
@@ -998,7 +998,18 @@ export function stayMealNet(
   });
 }
 
+/** Seed/demo fallback only. Live charges use the rate-card Extra band. */
 export const EXTRA_BED_NIGHTLY_NET = 1500;
+
+export function extraBedNetForStay(
+  stay: Partial<Pick<Stay, "agencyName" | "agentId" | "typeCode">>,
+): number {
+  return stayExtraBedNightNet({
+    agencyName: stay.agencyName,
+    agentId: stay.agentId,
+    typeCode: stay.typeCode,
+  });
+}
 
 function isMealPlanFolioLine(l: FolioLine): boolean {
   return l.kind === "fb" && /meal plan/i.test(l.description);
@@ -1097,7 +1108,7 @@ export function buildStayPackageFolioLines(
     | "groupId"
     | "source"
   > &
-    Partial<Pick<Stay, "adults" | "children" | "agencyName">>,
+    Partial<Pick<Stay, "adults" | "children" | "agencyName" | "agentId">>,
   typeName: string,
   plans?: DailyStayPlan[],
 ): FolioLine[] {
@@ -1132,7 +1143,7 @@ export function buildStayPackageFolioLines(
     }
     if (plan?.extraBed) {
       lines.push(
-        chargeLine(`Extra bed · ${d}`, EXTRA_BED_NIGHTLY_NET, "room", stream),
+        chargeLine(`Extra bed · ${d}`, extraBedNetForStay(stay), "room", stream),
       );
     }
   }
@@ -1141,7 +1152,7 @@ export function buildStayPackageFolioLines(
 
 /** Full per-night schedule for `stay.rebillNights` (room net · meal net · extra bed · FOC). */
 export function rebillNightsForStay(
-  stay: Pick<Stay, "checkIn" | "checkOut" | "adults" | "children" | "agencyName" | "typeCode">,
+  stay: Pick<Stay, "checkIn" | "checkOut" | "adults" | "children" | "agencyName" | "agentId" | "typeCode">,
   plans: DailyStayPlan[] | undefined,
   nightlyNet: number,
   mealPlan: MealPlan,
@@ -1155,7 +1166,7 @@ export function rebillNightsForStay(
       mealPlan: meal,
       nightlyNet: p?.focReason ? 0 : Math.max(0, p?.nightlyNet ?? nightlyNet),
       mealNet: stayMealNet(stay, meal),
-      ...(p?.extraBed ? { extraBed: true, extraBedNet: EXTRA_BED_NIGHTLY_NET } : {}),
+      ...(p?.extraBed ? { extraBed: true, extraBedNet: extraBedNetForStay(stay) } : {}),
       ...(p?.focReason ? { focReason: p.focReason } : {}),
       ...(p?.roomTypeId ? { roomTypeId: p.roomTypeId } : {}),
     };
@@ -1932,9 +1943,9 @@ export const ROOM_TYPE_OPTIONS: { code: RoomTypeCode; name: string; nightlyNet: 
 let bookingSeq = 1400;
 
 /** Live desk must never paint Yangphel demos. Opt-in local seed via VITE_FO_SEED=1. */
-const LIVE_FO_BOOT = !import.meta.env.DEV;
+const LIVE_FO_BOOT = !import.meta.env?.DEV;
 const DEV_FO_SEED =
-  import.meta.env.DEV && String(import.meta.env.VITE_FO_SEED ?? "") === "1";
+  Boolean(import.meta.env?.DEV) && String(import.meta.env?.VITE_FO_SEED ?? "") === "1";
 
 export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   businessDate: TODAY,

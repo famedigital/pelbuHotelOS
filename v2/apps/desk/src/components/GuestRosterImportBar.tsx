@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@hos-v2/ui";
 import {
@@ -14,15 +14,26 @@ type Props = {
   stays: RosterImportStay[];
   disabled?: boolean;
   applyLabel?: string;
+  /** Hide the import buttons when a parent menu owns those actions. */
+  hideActions?: boolean;
   onApply: (matches: RosterImportMatch[]) => Promise<void> | void;
 };
 
-export function GuestRosterImportBar({
-  stays,
-  disabled,
-  applyLabel = "Apply to roster",
-  onApply,
-}: Props) {
+export type GuestRosterImportHandle = {
+  openPicker: () => void;
+  downloadTemplate: () => void;
+};
+
+export const GuestRosterImportBar = forwardRef<GuestRosterImportHandle, Props>(function GuestRosterImportBar(
+  {
+    stays,
+    disabled,
+    applyLabel = "Apply to roster",
+    hideActions = false,
+    onApply,
+  },
+  ref,
+) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<RosterImportResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,6 +47,14 @@ export function GuestRosterImportBar({
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  useImperativeHandle(ref, () => ({
+    openPicker: () => {
+      if (disabled || busy) return;
+      inputRef.current?.click();
+    },
+    downloadTemplate,
+  }));
 
   const onFile = async (file: File) => {
     setBusy(true);
@@ -58,32 +77,35 @@ export function GuestRosterImportBar({
   };
 
   return (
-    <div className="grid gap-2">
-      <div className="flex flex-wrap gap-1.5">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={disabled || busy}
-          data-testid="guest-roster-import"
-          onClick={() => inputRef.current?.click()}
-        >
-          {busy ? "Reading…" : "Import Excel / CSV"}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={downloadTemplate}>
-          ID template
-        </Button>
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          className="sr-only"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (file) void onFile(file);
-          }}
-        />
-      </div>
+    <div className={hideActions && !preview ? "contents" : "grid gap-2"}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        className="sr-only"
+        data-testid="guest-roster-import-input"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void onFile(file);
+        }}
+      />
+      {hideActions ? null : (
+        <div className="flex flex-wrap gap-1.5">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={disabled || busy}
+            data-testid="guest-roster-import"
+            onClick={() => inputRef.current?.click()}
+          >
+            {busy ? "Reading…" : "Import Excel / CSV"}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={downloadTemplate}>
+            ID template
+          </Button>
+        </div>
+      )}
       {preview ? (
         <div
           className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] p-2.5 text-[12px]"
@@ -134,4 +156,4 @@ export function GuestRosterImportBar({
       ) : null}
     </div>
   );
-}
+});

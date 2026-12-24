@@ -451,6 +451,31 @@ function mapFolioIncomeSource(l: FolioIncomeSql, posItems?: PosIncomeItem[] | nu
   };
 }
 
+/** Live hotels may not have outlet profiles yet. Income still classifies from item category and station. */
+async function posOutletLabelsAvailable(run: TxQueryFn): Promise<boolean> {
+  const rows = await run<{ ok: boolean }>(
+    `SELECT EXISTS (
+          SELECT 1
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'v2' AND c.relname = 'pos_outlets' AND c.relkind = 'r'
+        )
+        AND EXISTS (
+          SELECT 1
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'v2'
+             AND c.relname = 'pos_orders'
+             AND a.attname = 'outlet_id'
+             AND a.attnum > 0
+             AND NOT a.attisdropped
+        ) AS ok`,
+    [],
+  );
+  return Boolean(rows[0]?.ok);
+}
+
 async function loadPosItemsByOrder(
   run: TxQueryFn,
   propertyId: string,
@@ -458,6 +483,13 @@ async function loadPosItemsByOrder(
 ): Promise<Map<string, PosIncomeItem[]>> {
   const out = new Map<string, PosIncomeItem[]>();
   if (orderIds.length === 0) return out;
+  const withOutlets = await posOutletLabelsAvailable(run);
+  const outletSelect = withOutlets
+    ? "COALESCE(ou.name, ou.outlet_type) AS outlet_label"
+    : "NULL::text AS outlet_label";
+  const outletJoin = withOutlets
+    ? "LEFT JOIN v2.pos_outlets ou ON ou.id = po.outlet_id AND ou.property_id = po.property_id"
+    : "";
   const rows = await run<{
     order_id: string;
     item_name: string;
@@ -469,11 +501,11 @@ async function loadPosItemsByOrder(
   }>(
     `SELECT pol.order_id::text, pol.item_name, COALESCE(mi.station, pol.station) AS station,
             pol.line_net::text, pol.voided, mi.category,
-            COALESCE(ou.name, ou.outlet_type) AS outlet_label
+            ${outletSelect}
        FROM v2.pos_order_lines pol
        JOIN v2.pos_orders po ON po.id = pol.order_id AND po.property_id = pol.property_id
        LEFT JOIN v2.menu_items mi ON mi.id = pol.menu_item_id AND mi.property_id = pol.property_id
-       LEFT JOIN v2.pos_outlets ou ON ou.id = po.outlet_id AND ou.property_id = po.property_id
+       ${outletJoin}
       WHERE pol.property_id = $1::uuid AND pol.order_id = ANY($2::uuid[])`,
     [propertyId, orderIds],
   );

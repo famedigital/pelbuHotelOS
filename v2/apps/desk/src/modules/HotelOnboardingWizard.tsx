@@ -24,8 +24,10 @@ import {
   BHUTAN_FOOD_MENU_CATALOG,
   BHUTAN_LIQUOR_CATALOG,
   BHUTAN_TRAVEL_AGENTS_CATALOG,
+  WIZARD_DEPT_STAFF,
+  wizardDeptStaffError,
 } from "@hos-v2/domain";
-import { API_BASE, newIdempotencyKey, runCommandRaw } from "../lib/api";
+import { API_BASE } from "../lib/api";
 import { readHotelToken, readHotelProperty, writeHotelGate } from "../lib/auth-session";
 import { useSettingsStore, type Dzongkhag } from "../lib/settings-store";
 import { useFiscalStore } from "../lib/fiscal-store";
@@ -62,7 +64,7 @@ const STEPS = [
   { id: 4, label: "Food Menu", icon: UtensilsCrossed, title: "Restaurant & café menu" },
   { id: 5, label: "Bar & Drinks", icon: Wine, title: "Bhutan & Duty Free bar" },
   { id: 6, label: "Agents", icon: Users, title: "Travel agent directory" },
-  { id: 7, label: "Desk", icon: KeyRound, title: "Staff PIN & Shift 1" },
+  { id: 7, label: "Staff", icon: KeyRound, title: "Department staff PINs" },
   { id: 8, label: "Launch", icon: Sparkles, title: "Commission & launch" },
 ];
 
@@ -89,6 +91,20 @@ const DEFAULT_BLOCKS: WizardBlock[] = [
 const DEFAULT_ROOM_TYPES: WizardRoomType[] = [
   { id: "rt-1", code: "STANDARD", name: "Standard", count: 1, nightlyNet: 0 },
 ];
+
+type DeptStaffDraft = {
+  role: (typeof WIZARD_DEPT_STAFF)[number]["role"];
+  displayName: string;
+  pin: string;
+};
+
+function emptyDeptStaff(): DeptStaffDraft[] {
+  return WIZARD_DEPT_STAFF.map((seat) => ({
+    role: seat.role,
+    displayName: "",
+    pin: "",
+  }));
+}
 
 function newRoomTypeId(): string {
   return `rt-${crypto.randomUUID().slice(0, 8)}`;
@@ -124,9 +140,7 @@ export function HotelOnboardingWizard() {
   const [bstEnabled, setBstEnabled] = useState(true);
   const [startingTill, setStartingTill] = useState(10000);
 
-  const [gmName, setGmName] = useState("");
-  const [staffPin, setStaffPin] = useState("");
-  const [leadStaffCreated, setLeadStaffCreated] = useState(false);
+  const [deptStaff, setDeptStaff] = useState<DeptStaffDraft[]>(() => emptyDeptStaff());
   const [shiftCode] = useState("Shift 1 (07:00 – 15:00)");
   const [commissioning, setCommissioning] = useState(false);
 
@@ -170,6 +184,13 @@ export function HotelOnboardingWizard() {
     if (step === 1 && !hotelName.trim()) {
       toast.error("Hotel name is required");
       return;
+    }
+    if (step === 7) {
+      const staffError = wizardDeptStaffError(deptStaff);
+      if (staffError) {
+        toast.error(staffError);
+        return;
+      }
     }
     if (step < STEPS.length) {
       setDirection(1);
@@ -232,6 +253,12 @@ export function HotelOnboardingWizard() {
   };
 
   const handleFinish = async () => {
+    const staffError = wizardDeptStaffError(deptStaff);
+    if (staffError) {
+      toast.error(staffError);
+      setStep(7);
+      return;
+    }
     setCommissioning(true);
     try {
       const foodItems = BHUTAN_FOOD_MENU_CATALOG
@@ -304,6 +331,11 @@ export function HotelOnboardingWizard() {
             foodItems,
             liquorItems,
             agents,
+            staff: deptStaff.map((row) => ({
+              role: row.role,
+              displayName: row.displayName.trim(),
+              pin: row.pin.trim(),
+            })),
           }),
         });
         let data: {
@@ -313,6 +345,7 @@ export function HotelOnboardingWizard() {
           foodAdded?: number;
           barAdded?: number;
           agentsAdded?: number;
+          staffSaved?: number;
         };
         try {
           data = (await res.json()) as typeof data;
@@ -346,22 +379,6 @@ export function HotelOnboardingWizard() {
           startingTill,
         });
 
-        if (gmName.trim() && staffPin.length === 4 && !leadStaffCreated) {
-          const staff = await runCommandRaw<{ id: string }>("hr.createStaff", {
-            displayName: gmName.trim(),
-            role: "gm",
-            pin: staffPin,
-            idempotencyKey: newIdempotencyKey(),
-          });
-          if (staff.ok) {
-            setLeadStaffCreated(true);
-          } else {
-            toast.warning("Hotel saved, but the lead staff PIN was not created", {
-              description: `${staff.error} — add the PIN under Staff`,
-            });
-          }
-        }
-
         const hydrated = await useFrontOfficeStore.getState().hydrateFromApi();
         await Promise.all([
           useCommercialStore.getState().hydrateRateCards(),
@@ -371,7 +388,7 @@ export function HotelOnboardingWizard() {
           toast.warning("Saved — reload to see the new rooms", { description: hydrated.error });
         }
         toast.success(`${hotelName.trim()} commissioned`, {
-          description: `${data.roomCount ?? roomsCount} rooms · ${data.foodAdded ?? 0} food · ${data.barAdded ?? 0} bar · ${data.agentsAdded ?? 0} agents saved`,
+          description: `${data.roomCount ?? roomsCount} rooms · ${data.staffSaved ?? deptStaff.length} staff · ${data.foodAdded ?? 0} food · ${data.barAdded ?? 0} bar · ${data.agentsAdded ?? 0} agents saved`,
         });
       }
     } catch (err) {
@@ -423,7 +440,7 @@ export function HotelOnboardingWizard() {
                   Hotel setup
                 </span>
                 <span className="rounded-full bg-[var(--hos-primary-container)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--hos-primary-on-container)]">
-                  {step}/5
+                  {step}/{STEPS.length}
                 </span>
               </div>
               <h2
@@ -943,32 +960,70 @@ export function HotelOnboardingWizard() {
               {step === 7 && (
                 <div className="space-y-4">
                   <p className="m-0 text-[13px] leading-relaxed text-[var(--hos-ink-3)]">
-                    Primary staff PIN for the GM or front-desk lead.
+                    Name and 4-digit PIN for GM, Manager, FO, F&amp;B, and HK. Each PIN must be unique.
                   </p>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
-                    <div className="space-y-1.5">
-                      <label className={labelClass}>Lead cashier / GM</label>
-                      <input
-                        type="text"
-                        value={gmName}
-                        onChange={(e) => setGmName(e.target.value)}
-                        className={fieldClass}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className={labelClass}>4-digit PIN</label>
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        maxLength={4}
-                        value={staffPin}
-                        onChange={(e) =>
-                          setStaffPin(e.target.value.replace(/\D/g, "").slice(0, 4))
-                        }
-                        className={`${fieldClass} !text-center !font-mono !text-lg !tracking-[0.35em]`}
-                      />
-                    </div>
+                  <div className="space-y-2.5">
+                    {WIZARD_DEPT_STAFF.map((seat) => {
+                      const row = deptStaff.find((item) => item.role === seat.role);
+                      return (
+                        <div
+                          key={seat.role}
+                          className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-surface)] p-3 sm:grid-cols-[88px_minmax(0,1fr)_132px] sm:items-end sm:gap-3"
+                        >
+                          <div className="sm:pb-2.5">
+                            <p className="m-0 text-[13px] font-medium text-[var(--hos-ink)]">{seat.label}</p>
+                            <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
+                              {seat.role === "fnb" ? "POS" : seat.role === "hk" ? "Housekeeping" : "Desk"}
+                            </p>
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className={labelClass} htmlFor={`wizard-staff-name-${seat.role}`}>
+                              Name
+                            </label>
+                            <input
+                              id={`wizard-staff-name-${seat.role}`}
+                              type="text"
+                              autoComplete="off"
+                              value={row?.displayName ?? ""}
+                              onChange={(e) =>
+                                setDeptStaff((prev) =>
+                                  prev.map((item) =>
+                                    item.role === seat.role
+                                      ? { ...item, displayName: e.target.value }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              className={fieldClass}
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className={labelClass} htmlFor={`wizard-staff-pin-${seat.role}`}>
+                              PIN
+                            </label>
+                            <input
+                              id={`wizard-staff-pin-${seat.role}`}
+                              type="password"
+                              inputMode="numeric"
+                              autoComplete="new-password"
+                              maxLength={4}
+                              value={row?.pin ?? ""}
+                              onChange={(e) =>
+                                setDeptStaff((prev) =>
+                                  prev.map((item) =>
+                                    item.role === seat.role
+                                      ? { ...item, pin: e.target.value.replace(/\D/g, "").slice(0, 4) }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              className={`${fieldClass} !text-center !font-mono !text-lg !tracking-[0.35em]`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <div className="hos-luxury-card space-y-2 p-4">
@@ -1040,6 +1095,19 @@ export function HotelOnboardingWizard() {
                           {selectedAgentCount}
                         </span>
                       </div>
+                      {deptStaff.map((row) => {
+                        const seat = WIZARD_DEPT_STAFF.find((item) => item.role === row.role);
+                        return (
+                          <div key={row.role} className="flex justify-between gap-2 text-[13px]">
+                            <span className="truncate text-[var(--hos-ink-3)]">
+                              {seat?.label ?? row.role}
+                            </span>
+                            <span className="shrink-0 font-medium text-[var(--hos-ink)]">
+                              {row.displayName.trim()}
+                            </span>
+                          </div>
+                        );
+                      })}
                       <div className="flex justify-between text-[13px]">
                         <span className="text-[var(--hos-ink-3)]">Till float</span>
                         <span className="font-mono font-medium text-[var(--hos-emerald)]">
