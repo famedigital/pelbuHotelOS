@@ -49,7 +49,7 @@ export function GstRemitPage() {
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="month"
-            className="rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+            className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
             value={periodYm}
             onChange={(e) => setPeriodYm(e.target.value)}
             data-testid="gst-remit-ym"
@@ -58,7 +58,7 @@ export function GstRemitPage() {
             <RefreshCw className="mr-1 h-3.5 w-3.5" />
             Load
           </Button>
-          <Link className="text-sm text-amber-300 underline" to="/gst">
+          <Link className="text-sm font-semibold text-[var(--hos-primary)]" to="/gst">
             Hub
           </Link>
         </div>
@@ -74,7 +74,7 @@ export function GstRemitPage() {
       ) : null}
 
       {error ? (
-        <p className="mb-3 rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+        <p className="mb-3 rounded-lg border border-[var(--hos-ruby)] px-3 py-2 text-sm text-[var(--hos-ruby)]">
           {error}
         </p>
       ) : null}
@@ -127,7 +127,7 @@ export function GstRemitPage() {
           <label className="text-xs text-[var(--hos-ink-3)]">
             Amount Nu
             <input
-              className="mt-1 block w-36 rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 font-mono text-sm"
+              className="mt-1 block w-36 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 font-mono text-sm text-[var(--hos-ink)]"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               required
@@ -137,7 +137,7 @@ export function GstRemitPage() {
             Paid on
             <input
               type="date"
-              className="mt-1 block rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+              className="mt-1 block rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
               value={paidOn}
               onChange={(e) => setPaidOn(e.target.value)}
               required
@@ -146,7 +146,7 @@ export function GstRemitPage() {
           <label className="text-xs text-[var(--hos-ink-3)]">
             RRNO
             <input
-              className="mt-1 block w-40 rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+              className="mt-1 block w-40 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
               value={rrno}
               onChange={(e) => setRrno(e.target.value)}
             />
@@ -154,7 +154,7 @@ export function GstRemitPage() {
           <label className="text-xs text-[var(--hos-ink-3)]">
             Journal / ref
             <input
-              className="mt-1 block w-40 rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+              className="mt-1 block w-40 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
               value={reference}
               onChange={(e) => setReference(e.target.value)}
             />
@@ -162,7 +162,7 @@ export function GstRemitPage() {
           <label className="text-xs text-[var(--hos-ink-3)]">
             Note
             <input
-              className="mt-1 block w-48 rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+              className="mt-1 block w-48 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -174,9 +174,9 @@ export function GstRemitPage() {
       </GlassPanel>
 
       {data?.remittances?.length ? (
-        <div className="overflow-x-auto rounded-xl border border-white/10 bg-[var(--hos-surface-opaque,#0f1419)]">
+        <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
           <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-white/10 text-[11px] uppercase tracking-wide text-[var(--hos-ink-3)]">
+            <thead className="border-b border-[var(--hos-line)] text-[11px] uppercase tracking-wide text-[var(--hos-ink-3)]">
               <tr>
                 <th className="px-3 py-2">Paid</th>
                 <th className="px-3 py-2">Amount</th>
@@ -186,7 +186,7 @@ export function GstRemitPage() {
             </thead>
             <tbody>
               {data.remittances.map((r) => (
-                <tr key={r.id} className="border-b border-white/5">
+                <tr key={r.id} className="border-b border-[var(--hos-line)]">
                   <td className="px-3 py-2 font-mono text-xs">{r.paid_on}</td>
                   <td className="px-3 py-2 font-mono">Nu {formatGstNu(r.amount_btn)}</td>
                   <td className="px-3 py-2">{r.rrno || "—"}</td>

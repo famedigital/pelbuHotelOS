@@ -83,6 +83,7 @@ export const MODULE_ICON: Record<string, LucideIcon> = {
   reports: LayoutDashboard,
   owner: Gem,
   settings: Settings,
+  "staff-pin": KeyRound,
   superadmin: Shield,
   cms: FileText,
   marketing: Megaphone,

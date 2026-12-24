@@ -1,12 +1,13 @@
 /**
  * A room number is available only when every night of the stay is free right now:
- * not out of order, not blocked, not assigned, and not held by another staff member.
+ * not out of order, not blocked, not assigned, and not held by another desk session.
  */
 
 export type RoomNightHold = {
   roomId: string;
   stayDate: string;
   staffId: string;
+  holdToken: string;
   expiresAt: string;
   releasedAt?: string | null;
 };
@@ -35,16 +36,17 @@ export function roomHeldByOther(input: {
   roomId: string;
   nights: readonly string[];
   holds: readonly RoomNightHold[];
-  holderStaffId: string | null;
+  holderHoldTokens: readonly string[];
   nowMs: number;
 }): boolean {
   const nights = new Set(input.nights);
+  const mine = new Set(input.holderHoldTokens);
   return input.holds.some(
     (h) =>
       h.roomId === input.roomId &&
       nights.has(h.stayDate) &&
       holdIsLive(h, input.nowMs) &&
-      h.staffId !== input.holderStaffId,
+      !mine.has(h.holdToken),
   );
 }
 
@@ -85,7 +87,7 @@ export function roomAvailableForNights(input: {
   blocks: readonly RoomNightBlock[];
   assignments: readonly RoomNightAssignment[];
   holds: readonly RoomNightHold[];
-  holderStaffId: string | null;
+  holderHoldTokens: readonly string[];
   excludeBookingLineId?: string | null;
   nowMs: number;
 }): boolean {
@@ -107,7 +109,7 @@ export function roomAvailableForNights(input: {
       roomId: input.roomId,
       nights: input.nights,
       holds: input.holds,
-      holderStaffId: input.holderStaffId,
+      holderHoldTokens: input.holderHoldTokens,
       nowMs: input.nowMs,
     })
   ) {

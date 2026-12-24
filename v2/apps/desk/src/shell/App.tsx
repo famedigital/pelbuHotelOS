@@ -227,6 +227,9 @@ const ReportsPage = lazy(() =>
 const PurchasesPage = lazy(() =>
   import("../modules/PurchasesPage").then((m) => ({ default: m.PurchasesPage })),
 );
+const PurchasesOpsPage = lazy(() =>
+  import("../modules/PurchasesOpsPage").then((m) => ({ default: m.PurchasesOpsPage })),
+);
 const StockPage = lazy(() =>
   import("../modules/StockPage").then((m) => ({ default: m.StockPage })),
 );
@@ -1187,6 +1190,12 @@ export function App() {
         onSelect: () => navigate("/settings"),
       },
       {
+        id: "staff-pin",
+        label: "Staff PIN setup",
+        group: "Platform",
+        onSelect: () => navigate("/settings?tab=pins"),
+      },
+      {
         id: "pin",
         label: "PIN Gateway",
         group: "Navigate",
@@ -1280,13 +1289,29 @@ export function App() {
     isFieldPortalRoute ||
     isPosRoute ||
     isPlatformRoute;
+  const isSheetRoute = [
+    "/finance",
+    "/purchases",
+    "/menu",
+    "/reservations",
+    "/groups",
+    "/stock",
+    "/guests",
+    "/agents",
+    "/gst",
+    "/reports",
+    "/bank-recon",
+    "/night-audit",
+    "/rates",
+  ].includes(location.pathname);
   /* StayView / Print Studio fill the main pane; phone dock clearance kept on print */
   const isZeroScrollRoute =
     isPinRoute ||
     isPrintRoute ||
     isPosRoute ||
     (isStayViewRoute && !isPhone) ||
-    (isDeskRoute && !isPhone);
+    (isDeskRoute && !isPhone) ||
+    (isSheetRoute && !isPhone);
 
   return (
     <div
@@ -1929,16 +1954,20 @@ export function App() {
           onCancel={() => setSessionEnd(null)}
           onConfirm={confirmSessionEnd}
         />
-        <Toaster
-          position={isPhone ? "top-center" : "top-right"}
-          visibleToasts={2}
-          duration={2600}
-          gap={8}
-          offset={isChromeLess ? 14 : 54}
-          toastOptions={{
-            className: "hos-toast",
-          }}
-        />
+        {createPortal(
+          <Toaster
+            position="top-center"
+            visibleToasts={2}
+            duration={2600}
+            gap={8}
+            offset={isChromeLess ? 14 : 54}
+            style={{ zIndex: 1000000 }}
+            toastOptions={{
+              className: "hos-toast",
+            }}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
@@ -2025,6 +2054,8 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/agents" element={<AgentsPage />} />
       <Route path="/reports" element={<ReportsPage />} />
       <Route path="/purchases" element={<PurchasesPage />} />
+      <Route path="/purchases/new" element={<PurchasesPage />} />
+      <Route path="/purchases/ops" element={<PurchasesOpsPage />} />
       <Route path="/stock" element={<StockPage />} />
       <Route path="/stock/add" element={<StockAddPage />} />
       <Route path="/stock/new-spirit" element={<NewSpiritPage />} />

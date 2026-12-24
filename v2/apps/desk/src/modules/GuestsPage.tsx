@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   guestCrmMatchesQuery,
@@ -15,9 +15,10 @@ import {
   Button,
   EmptyState,
   GlassPanel,
-  KpiCard,
-  ModuleFrame,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
 } from "@hos-v2/ui";
 import { readDeskProperty } from "../lib/desk-session";
 import {
@@ -65,6 +66,7 @@ function notesKey(propertySlug: string, dossierKey: string): string {
 }
 
 export function GuestsPage() {
+  const navigate = useNavigate();
   const reduce = useReducedMotion();
   const stays = useFrontOfficeStore((s) => s.stays);
   const openStay = useFrontOfficeStore((s) => s.openStay);
@@ -234,79 +236,56 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
   };
 
   return (
-    <ModuleFrame
-      title="Guests CRM"
-      description="Agency / guest dossiers · stay money · date filter · export / print"
-      actions={
-        <>
-          <StatusLegend
-            dense
-            className="hidden md:flex"
+    <SheetFrame>
+      <SheetRibbon
+        title="Guests"
+        find={
+          <>
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setQ("");
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Search name, guest, conf #, room"
+              aria-label="Search guests"
+              className="min-w-[180px] flex-1"
+            />
+            <input type="date" aria-label="From" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            <input type="date" aria-label="To" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          </>
+        }
+        chips={
+          <>
+            <span className="hos-sheet-chip">Profiles {dossiers.length}</span>
+            <span className="hos-sheet-chip">VIP {dossiers.filter((d) => d.flag === "vip").length}</span>
+            <span className="hos-sheet-chip">Frequent {dossiers.filter((d) => d.flag === "frequent").length}</span>
+            <span className="hos-sheet-chip">LTV {formatNu(dossiers.reduce((s, d) => s + d.ltv, 0))}</span>
+          </>
+        }
+        more={
+          <SheetMoreMenu
             items={[
-              { id: "vip", label: "VIP", swatch: "var(--hos-brass)" },
-              { id: "freq", label: "Frequent", swatch: "var(--hos-primary)" },
-              { id: "spend", label: "Spender", swatch: "var(--hos-emerald)" },
+              { id: "csv", label: "Export CSV", onSelect: exportCsv, disabled: !selected },
+              { id: "print", label: "Print", onSelect: printDossier, disabled: !selected },
+              { id: "insights", label: "Insights", onSelect: () => navigate("/reports?intel=guests") },
             ]}
           />
-          <Button size="sm" variant="secondary" onClick={exportCsv} disabled={!selected}>
-            Export CSV
-          </Button>
-          <Button size="sm" variant="secondary" onClick={printDossier} disabled={!selected}>
-            Print
-          </Button>
-          <Link
-            to="/reports?intel=guests"
-            className="inline-flex min-h-9 items-center rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 text-[12px] font-semibold text-[var(--hos-ink-2)] no-underline"
-            data-testid="guests-insights-link"
-          >
-            Insights
-          </Link>
+        }
+        primary={
           <Button size="sm" onClick={() => openFastBook()}>
             Fast Book guest
           </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <KpiCard label="Profiles" value={dossiers.length} />
-          <KpiCard label="VIP" value={dossiers.filter((d) => d.flag === "vip").length} />
-          <KpiCard label="Frequent" value={dossiers.filter((d) => d.flag === "frequent").length} />
-          <KpiCard
-            label="Portfolio LTV"
-            value={formatNu(dossiers.reduce((s, d) => s + d.ltv, 0))}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_1fr]">
-          <GlassPanel className="p-3.5">
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search name, guest, conf #, room, companion…"
-              className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs"
-            />
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                From
-                <input
-                  type="date"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-                />
-              </label>
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                To
-                <input
-                  type="date"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
-                />
-              </label>
-            </div>
-            <div className="mt-2 max-h-[520px] space-y-1.5 overflow-auto">
+        }
+      />
+      <SheetGrid>
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden p-2 lg:grid-cols-[300px_1fr]">
+          <GlassPanel className="flex min-h-0 flex-col overflow-hidden p-2">
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-auto">
               {filtered.length === 0 ? (
                 <EmptyState title="No guests" description="Widen dates or clear search." />
               ) : (
@@ -351,7 +330,7 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
           </GlassPanel>
 
           {selected ? (
-            <GlassPanel className="p-4">
+            <GlassPanel className="min-h-0 overflow-auto p-3">
               <h2 className="m-0 text-lg font-bold text-[var(--hos-ink)]">{selected.name}</h2>
               <p className="mt-1 text-xs text-[var(--hos-ink-3)]">
                 {selected.passportOrCid || "—"} · {selected.nationality || "—"} ·{" "}
@@ -365,10 +344,10 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
                 <Badge tone="default">LTV {formatNu(selected.ltv)}</Badge>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-                <KpiCard label="Total" value={formatNu(money.charged)} />
-                <KpiCard label="Paid" value={formatNu(money.paid)} />
-                <KpiCard label="Unpaid" value={formatNu(money.unpaid)} />
+              <div className="mt-3 flex flex-wrap gap-2 text-[12px] font-semibold tabular-nums">
+                <span className="hos-sheet-chip">Total {formatNu(money.charged)}</span>
+                <span className="hos-sheet-chip">Paid {formatNu(money.paid)}</span>
+                <span className="hos-sheet-chip">Unpaid {formatNu(money.unpaid)}</span>
               </div>
 
               <div className="mt-4 hos-cell rounded-xl p-3 text-xs">
@@ -430,9 +409,13 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
                 )}
               </ul>
             </GlassPanel>
-          ) : null}
+          ) : (
+            <GlassPanel className="flex min-h-0 items-center justify-center p-4">
+              <EmptyState title="Pick a guest" description="Click a name on the left to see stays, LTV, and StayHub." />
+            </GlassPanel>
+          )}
         </div>
-      </div>
-    </ModuleFrame>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

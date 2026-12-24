@@ -45,6 +45,19 @@ test("night_audit.run is manager authority, not front desk", () => {
   assert.equal(roleAllows("owner", permission("night_audit", "run")), true);
 });
 
+test("staff PIN write is manager / HR authority", () => {
+  assert.equal(roleAllows("fo_agent", permission("hr", "write")), false);
+  assert.equal(roleAllows("fo", permission("hr", "write")), false);
+  assert.equal(roleAllows("accountant", permission("hr", "write")), false);
+  assert.equal(roleAllows("accountant", permission("hr", "view")), true);
+  assert.equal(roleAllows("fo_manager", permission("hr", "write")), true);
+  assert.equal(roleAllows("gm", permission("hr", "write")), true);
+  assert.equal(roleAllows("owner", permission("hr", "write")), true);
+  assert.equal(roleAllows("admin", permission("hr", "write")), true);
+  assert.equal(roleAllows("hr", permission("hr", "write")), true);
+  assert.equal(normalizeActorRole("hr_admin"), "hr");
+});
+
 test("permissions_agent_has_agency_org_read", () => {
   assert.equal(roleAllows("agent", permission("agency", "org.read")), true);
   assert.equal(roleAllows("partner", permission("agency", "org.read")), true);

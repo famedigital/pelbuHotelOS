@@ -1,4 +1,4 @@
-import { quoteNight, permission, type RateEntryMode } from "@hos-v2/domain";
+import { deskPinError, quoteNight, permission, type RateEntryMode } from "@hos-v2/domain";
 import {
   createRoomPersist,
   getDb,
@@ -6,7 +6,7 @@ import {
   updateRoomPersist,
   upsertRoomTypePersist,
 } from "@hos-v2/db";
-import { hashPin } from "./auth-pin.js";
+import { hashPin, verifyPin } from "./auth-pin.js";
 import { z } from "zod";
 import {
   assertPermission,
@@ -305,6 +305,10 @@ registerCommand("hr.createStaff", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("hr", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
+  if (input.pin) {
+    const pinErr = deskPinError(input.pin);
+    if (pinErr) return { ok: false, error: pinErr, code: "PIN" };
+  }
 
   const row = {
     id: crypto.randomUUID(),
@@ -318,6 +322,13 @@ registerCommand("hr.createStaff", async (raw, ctx) => {
   const db = getDb();
   if (db) {
     try {
+      if (input.pin) {
+        const taken = await staffPinTaken(input.propertyId, input.pin, null);
+        if (taken) {
+          store.staff = store.staff.filter((s) => s.id !== row.id);
+          return { ok: false, error: "That PIN is already used by another staff member", code: "PIN_TAKEN" };
+        }
+      }
       const pinHash = input.pin ? hashPin(input.pin) : null;
       await queryParams(
         `INSERT INTO v2.staff (id, property_id, display_name, role, desk_role, pin_hash, pin_reset_required, can_login, active)
@@ -340,6 +351,23 @@ registerCommand("hr.createStaff", async (raw, ctx) => {
   return { ok: true, data: row };
 });
 
+async function staffPinTaken(
+  propertyId: string,
+  pin: string,
+  exceptStaffId: string | null,
+): Promise<boolean> {
+  const rows = await queryParams<{ id: string; pin_hash: string | null }>(
+    `SELECT id::text, pin_hash
+       FROM v2.staff
+      WHERE property_id = $1::uuid
+        AND active = true
+        AND pin_hash IS NOT NULL
+        AND ($2::uuid IS NULL OR id <> $2::uuid)`,
+    [propertyId, exceptStaffId],
+  );
+  return rows.some((row) => verifyPin(pin, row.pin_hash));
+}
+
 registerCommand("hr.setStaffPin", async (raw, ctx) => {
   const input = z
     .object({
@@ -354,6 +382,8 @@ registerCommand("hr.setStaffPin", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("hr", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
+  const pinErr = deskPinError(input.pin);
+  if (pinErr) return { ok: false, error: pinErr, code: "PIN" };
 
   const staff = store.staff.find(
     (s) => s.id === input.staffId && s.propertyId === input.propertyId,
@@ -361,12 +391,17 @@ registerCommand("hr.setStaffPin", async (raw, ctx) => {
   const db = getDb();
   if (db) {
     try {
+      const taken = await staffPinTaken(input.propertyId, input.pin, input.staffId);
+      if (taken) {
+        return { ok: false, error: "That PIN is already used by another staff member", code: "PIN_TAKEN" };
+      }
       const pinHash = hashPin(input.pin);
       const updated = await queryParams<{ id: string }>(
         `UPDATE v2.staff
          SET pin_hash = $1,
              pin_reset_required = false,
              pin_set_at = now(),
+             can_login = true,
              role = COALESCE($2, role),
              desk_role = COALESCE($2, desk_role),
              version = version + 1
@@ -374,7 +409,7 @@ registerCommand("hr.setStaffPin", async (raw, ctx) => {
          RETURNING id`,
         [pinHash, input.role ?? null, input.staffId, input.propertyId],
       );
-      if (updated.length === 0 && !staff) {
+      if (updated.length === 0) {
         return { ok: false, error: "Staff not found", code: "NOT_FOUND" };
       }
     } catch (err) {

@@ -124,7 +124,7 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
             .filter({ hasText: /Checked in/i })
             .count();
           const status = await hub.getByText(/checked in/i).count();
-          const collect = await hub.getByRole("button", { name: /^Collect/i }).count();
+          const collect = await hub.getByRole("button", { name: /^(Tender|Collect)/i }).count();
           const checkOut = await hub
             .getByTestId("stayhub-check-out")
             .count();
@@ -136,11 +136,11 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
 
     /* StayHub must stay open across live hydrate (selection remapped to API id). */
     await expect(
-      page.getByRole("button", { name: /Collect|Check out/i }).first(),
+      page.getByRole("button", { name: /Tender|Collect|Check out/i }).first(),
     ).toBeVisible({ timeout: 15_000 });
 
     async function settlePersonalViaRma(): Promise<void> {
-      const collect = page.getByRole("button", { name: /^Collect/i }).first();
+      const collect = page.getByRole("button", { name: /^(Tender|Collect)/i }).first();
       if (await collect.isVisible().catch(() => false)) {
         await collect.click({ force: true });
         await page.waitForTimeout(300);
@@ -179,7 +179,7 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
     await settlePersonalViaRma();
     let checkedOut = false;
     for (let i = 0; i < 8; i += 1) {
-      const collect = page.getByRole("button", { name: /^Collect/i }).first();
+      const collect = page.getByRole("button", { name: /^(Tender|Collect)/i }).first();
       if (await collect.isVisible().catch(() => false)) {
         await settlePersonalViaRma();
         continue;

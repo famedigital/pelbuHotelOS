@@ -1,14 +1,15 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Badge,
   Button,
   GlassPanel,
-  KpiCard,
-  ModuleFrame,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
 } from "@hos-v2/ui";
 import { DRC_REPORTS, useFiscalStore } from "../lib/fiscal-store";
 import { useFrontOfficeStore } from "../lib/front-office-store";
@@ -60,78 +61,65 @@ export function ReportsPage() {
   const incomeGlance = useMemo(() => buildIncomeGlance(income), [income]);
   const expenseGlance = useMemo(() => buildExpenseGlance(expenses), [expenses]);
 
+  const exportDrcCsv = () => {
+    const csv = payload.rows
+      .map((row) =>
+        row
+          .map((cell) => {
+            const s = String(cell ?? "");
+            return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+          })
+          .join(","),
+      )
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${meta.id}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${meta.title}`, {
+      description: `${payload.rows.length} rows downloaded as CSV`,
+    });
+  };
+
   return (
-    <ModuleFrame
-      title="Reports Studio"
-      description="Financial & operating reports from posted server records · Excel, CSV, PDF"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusLegend
-            dense
-            className="hidden md:flex"
-            items={[
-              { id: "live", label: "Postgres", swatch: "var(--hos-emerald)" },
-              { id: "intel", label: "Intel", swatch: "var(--hos-brass)" },
-              { id: "drc", label: "DRC", swatch: "var(--hos-primary)" },
-            ]}
-          />
-          <Button
-            size="sm"
-            variant={studio === "reports" ? "primary" : "secondary"}
-            onClick={() => setStudio("reports")}
-            data-testid="reports-studio-reports"
-          >
-            Reports
-          </Button>
-          <Button
-            size="sm"
-            variant={studio === "intelligence" ? "primary" : "secondary"}
-            onClick={() => setStudio("intelligence")}
-            data-testid="reports-studio-intelligence"
-          >
-            Intelligence
-          </Button>
-          <Button
-            size="sm"
-            variant={studio === "drc" ? "primary" : "secondary"}
-            onClick={() => setStudio("drc")}
-            data-testid="reports-studio-drc"
-          >
-            DRC pack
-          </Button>
-          {studio === "drc" ? (
-            <Button
-              size="sm"
-              onClick={() => {
-                const csv = payload.rows
-                  .map((row) =>
-                    row
-                      .map((cell) => {
-                        const s = String(cell ?? "");
-                        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-                      })
-                      .join(","),
-                  )
-                  .join("\n");
-                const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `${meta.id}-${new Date().toISOString().slice(0, 10)}.csv`;
-                a.click();
-                URL.revokeObjectURL(url);
-                toast.success(`Exported ${meta.title}`, {
-                  description: `${payload.rows.length} rows downloaded as CSV`,
-                });
-              }}
-            >
+    <SheetFrame>
+      <SheetRibbon
+        title="Reports"
+        tabs={[
+          { id: "reports", label: "Reports" },
+          { id: "intelligence", label: "Intelligence" },
+          { id: "drc", label: "DRC pack" },
+        ]}
+        tab={studio}
+        onTab={(id) => setStudio(id as typeof studio)}
+        chips={
+          studio === "drc" ? (
+            <>
+              <span className="hos-sheet-chip">Bookings {incomeGlance.bookings}</span>
+              <span className="hos-sheet-chip">Income {formatNu(incomeGlance.income)}</span>
+              <span className="hos-sheet-chip">Dues {formatNu(incomeGlance.dues)}</span>
+              <span className="hos-sheet-chip">Expenses {formatNu(expenseGlance.expense)}</span>
+            </>
+          ) : undefined
+        }
+        more={
+          studio === "drc" ? (
+            <SheetMoreMenu items={[{ id: "csv", label: "Export CSV", onSelect: exportDrcCsv }]} />
+          ) : undefined
+        }
+        primary={
+          studio === "drc" ? (
+            <Button size="sm" onClick={exportDrcCsv}>
               Export CSV
             </Button>
-          ) : null}
-        </div>
-      }
-    >
-    <div className="flex flex-col gap-4">
+          ) : undefined
+        }
+      />
+      <SheetGrid>
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
       {studio === "reports" ? <ReportsHub /> : null}
 
       {studio === "intelligence" ? (
@@ -146,59 +134,18 @@ export function ReportsPage() {
 
       {studio === "drc" ? (
       <>
-      <GlassPanel className="p-3.5">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <strong className="text-xs font-bold uppercase tracking-wider text-[var(--hos-ink-3)]">
-            Period glance · {from} → {to}
-          </strong>
-          <span className="text-[10px] text-[var(--hos-ink-3)]">Tap a KPI to open Finance</span>
-        </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Link to="/finance?tab=income" className="no-underline">
-            <KpiCard
-              label="Bookings"
-              value={incomeGlance.bookings}
-              delta="Income tab"
-            />
-          </Link>
-          <Link to="/finance?tab=income" className="no-underline">
-            <KpiCard
-              label="Income"
-              value={formatNu(incomeGlance.income)}
-              delta="Collected + dues"
-            />
-          </Link>
-          <Link to="/finance?tab=income" className="no-underline">
-            <KpiCard
-              label="Dues"
-              value={formatNu(incomeGlance.dues)}
-              delta="Unpaid + partial"
-            />
-          </Link>
-          <Link to="/finance?tab=expense" className="no-underline">
-            <KpiCard
-              label="Expenses"
-              value={formatNu(expenseGlance.expense)}
-              delta={`${expenseGlance.count} bills`}
-            />
-          </Link>
-        </div>
+      <div className="flex flex-wrap items-center gap-3">
         <PaidUnpaidBar
-          className="mt-3"
           paid={incomeGlance.collected}
           unpaid={incomeGlance.dues}
         />
-      </GlassPanel>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <KpiCard label="Reports" value={16} delta="DRC standard" />
-        <KpiCard label="Selected" value={`#${meta.no}`} delta={meta.title} />
-        <KpiCard label="Live source" value="RAM" delta="FO + POS + Till" />
-        <KpiCard label="Format" value="A4 / 80mm" delta="Thermal ready" />
+        <span className="text-[11px] text-[var(--hos-ink-3)]">
+          Period {from} → {to} · DRC #{meta.no} {meta.title}
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_1fr]">
-        <GlassPanel className="max-h-[640px] overflow-auto p-2.5">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[280px_1fr]">
+        <GlassPanel className="min-h-0 overflow-auto p-2">
           {DRC_REPORTS.map((r) => (
             <motion.button
               key={r.id}
@@ -220,7 +167,7 @@ export function ReportsPage() {
           ))}
         </GlassPanel>
 
-        <GlassPanel className="p-4">
+        <GlassPanel className="min-h-0 overflow-auto p-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="m-0 text-lg font-bold text-[var(--hos-ink)]">{meta.title}</h2>
             <Badge tone="muted">DRC</Badge>
@@ -256,6 +203,7 @@ export function ReportsPage() {
       </>
       ) : null}
     </div>
-    </ModuleFrame>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

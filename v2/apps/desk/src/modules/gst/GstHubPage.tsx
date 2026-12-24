@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { RefreshCw, ShieldCheck } from "lucide-react";
-import { Button, GlassPanel, ModuleFrame } from "@hos-v2/ui";
+import { useNavigate } from "react-router-dom";
+import { ShieldCheck } from "lucide-react";
+import { Button, EmptyState, SheetFrame, SheetGrid, SheetMoreMenu, SheetRibbon } from "@hos-v2/ui";
 import {
   currentThimphuDay,
   currentThimphuYm,
@@ -37,12 +37,17 @@ export function GstHubPage() {
     try {
       const body = await fetchGstFiling(todayYm);
       if (!body.ok) {
-        setError(body.error);
+        setError(
+          body.error === "DATABASE_REQUIRED"
+            ? "GST filing needs the hotel database"
+            : body.error,
+        );
         return;
       }
       setArchive(body.monthsArchive || []);
       setGstRegistered(body.gstRegistered);
     } catch (e) {
+      console.error("[gst] hub load failed", e);
       setError(e instanceof Error ? e.message : "Network error");
     } finally {
       setLoading(false);
@@ -61,6 +66,9 @@ export function GstHubPage() {
         const body = await fetchGstFiling(ym);
         if (body.ok) setFiledDetail(body);
         else setError(body.error);
+      } catch (e) {
+        console.error("[gst] filed month load failed", e);
+        setError(e instanceof Error ? e.message : "Could not open filed month");
       } finally {
         setLoading(false);
       }
@@ -69,119 +77,127 @@ export function GstHubPage() {
     navigate(`/gst/filing?ym=${encodeURIComponent(ym)}`);
   }
 
+  const rows = months.map((m) => {
+    const row = byYm.get(m.ym);
+    const status = row?.status || "open";
+    const overdue = status !== "filed" && m.dueDay < today && m.ym < todayYm;
+    const badge = status === "filed" ? "Filed" : status === "reconciled" ? "Draft" : overdue ? "Overdue" : "Open";
+    return { m, row, badge };
+  });
+
   return (
-    <ModuleFrame
-      eyebrow="Compliance · DRC"
-      title="GST Hub"
-      description="FY month grid · Filed months open read-only · RRCO 5% Bhutan GST"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => void load()}>
-            <RefreshCw className={`mr-1 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
+    <SheetFrame>
+      <SheetRibbon
+        title="GST"
+        find={
+          <>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setFyStartYear((y) => y - 1)}>
+              ← FY
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setFyStartYear((y) => y + 1)}>
+              FY →
+            </Button>
+          </>
+        }
+        chips={
+          <span className="hos-sheet-chip">
+            <ShieldCheck className="mr-1 inline size-3.5" />
+            {gstRegistered ? "GST registered" : "GST off / NIL"} · FY {fyStartYear}–{String(fyStartYear + 1).slice(2)}
+          </span>
+        }
+        more={
+          <SheetMoreMenu
+            items={[
+              { id: "refresh", label: "Refresh", onSelect: () => void load() },
+              { id: "remit", label: "Remit", onSelect: () => navigate("/gst/remit") },
+              { id: "finance", label: "Finance", onSelect: () => navigate("/finance") },
+              { id: "bank", label: "Bank recon", onSelect: () => navigate("/bank-recon") },
+            ]}
+          />
+        }
+        primary={
           <Button type="button" size="sm" onClick={() => navigate("/gst/filing")}>
             Open filing
           </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={() => navigate("/gst/remit")}>
-            Remit
-          </Button>
-        </div>
-      }
-    >
-      <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-[var(--hos-ink-2)]">
-        <ShieldCheck className="h-4 w-4 text-emerald-500" />
-        <span>
-          {gstRegistered ? "GST registered" : "GST off / NIL"} · FY {fyStartYear}–
-          {String(fyStartYear + 1).slice(2)} (1 Jul – 30 Jun)
-        </span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setFyStartYear((y) => y - 1)}>
-          ← FY
-        </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setFyStartYear((y) => y + 1)}>
-          FY →
-        </Button>
-      </div>
+        }
+      />
+      <SheetGrid>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2">
 
-      {error ? (
-        <p className="mb-3 rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
-          {error}
-        </p>
-      ) : null}
+        {error ? (
+          <p className="rounded-lg border border-[var(--hos-ruby)] px-3 py-2 text-sm text-[var(--hos-ruby)]">{error}</p>
+        ) : null}
 
-      {filedDetail ? (
-        <GlassPanel className="mb-4 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-sm font-semibold text-emerald-300">Filed · {filedDetail.periodYm}</p>
-              <p className="text-xs text-[var(--hos-ink-3)]">
-                RRNO {filedDetail.rrno || "—"} · Net Nu {formatGstNu(filedDetail.netPayableNu)} ·
-                Output Nu {formatGstNu(filedDetail.outputGstNu)} · ITC Nu{" "}
-                {formatGstNu(filedDetail.inputGstNu)}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setFiledDetail(null)}>
-                Close
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() =>
-                  navigate(`/gst/filing?ym=${encodeURIComponent(filedDetail.periodYm)}`)
-                }
-              >
-                Open in wizard
-              </Button>
+        {filedDetail ? (
+          <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="m-0 text-sm font-semibold text-emerald-800">Filed · {filedDetail.periodYm}</p>
+                <p className="m-0 text-xs text-[var(--hos-ink-2)]">
+                  RRNO {filedDetail.rrno || "—"} · Output Nu {formatGstNu(filedDetail.outputGstNu)} · Input Nu{" "}
+                  {formatGstNu(filedDetail.inputGstNu)} · Net Nu {formatGstNu(filedDetail.netPayableNu)}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setFiledDetail(null)}>
+                  Close
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => navigate(`/gst/filing?ym=${encodeURIComponent(filedDetail.periodYm)}`)}
+                >
+                  Open in wizard
+                </Button>
+              </div>
             </div>
           </div>
-        </GlassPanel>
-      ) : null}
+        ) : null}
 
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {months.map((m) => {
-          const row = byYm.get(m.ym);
-          const status = row?.status || "open";
-          const overdue = !row || status !== "filed" ? m.dueDay < today && m.ym < todayYm : false;
-          const badge =
-            status === "filed"
-              ? "Locked"
-              : status === "reconciled"
-                ? "Draft"
-                : overdue
-                  ? "Overdue"
-                  : "Open";
-          return (
-            <button
-              key={m.ym}
-              type="button"
-              data-testid={`gst-month-${m.ym}`}
-              className="rounded-xl border border-white/12 bg-[var(--hos-surface-opaque,#0f1419)] p-3 text-left transition hover:border-amber-400/40"
-              onClick={() => void openMonth(m.ym)}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-[var(--hos-ink)]">{m.label}</span>
-                <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                  {badge}
-                </span>
-              </div>
-              <p className="mt-1 font-mono text-[11px] text-[var(--hos-ink-3)]">{m.ym}</p>
-              <p className="mt-2 text-xs text-[var(--hos-ink-2)]">
-                {row
-                  ? `Net Nu ${formatGstNu(row.netPayableNu)}${row.rrno ? ` · ${row.rrno}` : ""}`
-                  : `Due ${m.dueDay}`}
-              </p>
-            </button>
-          );
-        })}
-      </div>
-
-      <p className="mt-4 text-xs text-[var(--hos-ink-3)]">
-        Output GST from folio lines · Input GST from purchases ·{" "}
-        <Link className="text-amber-300 underline" to="/bank-recon">
-          Bank recon upload
-        </Link>
-      </p>
-    </ModuleFrame>
+        <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+          {loading && archive.length === 0 ? (
+            <p className="p-4 text-xs text-[var(--hos-ink-3)]">Loading GST months…</p>
+          ) : rows.length === 0 ? (
+            <EmptyState title="No GST months" description="The financial year register could not be built." />
+          ) : (
+            <table className="w-full min-w-[760px] text-left text-xs">
+              <thead className="sticky top-0 bg-[var(--hos-cell)] text-[10px] uppercase text-[var(--hos-ink-3)]">
+                <tr className="border-b border-[var(--hos-line)]">
+                  <th className="px-3 py-2">Month</th>
+                  <th className="px-3 py-2">Due</th>
+                  <th className="px-3 py-2 text-right">Output</th>
+                  <th className="px-3 py-2 text-right">Input</th>
+                  <th className="px-3 py-2 text-right">Net</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">RRNO</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ m, row, badge }) => (
+                  <tr
+                    key={m.ym}
+                    data-testid={`gst-month-${m.ym}`}
+                    className="cursor-pointer border-b border-[var(--hos-line)] hover:bg-[rgba(15,23,42,0.03)]"
+                    onClick={() => void openMonth(m.ym)}
+                  >
+                    <td className="px-3 py-2 font-semibold text-[var(--hos-ink)]">{m.label}</td>
+                    <td className="px-3 py-2 font-mono text-[var(--hos-ink-2)]">{m.dueDay}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">{formatGstNu(row?.outputGstNu ?? 0)}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">{formatGstNu(row?.inputGstNu ?? 0)}</td>
+                    <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums">{formatGstNu(row?.netPayableNu ?? 0)}</td>
+                    <td className="px-3 py-2">{badge}</td>
+                    <td className="px-3 py-2 font-mono text-[var(--hos-ink-3)]">{row?.rrno || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <p className="m-0 shrink-0 text-[11px] text-[var(--hos-ink-3)]">
+          Output GST from folio lines · Input GST from posted purchase bills
+        </p>
+        </div>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

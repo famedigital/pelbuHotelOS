@@ -161,6 +161,19 @@ export {
 } from "./components/StaySheet.js";
 export { ModuleFrame } from "./components/ModuleFrame.js";
 export {
+  SheetFrame,
+  SheetRibbon,
+  SheetMoreMenu,
+  SheetGrid,
+  SheetContextMenu,
+  useSheetContextMenu,
+  copySheetText,
+  compactStayDates,
+  type SheetTabItem,
+  type SheetMenuItem,
+} from "./components/Sheet.js";
+export { DeskSidebar, type DeskSidebarProps } from "./components/DeskSidebar.js";
+export {
   StatusLegend,
   AttentionChip,
   type StatusLegendItem,

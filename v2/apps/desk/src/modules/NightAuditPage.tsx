@@ -6,15 +6,15 @@ import {
   Badge,
   Button,
   GlassPanel,
-  KpiCard,
-  ModuleFrame,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
 } from "@hos-v2/ui";
 import {
   CheckCircle2,
   Circle,
   Lock,
-  MoonStar,
   Sparkles,
 } from "lucide-react";
 import {
@@ -26,7 +26,7 @@ import {
   exportBst3Csv,
   exportPoliceManifestCsv,
 } from "../lib/compliance-export";
-import { verifyDeskManagerPin } from "../lib/desk-pin";
+import { verifyDeskManagerPinRemote } from "../lib/desk-pin";
 import { readDeskStaff } from "../lib/desk-session";
 import { useFrontOfficeStore } from "../lib/front-office-store";
 import { useFiscalStore } from "../lib/fiscal-store";
@@ -46,6 +46,7 @@ export function NightAuditPage() {
   const [pending, start] = useTransition();
   const [pin, setPin] = useState("");
   const [phase, setPhase] = useState<number | null>(null);
+  const [pinChecking, setPinChecking] = useState(false);
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const runNightAuditRemote = useFrontOfficeStore((s) => s.runNightAuditRemote);
   const buildChecklist = useFiscalStore((s) => s.buildChecklist);
@@ -71,9 +72,9 @@ export function NightAuditPage() {
   }, [businessDate]);
 
   const run = () => {
-    const pinGate = verifyDeskManagerPin(pin);
-    if (!pinGate.ok) {
-      toast.error("GM PIN required", { description: pinGate.error });
+    if (pinChecking || pending) return;
+    if (!/^\d{4,8}$/.test(pin.trim())) {
+      toast.error("GM PIN required", { description: "Enter a 4–8 digit manager PIN" });
       return;
     }
     if (!canCloseDay) {
@@ -93,149 +94,134 @@ export function NightAuditPage() {
       toast.error(explained.title, { description: explained.description });
       return;
     }
-    start(() => {
-      setPhase(0);
-      const steps = PIPELINE.length;
-      let i = 0;
-      const tick = async () => {
-        i += 1;
-        setPhase(i);
-        if (i < steps) {
+    setPinChecking(true);
+    void verifyDeskManagerPinRemote(pin)
+      .then((pinGate) => {
+        if (!pinGate.ok) {
+          setPinChecking(false);
+          toast.error("GM PIN required", { description: pinGate.error });
+          return;
+        }
+        start(() => {
+          setPinChecking(false);
+          setPhase(0);
+          const steps = PIPELINE.length;
+          let i = 0;
+          const tick = async () => {
+            i += 1;
+            setPhase(i);
+            if (i < steps) {
+              window.setTimeout(() => {
+                void tick();
+              }, reduce ? 0 : 180);
+              return;
+            }
+            const remote = await runNightAuditRemote();
+            if (!remote.ok) {
+              setPhase(null);
+              const explained = explainNightAuditFailure({
+                error: remote.error,
+                deskRole,
+                hardBlockers,
+              });
+              toast.error(explained.title, { description: explained.description });
+              return;
+            }
+            const local = runAutonomousNightAudit();
+            if (!local.ok) {
+              toast.message(`API closed → ${remote.nextDate}`, {
+                description: `Local fiscal pack: ${local.error}`,
+              });
+            } else {
+              toast.success(`Night closed → ${remote.nextDate}`, {
+                description: `API posted ${remote.postedNights} · no-shows ${remote.noShows} · tip ${local.tipPoolPoints} pts · ${pinGate.name}`,
+              });
+            }
+            playSfx("audit");
+            setPin("");
+            window.setTimeout(() => setPhase(null), 600);
+          };
           window.setTimeout(() => {
             void tick();
-          }, reduce ? 0 : 180);
-          return;
-        }
-        const remote = await runNightAuditRemote();
-        if (!remote.ok) {
-          setPhase(null);
-          const explained = explainNightAuditFailure({
-            error: remote.error,
-            deskRole,
-            hardBlockers,
-          });
-          toast.error(explained.title, { description: explained.description });
-          return;
-        }
-        const local = runAutonomousNightAudit();
-        if (!local.ok) {
-          toast.message(`API closed → ${remote.nextDate}`, {
-            description: `Local fiscal pack: ${local.error}`,
-          });
-        } else {
-          toast.success(`Night closed → ${remote.nextDate}`, {
-            description: `API posted ${remote.postedNights} · no-shows ${remote.noShows} · tip ${local.tipPoolPoints} pts · ${pinGate.name}`,
-          });
-        }
-        playSfx("audit");
-        setPin("");
-        window.setTimeout(() => setPhase(null), 600);
-      };
-      window.setTimeout(() => {
-        void tick();
-      }, reduce ? 0 : 120);
-    });
+          }, reduce ? 0 : 120);
+        });
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error("[night-audit] manager PIN check failed", { err: msg });
+        setPinChecking(false);
+        toast.error("GM PIN required", {
+          description: "Unable to verify manager PIN — check network connection",
+        });
+      });
   };
 
   return (
-    <ModuleFrame
-      title="Night Audit Cockpit"
-      description="Autonomous 1-click rollover · pre-flight gates · fiscal seal · Bhutan DRC pack"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusLegend
-            dense
-            className="hidden md:flex"
+    <SheetFrame>
+      <SheetRibbon
+        title="Night audit"
+        chips={
+          <>
+            <span className="hos-sheet-chip">Date {businessDate}</span>
+            <span className="hos-sheet-chip">Hard gates {hardBlockers.length}</span>
+            <span className="hos-sheet-chip">Last close {lastAuditDate ?? "—"}</span>
+            <span className="hos-sheet-chip">Next {nextDate.slice(5)}</span>
+            <span className="hos-sheet-chip">
+              {readiness.score}% · {readiness.label}
+            </span>
+          </>
+        }
+        more={
+          <SheetMoreMenu
             items={[
-              { id: "ok", label: "Clear", swatch: "var(--hos-emerald)" },
-              { id: "warn", label: "Soft gate", swatch: "var(--hos-brass)" },
-              { id: "block", label: "Hard gate", swatch: "var(--hos-ruby)" },
-            ]}
-          />
-          <Badge
-            tone={readiness.blockers === 0 ? "success" : "danger"}
-            className="border border-[var(--hos-line)]"
-          >
-            {readiness.score}% · {readiness.label}
-          </Badge>
-          <Badge tone="default" className="border border-[var(--hos-primary)]">
-            Autonomous
-          </Badge>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <KpiCard tile={1} label="Business date" value={businessDate} delta="Open" />
-          <KpiCard
-            tile={hardBlockers.length ? 4 : 2}
-            label="Hard gates"
-            value={hardBlockers.length}
-            delta={hardBlockers.length ? "Must clear" : "Ready"}
-          />
-          <KpiCard tile={3} label="Last close" value={lastAuditDate ?? "—"} delta="Sealed" />
-          <KpiCard tile={2} label="Rollover to" value={nextDate.slice(5)} delta="Next day" />
-        </div>
-
-        <GlassPanel className="relative overflow-hidden p-4">
-          <div className="relative flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex items-center gap-3">
-                <span className="levena-logo-badge">
-                  <MoonStar className="size-4" strokeWidth={2.2} />
-                </span>
-                <div>
-                  <strong className="block text-[15px] font-semibold tracking-tight text-[var(--hos-ink)]">
-                    One-click autonomous close
-                  </strong>
-                  <p className="m-0 text-[12px] font-medium text-[var(--hos-ink-3)]">
-                    Soft arrivals become no-shows automatically · hard POS, HK, and balance gates checked
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
+              {
+                id: "police",
+                label: "Police CSV",
+                onSelect: () => {
                   const r = exportPoliceManifestCsv();
                   toast.success("Police manifest", {
                     description: `${r.rows} rows · ${r.filename}`,
                   });
-                }}
-              >
-                Police CSV
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
+                },
+              },
+              {
+                id: "gst",
+                label: "GST return CSV",
+                onSelect: () => {
                   const r = exportBst3Csv();
                   toast.success("GST return draft", { description: r.filename });
-                }}
-              >
-                GST return CSV
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => navigate(`/reports?report=manager_flash`)}
-              >
-                Night audit pack
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => navigate("/desk")}
-              >
-                Back to Desk
-              </Button>
-            </div>
-          </div>
-        </GlassPanel>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                },
+              },
+              {
+                id: "pack",
+                label: "Night audit pack",
+                onSelect: () => navigate(`/reports?report=manager_flash`),
+              },
+              { id: "desk", label: "Back to Desk", onSelect: () => navigate("/desk") },
+            ]}
+          />
+        }
+        primary={
+          <Button
+            size="sm"
+            disabled={!canCloseDay || hardBlockers.length > 0 || pending || pinChecking}
+            onClick={run}
+          >
+            {!canCloseDay
+              ? "Manager login required"
+              : hardBlockers.length > 0
+                ? `Clear ${hardBlockers.length} hard gate(s)`
+                : pinChecking
+                  ? "Checking PIN…"
+                  : pending
+                    ? "Sealing night…"
+                    : "Run night audit"}
+          </Button>
+        }
+      />
+      <SheetGrid>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-2">
           <GlassPanel className="p-4">
             <strong className="text-[15px] font-semibold text-[var(--hos-ink)]">
               Pre-flight gates
@@ -358,7 +344,7 @@ export function NightAuditPage() {
                 variant="primary"
                 className="w-full !min-h-11"
                 data-testid="night-audit-run"
-                disabled={!canCloseDay || hardBlockers.length > 0 || pending}
+                disabled={!canCloseDay || hardBlockers.length > 0 || pending || pinChecking}
                 onClick={run}
               >
                 <Sparkles className="size-4" strokeWidth={2} />
@@ -366,9 +352,11 @@ export function NightAuditPage() {
                   ? "Manager login required to close"
                   : hardBlockers.length > 0
                     ? `Clear ${hardBlockers.length} hard gate(s)`
-                    : pending
-                      ? "Sealing night…"
-                      : "Run autonomous night audit"}
+                    : pinChecking
+                      ? "Checking PIN…"
+                      : pending
+                        ? "Sealing night…"
+                        : "Run autonomous night audit"}
               </Button>
             </motion.div>
 
@@ -387,7 +375,8 @@ export function NightAuditPage() {
             ) : null}
           </GlassPanel>
         </div>
-      </div>
-    </ModuleFrame>
+        </div>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

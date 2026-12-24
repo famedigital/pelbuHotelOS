@@ -13,6 +13,7 @@ import {
   assertProperty,
   idempotencyKeySchema,
 } from "../platform/command.js";
+import { store } from "../platform/memory-store.js";
 import { registerCommand } from "./registry.js";
 
 function dbRequiredError() {
@@ -363,11 +364,37 @@ registerCommand("hr.directory.list", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("hr", "view")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
-  if (!requireDb().ok) return dbRequiredError();
+  if (!requireDb().ok) {
+    const staff = store.staff
+      .filter((s) => s.propertyId === input.propertyId)
+      .map((s) => ({
+        id: s.id,
+        property_id: s.propertyId,
+        display_name: s.displayName,
+        role: s.role,
+        desk_role: s.role,
+        active: s.active,
+        employee_code: null,
+        department: null,
+        designation: null,
+        phone: null,
+        email: null,
+        join_date: null,
+        employment_status: s.active ? "active" : "inactive",
+        pf_pct: null,
+        health_contrib_pct: null,
+        restrict_to_shift: false,
+        pin_set: s.pinSet,
+        pin_reset_required: !s.pinSet,
+        can_login: true,
+      }));
+    return { ok: true, data: { staff } };
+  }
   const rows = await queryParams(
-    `SELECT s.id, s.property_id, s.display_name, s.role, s.active, s.employee_code,
+    `SELECT s.id, s.property_id, s.display_name, s.role, s.desk_role, s.active, s.employee_code,
             s.department, s.designation, s.phone, s.email, s.join_date, s.employment_status,
-            s.pf_pct, s.health_contrib_pct, s.restrict_to_shift
+            s.pf_pct, s.health_contrib_pct, s.restrict_to_shift,
+            (s.pin_hash IS NOT NULL) AS pin_set, s.pin_reset_required, s.can_login
      FROM v2.staff s
      WHERE s.property_id = $1::uuid
      ORDER BY s.display_name ASC`,

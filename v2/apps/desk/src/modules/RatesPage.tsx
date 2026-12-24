@@ -4,23 +4,14 @@ import {
   Badge,
   Button,
   GlassPanel,
-  KpiCard,
-  ModuleFrame,
   MorphTabs,
-  Odometer,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
   useIsPhone,
 } from "@hos-v2/ui";
-import {
-  Plus,
-  Printer,
-  Radio,
-  Search,
-  Share2,
-  ImageIcon,
-  SlidersHorizontal,
-  Users,
-} from "lucide-react";
+import { Plus, SlidersHorizontal, Users } from "lucide-react";
 import { RatesMobileView } from "./mobile/RatesMobileView";
 import { apiGet, newIdempotencyKey, runCommand, sessionPropertyId } from "../lib/api";
 import {
@@ -361,20 +352,82 @@ export function RatesPage() {
           .join(" · ");
 
   return (
-    <ModuleFrame
-      title="Rates"
-      description="Card matrix · occupancy bands · share / print · ARI"
-      actions={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusLegend
-            dense
-            className="hidden lg:flex"
+    <SheetFrame>
+      <SheetRibbon
+        title="Rates"
+        tabs={[
+          { id: "peak", label: "Peak" },
+          { id: "lean", label: "Lean" },
+        ]}
+        tab={season}
+        onTab={(id) => setSeason(id as typeof season)}
+        find={
+          <input
+            type="search"
+            value={cardQuery}
+            onChange={(e) => setCardQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setCardQuery("");
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder="Filter cards"
+            aria-label="Filter rate cards"
+            className="min-w-[160px] flex-1"
+          />
+        }
+        chips={
+          <>
+            <span className="hos-sheet-chip">Meal {mealPlan}</span>
+            <span className="hos-sheet-chip">Avg {formatNu(Math.round(avgNet))}</span>
+            <span className="hos-sheet-chip">Sample {formatNu(sample.total)}</span>
+            <span className="hos-sheet-chip">API {snapPlans}</span>
+          </>
+        }
+        more={
+          <SheetMoreMenu
             items={[
-              { id: "rack", label: "Rack", swatch: "var(--hos-primary)" },
-              { id: "mou", label: "MoU", swatch: "var(--hos-brass)" },
-              { id: "promo", label: "Promo", swatch: "var(--hos-emerald)" },
+              { id: "print", label: "Print", onSelect: () => setPrintOpen(true) },
+              {
+                id: "photos",
+                label: roomPhotoCount > 0 ? `Room photos · ${roomPhotoCount}` : "Add room photos",
+                onSelect: () => navigate("/settings?tab=rooms"),
+              },
+              {
+                id: "share",
+                label: "Share",
+                onSelect: () => {
+                  setShareAudience("public_b2b");
+                  setShareAgentId(undefined);
+                  setShareOpen(true);
+                },
+              },
+              ...(selected?.kind === "mou" || assignedAgents[0]
+                ? [
+                    {
+                      id: "mou",
+                      label: "MoU share",
+                      onSelect: () => {
+                        setShareAudience("mou");
+                        setShareAgentId(assignedAgents[0]?.id);
+                        setShareOpen(true);
+                      },
+                    },
+                  ]
+                : []),
+              {
+                id: "ari",
+                label: ariStatus === "publishing" ? "Publishing ARI…" : "Publish ARI",
+                onSelect: () => {
+                  void publishAri();
+                },
+                disabled: ariStatus === "publishing",
+              },
             ]}
           />
+        }
+        primary={
           <Button
             size="sm"
             className="hos-btn-ink !rounded-xl"
@@ -383,69 +436,10 @@ export function RatesPage() {
             <Plus className="size-3.5" strokeWidth={2.25} />
             {showNew ? "Cancel" : "New card"}
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="!rounded-xl"
-            onClick={() => setPrintOpen(true)}
-          >
-            <Printer className="size-3.5" strokeWidth={2} />
-            Print
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="!rounded-xl"
-            title="Photos printed on rate cards come from Settings → Rooms & Photos"
-            onClick={() => navigate("/settings?tab=rooms")}
-          >
-            <ImageIcon className="size-3.5" strokeWidth={2} />
-            {roomPhotoCount > 0 ? `Room photos · ${roomPhotoCount}` : "Add room photos"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="!rounded-xl"
-            onClick={() => {
-              setShareAudience("public_b2b");
-              setShareAgentId(undefined);
-              setShareOpen(true);
-            }}
-          >
-            <Share2 className="size-3.5" strokeWidth={2} />
-            Share
-          </Button>
-          {selected?.kind === "mou" || assignedAgents[0] ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="!rounded-xl"
-              onClick={() => {
-                setShareAudience("mou");
-                setShareAgentId(assignedAgents[0]?.id);
-                setShareOpen(true);
-              }}
-            >
-              MoU
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            className="!rounded-xl"
-            disabled={ariStatus === "publishing"}
-            onClick={() => {
-              void publishAri();
-            }}
-          >
-            <Radio className="size-3.5" strokeWidth={2} />
-            {ariStatus === "publishing" ? "…" : "ARI"}
-          </Button>
-          <Badge tone={snapPlans > 0 ? "success" : "muted"}>API {snapPlans}</Badge>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-3">
+        }
+      />
+      <SheetGrid>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2">
       {cardsError ? (
         <GlassPanel className="p-3 text-[12px] text-[var(--hos-ruby,#EF4444)]">
           Rate cards could not load: {cardsError}
@@ -572,57 +566,14 @@ export function RatesPage() {
         </GlassPanel>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <KpiCard label="Season" value={season === "peak" ? "Peak" : "Lean"} delta="Yield" />
-        <KpiCard label="Meal" value={mealPlan} delta="Filter" />
-        <div className="hos-mobile-kpi-cell !min-h-[4.5rem] justify-center p-3">
-          <span className="text-[9px] font-black uppercase tracking-[0.1em] text-[var(--hos-ink-3)]">
-            Avg base
-          </span>
-          <Odometer
-            value={Math.round(avgNet)}
-            prefix="Nu. "
-            className="mt-0.5 font-mono text-[1.15rem] font-black tabular-nums text-[var(--hos-ink)]"
-          />
-          <p className="m-0 mt-0.5 text-[10px] text-[var(--hos-ink-3)]">
-            {selected?.code ?? "—"}
-          </p>
-        </div>
-        <div className="hos-mobile-kpi-cell !min-h-[4.5rem] justify-center p-3" data-glow="gold">
-          <span className="text-[9px] font-black uppercase tracking-[0.1em] text-[var(--hos-ink-3)]">
-            Sample sell
-          </span>
-          <Odometer
-            value={sample.total}
-            prefix="Nu. "
-            className="mt-0.5 font-mono text-[1.15rem] font-black tabular-nums text-[var(--hos-ink)]"
-          />
-          <p className="m-0 mt-0.5 text-[10px] text-[var(--hos-ink-3)]">
-            SC {scOn ? "on" : "off"} · GST {gstOn ? "on" : "off"}
-          </p>
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-col gap-3 lg:flex-row">
-        <GlassPanel className="flex w-full shrink-0 flex-col gap-2 p-2.5 lg:w-60">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 lg:flex-row">
+        <GlassPanel className="flex min-h-0 w-full shrink-0 flex-col gap-2 p-2 lg:w-56">
           <div className="flex items-center justify-between px-1">
             <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
               Cards · {activeCards.length}
             </span>
           </div>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--hos-ink-3)]"
-              strokeWidth={2}
-            />
-            <input
-              value={cardQuery}
-              onChange={(e) => setCardQuery(e.target.value)}
-              placeholder="Filter cards…"
-              className="hos-input w-full !rounded-xl !py-2 !pl-8 !pr-2 !text-[12px]"
-            />
-          </div>
-          <div className="hos-scrollbar-slim flex max-h-[min(52vh,28rem)] gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
+          <div className="hos-scrollbar-slim flex min-h-0 flex-1 gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
           {filteredCards.length === 0 ? (
             <p className="m-0 px-2 py-3 text-[11px] text-[var(--hos-ink-3)]">No cards match</p>
           ) : null}
@@ -663,15 +614,6 @@ export function RatesPage() {
 
         <div className="min-w-0 flex-1 space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <MorphTabs
-              glowId="ratesSeasonGlow"
-              value={season}
-              onChange={setSeason}
-              items={[
-                { id: "peak", label: "Peak" },
-                { id: "lean", label: "Lean" },
-              ]}
-            />
             <MorphTabs
               glowId="ratesMealGlow"
               value={mealPlan}
@@ -1020,6 +962,7 @@ export function RatesPage() {
         pack={printPack}
         title={`Print / Save PDF · ${selected?.code ?? "sheet"} · ${season} · ${mealPlan}`}
       />
-    </ModuleFrame>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

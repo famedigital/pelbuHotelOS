@@ -73,10 +73,12 @@ BEGIN
       RAISE EXCEPTION 'property % has no business date', NEW.property_id;
     END IF;
   END IF;
-  IF TG_TABLE_NAME = 'folio_lines' AND NEW.service_date IS NULL THEN
-    NEW.service_date := COALESCE(
-      v2.try_iso_date(substring(NEW.description from '\d{4}-\d{2}-\d{2}')),
-      NEW.business_date);
+  IF TG_TABLE_NAME = 'folio_lines' THEN
+    IF NEW.service_date IS NULL THEN
+      NEW.service_date := COALESCE(
+        v2.try_iso_date(substring(NEW.description from '\d{4}-\d{2}-\d{2}')),
+        NEW.business_date);
+    END IF;
   END IF;
   RETURN NEW;
 END;

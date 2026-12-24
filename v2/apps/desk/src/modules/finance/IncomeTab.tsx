@@ -6,7 +6,7 @@ import { Badge, Button, EmptyState } from "@hos-v2/ui";
 import type { IncomeMode, IncomeRow } from "@hos-v2/domain";
 import { fetchIncome } from "../../lib/finance-books-api";
 import { PaidUnpaidBar } from "../PaidUnpaidBar";
-import { Kpi, LoadError, SkeletonRows, TableShell, TD, TH, csv, nu, useServerData } from "./finance-ui";
+import { LoadError, SkeletonRows, TableShell, TD, TH, csv, nu, useServerData } from "./finance-ui";
 
 const STATUS_TONE: Record<IncomeRow["status"], "success" | "vip" | "danger" | "muted" | "default"> = {
   paid: "success",
@@ -105,18 +105,12 @@ export function IncomeTab({ from, to }: { from: string; to: string }) {
       {income.error ? <LoadError message={income.error} onRetry={income.reload} /> : null}
 
       {summary ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          <Kpi label="Lines" value={String(summary.count)} />
-          <Kpi label="Net" value={nu(summary.net)} />
-          <Kpi label="Service charge" value={nu(summary.sc)} />
-          <Kpi label="GST 5%" value={nu(summary.gst)} />
-          <Kpi label="Total" value={nu(summary.total)} tone="good" />
-          {mode === "tax_invoice" ? (
-            <Kpi label="Open" value={nu(summary.open)} tone={summary.open > 0 ? "bad" : undefined} />
-          ) : (
-            <Kpi label="Not invoiced" value={nu(notInvoicedTotal)} tone={notInvoicedTotal > 0 ? "warn" : undefined} />
-          )}
-        </div>
+        <p className="m-0 text-[12px] font-semibold tabular-nums text-[var(--hos-ink-2)]">
+          {summary.count} lines · Net {nu(summary.net)} · SC {nu(summary.sc)} · GST {nu(summary.gst)} · Total {nu(summary.total)}
+          {mode === "tax_invoice"
+            ? ` · Open ${nu(summary.open)}`
+            : ` · Not invoiced ${nu(notInvoicedTotal)}`}
+        </p>
       ) : null}
 
       {mode === "tax_invoice" && summary ? <PaidUnpaidBar paid={summary.paid} unpaid={summary.open} /> : null}

@@ -478,7 +478,7 @@ registerCommand("stayview.holdRoom", async (raw, ctx) => {
     );
     if (clash) return { ok: false, error: `Room ${room.number} was just taken`, code: "CONFLICT" };
     const other = liveHolds(input.propertyId, input.roomId, stayDate).find(
-      (h) => h.staffId !== ctx.actor.staffId,
+      (h) => h.holdToken !== input.holdToken,
     );
     if (other) return { ok: false, error: `Room ${room.number} was just taken`, code: "HELD" };
   }
@@ -561,6 +561,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
         .string()
         .regex(/^\d{4}-\d{2}-\d{2}$/)
         .optional(),
+      holdToken: z.string().uuid().optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -629,7 +630,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       };
     }
     const held = liveHolds(input.propertyId, input.roomId, stayDate).find(
-      (h) => h.staffId !== ctx.actor.staffId,
+      (h) => h.holdToken !== (input.holdToken ?? ""),
     );
     if (held) {
       return {
@@ -650,6 +651,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       stayDates: dates,
       assignmentIds,
       staffId: ctx.actor.staffId,
+      holdToken: input.holdToken ?? null,
       ...(fromDate ? { fromDate } : {}),
     });
     if (!persisted.ok) {

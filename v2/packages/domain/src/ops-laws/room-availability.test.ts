@@ -4,6 +4,8 @@ import { roomAvailableForNights } from "./room-availability.js";
 
 const nights = ["2026-12-24", "2026-12-25"];
 const nowMs = Date.parse("2026-12-24T04:00:00.000Z");
+const ownToken = "11111111-1111-4111-8111-111111111111";
+const otherToken = "22222222-2222-4222-8222-222222222222";
 
 function base() {
   return {
@@ -12,8 +14,15 @@ function base() {
     nights,
     blocks: [] as { roomId: string; fromDate: string; toDate: string; releasedAt?: string | null }[],
     assignments: [] as { roomId: string; stayDate: string; active: boolean; bookingLineId?: string }[],
-    holds: [] as { roomId: string; stayDate: string; staffId: string; expiresAt: string; releasedAt?: string | null }[],
-    holderStaffId: "staff-a",
+    holds: [] as {
+      roomId: string;
+      stayDate: string;
+      staffId: string;
+      holdToken: string;
+      expiresAt: string;
+      releasedAt?: string | null;
+    }[],
+    holderHoldTokens: [ownToken],
     nowMs,
   };
 }
@@ -35,13 +44,14 @@ describe("roomAvailableForNights", () => {
     assert.equal(roomAvailableForNights(input), true);
   });
 
-  it("hides a room held by another staff member until the hold expires", () => {
+  it("hides a room held by another desk until the hold expires", () => {
     const input = base();
     input.holds = [
       {
         roomId: "r204",
         stayDate: "2026-12-24",
         staffId: "staff-b",
+        holdToken: otherToken,
         expiresAt: "2026-12-24T04:03:00.000Z",
       },
     ];
@@ -50,13 +60,29 @@ describe("roomAvailableForNights", () => {
     assert.equal(roomAvailableForNights(input), true);
   });
 
-  it("lets the holder still see their own hold", () => {
+  it("hides a room held by the same staff on another desk session", () => {
+    const input = base();
+    input.holderHoldTokens = [];
+    input.holds = [
+      {
+        roomId: "r204",
+        stayDate: "2026-12-24",
+        staffId: "staff-a",
+        holdToken: otherToken,
+        expiresAt: "2026-12-24T04:03:00.000Z",
+      },
+    ];
+    assert.equal(roomAvailableForNights(input), false);
+  });
+
+  it("lets the holding desk still see its own hold", () => {
     const input = base();
     input.holds = [
       {
         roomId: "r204",
         stayDate: "2026-12-24",
         staffId: "staff-a",
+        holdToken: ownToken,
         expiresAt: "2026-12-24T04:03:00.000Z",
       },
     ];

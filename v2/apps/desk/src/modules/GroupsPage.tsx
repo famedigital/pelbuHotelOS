@@ -10,9 +10,10 @@ import {
   Button,
   GlassElevated,
   GlassPanel,
-  KpiCard,
-  ModuleFrame,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
   MorphTabsRoot,
   TabsContent,
   TabsList,
@@ -522,103 +523,81 @@ export function GroupsPage() {
   };
 
   return (
-    <ModuleFrame
-      title="Tour Groups & Delegations"
-      description="Live rooming from StayHub · guide logistics · party check-in · master folios"
-      actions={
-        <>
-          <StatusLegend
-            dense
-            className="hidden lg:flex"
+    <SheetFrame>
+      <SheetRibbon
+        title="Groups"
+        tabs={[
+          { id: "all", label: "All" },
+          { id: "in_house", label: "In-house" },
+          { id: "confirmed", label: "Confirmed" },
+          { id: "quote", label: "Quote" },
+          { id: "departed", label: "Departed" },
+        ]}
+        tab={statusFilter}
+        onTab={(id) => setStatusFilter(id as typeof statusFilter)}
+        find={
+          <input
+            type="search"
+            placeholder="Search group, agency, guide"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearchQuery("");
+                e.currentTarget.blur();
+              }
+            }}
+            aria-label="Search groups"
+            className="min-w-[180px] flex-1"
+          />
+        }
+        chips={
+          <>
+            <span className="hos-sheet-chip">Active {totalActiveGroups}</span>
+            <span className="hos-sheet-chip">Pax {totalGroupPax}</span>
+            <span className="hos-sheet-chip">Rooms {totalRoomsSold}</span>
+            <span className="hos-sheet-chip">Agency due {formatNu(totalReceivables)}</span>
+          </>
+        }
+        more={
+          <SheetMoreMenu
             items={[
-              { id: "active", label: "Active", swatch: "var(--hos-emerald)" },
-              { id: "arriving", label: "Arriving", swatch: "var(--hos-primary)" },
-              { id: "due", label: "Agency due", swatch: "var(--hos-brass)" },
+              {
+                id: "departures",
+                label: "Tomorrow's departures",
+                onSelect: () => {
+                  const date = addDays(businessDate, 1);
+                  const pack = departurePackFromStays(date, stays, groupMeta);
+                  if (!openDeparturePackPrint(pack, hotelName)) {
+                    toast.error("Allow pop-ups to print the departures pack");
+                    return;
+                  }
+                  toast.success(`Departures ${date}`, {
+                    description: `${pack.sheets.length} sheet${pack.sheets.length === 1 ? "" : "s"} · ${pack.totals.rooms} rooms · ${pack.totals.pax} pax`,
+                  });
+                },
+              },
+              {
+                id: "manifest",
+                label: "Print Tourist Manifest",
+                onSelect: () =>
+                  toast.info("DRC tourist manifest", {
+                    description: "Export uses in-house group passports from FO stays.",
+                  }),
+              },
             ]}
           />
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              const date = addDays(businessDate, 1);
-              const pack = departurePackFromStays(date, stays, groupMeta);
-              if (!openDeparturePackPrint(pack, hotelName)) {
-                toast.error("Allow pop-ups to print the departures pack");
-                return;
-              }
-              toast.success(`Departures ${date}`, {
-                description: `${pack.sheets.length} sheet${pack.sheets.length === 1 ? "" : "s"} · ${pack.totals.rooms} rooms · ${pack.totals.pax} pax`,
-              });
-            }}
-            className="text-xs"
-          >
-            Tomorrow&apos;s departures
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              toast.info("DRC tourist manifest", {
-                description: "Export uses in-house group passports from FO stays.",
-              })
-            }
-            className="text-xs"
-          >
-            Print Tourist Manifest
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => setIsNewGroupOpen(true)}
-            className="text-xs font-medium"
-          >
+        }
+        primary={
+          <Button size="sm" onClick={() => setIsNewGroupOpen(true)}>
             + New Tour Group
           </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-          <KpiCard label="Active Groups" value={totalActiveGroups} delta="In-house & confirmed" />
-          <KpiCard label="Group Pax" value={totalGroupPax} delta="Approx. 2 / room" />
-          <KpiCard label="Group Rooms" value={totalRoomsSold} delta="Live FO stays" />
-          <KpiCard
-            label="Agency due"
-            value={formatNu(totalReceivables)}
-            delta="Master balances"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[320px_1fr]">
-          <GlassPanel className="flex flex-col gap-2.5 p-3">
-            <input
-              type="search"
-              placeholder="Search group, agency, guide…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="hos-input !min-h-10 !rounded-xl !text-[13px]"
-            />
-            <div className="flex gap-1 overflow-x-auto pb-0.5">
-              {(["all", "in_house", "confirmed", "quote", "departed"] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`shrink-0 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                    statusFilter === st
-                      ? "bg-[var(--hos-primary)] text-white"
-                      : "border border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-2)]"
-                  }`}
-                >
-                  {st === "all"
-                    ? "All"
-                    : st === "in_house"
-                      ? "In-house"
-                      : st.charAt(0).toUpperCase() + st.slice(1)}
-                </button>
-              ))}
-            </div>
-
-            <div className="hos-scrollbar-slim flex max-h-[min(60vh,520px)] flex-col gap-1.5 overflow-y-auto pr-0.5">
+        }
+      />
+      <SheetGrid>
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden p-2 lg:grid-cols-[280px_1fr]">
+          <GlassPanel className="flex min-h-0 flex-col gap-2.5 overflow-hidden p-2">
+            <div className="hos-scrollbar-slim flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
               {filteredGroups.length === 0 ? (
                 <p className="py-6 text-center text-[12px] text-[var(--hos-ink-3)]">
                   No groups match.
@@ -676,7 +655,7 @@ export function GroupsPage() {
           </GlassPanel>
 
           {selectedGroup ? (
-            <GlassPanel className="flex flex-col gap-3 p-3 sm:p-4">
+            <GlassPanel className="flex min-h-0 flex-col gap-3 overflow-auto p-3">
               <div className="flex flex-col gap-2 border-b border-[var(--hos-line)] pb-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1239,7 +1218,7 @@ export function GroupsPage() {
           agencyName={selectedGroup?.agencyName ?? null}
           onClose={() => setSettlementOpen(false)}
         />
-      </div>
-    </ModuleFrame>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

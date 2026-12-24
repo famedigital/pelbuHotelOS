@@ -8,6 +8,8 @@ export type GstMonthArchive = {
   toDay: string;
   status: "open" | "reconciled" | "filed";
   netPayableNu: number;
+  outputGstNu: number;
+  inputGstNu: number;
   rrno: string | null;
   filedAt: string | null;
 };

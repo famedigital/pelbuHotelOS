@@ -5,7 +5,9 @@
 import { create } from "zustand";
 import { assertGuestIdDocument, earlyDeparturePlan, moveFromDatePlan } from "@hos-v2/domain";
 import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "./api";
+import { deskHoldTokens, holdTokenForDeskRoom } from "./hold-session";
 import { verifyDeskManagerPin } from "./desk-pin";
+import { humanizeFolioPersistError } from "./folio-persist-error";
 import { SC_GST_GROSS_FACTOR } from "./property-tax-policy";
 import {
   apiIdToDeskRoomId,
@@ -1504,17 +1506,6 @@ export type DeskRoomHold = {
   expiresAt: string;
 };
 
-function holderStaffId(): string | null {
-  try {
-    const raw = sessionStorage.getItem("hos.v2.desk.staff");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { id?: string };
-    return typeof parsed.id === "string" && parsed.id ? parsed.id : null;
-  } catch {
-    return null;
-  }
-}
-
 export function roomOpenForStay(stays: Stay[], room: Room, stay: Stay): boolean {
   if (room.hkStatus === "ooo") return false;
   const nights = datesBetween(stay.checkIn, stay.checkOut);
@@ -1529,7 +1520,7 @@ export function roomOpenForStay(stays: Stay[], room: Room, stay: Stay): boolean 
   ) {
     return false;
   }
-  const me = holderStaffId();
+  const mine = new Set(deskHoldTokens());
   const now = Date.now();
   if (
     state.roomHolds.some(
@@ -1537,7 +1528,7 @@ export function roomOpenForStay(stays: Stay[], room: Room, stay: Stay): boolean 
         h.roomId === room.id &&
         nights.includes(h.stayDate) &&
         Date.parse(h.expiresAt) > now &&
-        h.staffId !== me,
+        !mine.has(h.holdToken),
     )
   ) {
     return false;
@@ -2735,6 +2726,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
           deskRoomId: assignedRoom.id,
           mode:
             assignedRoom.typeCode !== line.typeCode ? "upgrade" : "assign",
+          holdToken: holdTokenForDeskRoom(assignedRoom.id) ?? undefined,
         });
         if (!assigned.ok) {
           assignWarning = `Room ${assignedRoom.number} not assigned — ${assigned.error}`;
@@ -3071,13 +3063,13 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         };
       }
     }
-    const me = holderStaffId();
+    const mine = new Set(deskHoldTokens());
     const heldByOther = state.roomHolds.find(
       (h) =>
         h.roomId === roomId &&
         split.movedNights.includes(h.stayDate) &&
         Date.parse(h.expiresAt) > Date.now() &&
-        h.staffId !== me,
+        !mine.has(h.holdToken),
     );
     if (heldByOther) {
       return { ok: false, error: `Room ${room.number} was just taken`, code: "HELD" };
@@ -3122,6 +3114,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       mode,
       reason: opts?.moveReason,
       dirtyOverridePin: opts?.dirtyOverridePin,
+      holdToken: held.holdToken,
       ...(fromDate ? { fromDate } : {}),
     } as const;
     let remote = await syncAssignRoomRemote(remoteInput);
@@ -3986,7 +3979,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     });
     if (!remote.ok) {
       if (remote.error === "API_UNREACHABLE") set({ apiOffline: true });
-      return { ok: false, error: remote.error };
+      return { ok: false, error: humanizeFolioPersistError(remote.error) };
     }
     if (get().apiOffline) set({ apiOffline: false });
     const receiptNo = allocateReceiptNo();
@@ -4059,7 +4052,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       stream: resolved,
       idempotencyKey,
     });
-    if (!remote.ok) return { ok: false, error: remote.error };
+    if (!remote.ok) return { ok: false, error: humanizeFolioPersistError(remote.error) };
     if (stay.folioLines.some((l) => l.id === remote.data.id)) {
       return { ok: true };
     }
@@ -4119,7 +4112,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       return { ok: false, error: "API folio/line required for append-only void" };
     }
     const remote = await syncVoidLineRemote({ folioId, lineId, reason, managerPin });
-    if (!remote.ok) return { ok: false, error: remote.error };
+    if (!remote.ok) return { ok: false, error: humanizeFolioPersistError(remote.error) };
     /* Original stays active; the reversal nets it (marking it voided too double-credited the bill). */
     const reversal: FolioLine = {
       id: remote.data.reversalId,

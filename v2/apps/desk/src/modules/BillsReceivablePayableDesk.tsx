@@ -1,8 +1,8 @@
 /**
  * Bills Receivable / Payable — GoKora bills desk parity.
  * Receivable = travel agents (agency folios); Payable = suppliers (credit bills).
- * List (aging) → party ledger (opening / vouchers / closing) → Bills popup and
- * Voucher Entry as in-sheet panels. Money posts only through server commands.
+ * List (aging) → party ledger (opening / vouchers / closing) → Bills and
+ * Voucher Entry as full-height DeskSidebar slide-overs. Money posts only through server commands.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, Printer, RefreshCw, Search, Wallet } from "lucide-react";
@@ -14,7 +14,7 @@ import {
   suggestApplyFill,
   type SettlementChannel,
 } from "@hos-v2/domain";
-import { Button } from "@hos-v2/ui";
+import { Button, DeskSidebar } from "@hos-v2/ui";
 import { newIdempotencyKey } from "../lib/api";
 import { useFrontOfficeStore } from "../lib/front-office-store";
 import { useSettingsStore } from "../lib/settings-store";
@@ -432,8 +432,8 @@ export function BillsReceivablePayableDesk() {
   const partyLabel = side === "payable" ? "We owe" : "Agent owes";
 
   return (
-    <div className="space-y-3" data-testid="bills-receivable-payable-desk">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3" data-testid="bills-receivable-payable-desk">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] p-0.5 text-[12px] font-medium">
           {(["receivable", "payable"] as const).map((s) => (
             <button
@@ -477,7 +477,7 @@ export function BillsReceivablePayableDesk() {
       </div>
 
       {view === "list" ? (
-        <div className="space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-auto">
           <div className="flex flex-wrap items-end gap-2 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3 text-[12px]">
             <label className="flex flex-col gap-1 text-[var(--hos-ink-2)]">
               As of
@@ -617,7 +617,8 @@ export function BillsReceivablePayableDesk() {
           </div>
         </div>
       ) : (
-        <div className="relative space-y-3">
+        <div className="flex min-h-0 flex-1 gap-2">
+          <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button size="sm" variant="secondary" onClick={backToList} data-testid="bills-back-list">
               <ArrowLeft className="size-3.5" /> All accounts
@@ -683,7 +684,7 @@ export function BillsReceivablePayableDesk() {
             <p className="rounded-lg border border-[var(--hos-ruby)] px-3 py-2 text-[12px] text-[var(--hos-ruby)]">{ledgerError}</p>
           ) : null}
 
-          <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+          <div className="overflow-x-auto overflow-y-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
             <table className="min-w-full text-left text-[12px]" data-testid="bills-ledger-table">
               <thead className="border-b border-[var(--hos-line)] text-[var(--hos-ink-3)]">
                 <tr>
@@ -752,25 +753,19 @@ export function BillsReceivablePayableDesk() {
               </tbody>
             </table>
           </div>
+          </div>
 
           {billsOpen && ledger ? (
-            <div
-              className="absolute inset-x-0 top-12 z-30 mx-auto max-h-[min(70dvh,560px)] w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[var(--hos-elevated-shadow)]"
-              data-testid="bills-status-modal"
+            <DeskSidebar
+              open
+              kicker="Bills"
+              title={ledger.party.name}
+              subtitle={`${ledger.billSummary.counts.total} total · ${ledger.billSummary.counts.unpaid} unpaid · ${ledger.billSummary.counts.partial} partial paid · ${ledger.billSummary.counts.paid} paid`}
+              onClose={() => setBillsOpen(false)}
+              testId="bills-status-modal"
+              width="lg"
             >
-              <div className="flex items-start justify-between gap-3 border-b border-[var(--hos-line)] px-4 py-3 text-[12px]">
-                <div>
-                  <h3 className="m-0 text-[13px] font-semibold">Bills · {ledger.party.name}</h3>
-                  <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
-                    {ledger.billSummary.counts.total} total · {ledger.billSummary.counts.unpaid} unpaid ·{" "}
-                    {ledger.billSummary.counts.partial} partial paid · {ledger.billSummary.counts.paid} paid
-                  </p>
-                </div>
-                <button type="button" className="text-[12px] text-[var(--hos-ink-3)]" onClick={() => setBillsOpen(false)}>
-                  Close
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1 border-b border-[var(--hos-line)] px-4 py-2">
+              <div className="mb-2 flex flex-wrap gap-1">
                 {(
                   [
                     ["all", "All", ledger.billSummary.all],
@@ -791,9 +786,9 @@ export function BillsReceivablePayableDesk() {
                   </button>
                 ))}
               </div>
-              <div className="max-h-[min(52dvh,420px)] overflow-y-auto">
+              <div>
                 {statusBills.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-[12px] text-[var(--hos-ink-3)]">No bills</p>
+                  <p className="py-8 text-center text-[12px] text-[var(--hos-ink-3)]">No bills</p>
                 ) : (
                   <table className="min-w-full text-left text-[12px]" data-testid="bills-status-table">
                     <thead className="sticky top-0 border-b border-[var(--hos-line)] bg-[var(--hos-cell)] text-[var(--hos-ink-3)]">
@@ -833,21 +828,30 @@ export function BillsReceivablePayableDesk() {
                   </table>
                 )}
               </div>
-            </div>
-          ) : null}
-
-          {voucherOpen ? (
-            <div
-              className="absolute inset-x-0 top-12 z-20 mx-auto max-h-[80dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-[12px] shadow-[var(--hos-elevated-shadow)]"
-              data-testid="bills-voucher-panel"
+            </DeskSidebar>
+          ) : voucherOpen ? (
+            <DeskSidebar
+              open
+              kicker={side === "payable" ? "Payment" : "Receipt"}
+              title={side === "payable" ? "Payment voucher" : "Money receipt"}
+              onClose={() => setVoucherOpen(false)}
+              closeDisabled={isSaving}
+              testId="bills-voucher-panel"
+              footer={
+                <>
+                  {lastSlip ? (
+                    <Button size="sm" variant="secondary" className="mb-2 w-full" onClick={printSlip} data-testid="bills-slip-print">
+                      <Printer className="size-3.5" /> Print slip · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
+                    </Button>
+                  ) : null}
+                  <Button className="w-full" disabled={!canSave} onClick={submitVoucher} data-testid="bills-voucher-submit">
+                    {isSaving ? "Saving…" : "Save voucher"}
+                  </Button>
+                </>
+              }
             >
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="m-0 text-[13px] font-semibold">{side === "payable" ? "Payment voucher" : "Money receipt"}</h3>
-                <button type="button" className="text-[var(--hos-ink-3)]" disabled={isSaving} onClick={() => setVoucherOpen(false)}>
-                  Close
-                </button>
-              </div>
-              <p className="mb-2 text-[var(--hos-ink-2)]" data-testid="bills-due-now">
+              <div className="flex flex-col gap-2 text-[12px]">
+              <p className="m-0 text-[var(--hos-ink-2)]" data-testid="bills-due-now">
                 Due now <b className="hos-num">Nu {fmtNu(openOutstanding)}</b>
               </p>
 
@@ -1011,16 +1015,8 @@ export function BillsReceivablePayableDesk() {
                 <input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} className="hos-input !min-h-9" />
               </label>
 
-              {lastSlip ? (
-                <Button size="sm" variant="secondary" className="mb-2 w-full" onClick={printSlip} data-testid="bills-slip-print">
-                  <Printer className="size-3.5" /> Print slip · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
-                </Button>
-              ) : null}
-
-              <Button className="w-full" disabled={!canSave} onClick={submitVoucher} data-testid="bills-voucher-submit">
-                {isSaving ? "Saving…" : "Save voucher"}
-              </Button>
-            </div>
+              </div>
+            </DeskSidebar>
           ) : null}
         </div>
       )}

@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { playMechanicalClick } from "../../lib/pos-hosp/mechanical-click";
 import type { FloorMenuDto } from "../../lib/pos-hosp/hospitality-client";
-import { themeForCategory } from "./menu-category-theme";
+import { sortGuestCategoryNames, themeForCategory } from "./menu-category-theme";
 
 type Props = {
   open: boolean;
@@ -14,23 +14,79 @@ type Props = {
   onClose: () => void;
 };
 
+type BarUnitFilter = "all" | "peg" | "bottle" | "case";
+
+const UNIT_CYCLE: BarUnitFilter[] = ["all", "peg", "bottle", "case"];
+const UNIT_LABEL: Record<BarUnitFilter, string> = {
+  all: "All Units",
+  peg: "Peg",
+  bottle: "Bottle",
+  case: "Case",
+};
+
+function dishUnitKind(d: FloorMenuDto): Exclude<BarUnitFilter, "all"> | null {
+  const hay = `${d.name} ${d.category || ""}`.toLowerCase();
+  if (d.station !== "bar" && !/whisky|whiskey|rum|vodka|gin|beer|wine|peg|pek|bottle|case|bar/.test(hay)) {
+    return null;
+  }
+  if (/\b(case|ctn|carton)\b/.test(hay)) return "case";
+  if (/\b(bottle|btl|full|750|375|1000)\b/.test(hay)) return "bottle";
+  return "peg";
+}
+
 export function DishFindSheet({ open, dishes, onPick, onClose }: Props) {
   const [q, setQ] = useState("");
+  const [selectedCat, setSelectedCat] = useState<string>("__all__");
+  const [unitFilter, setUnitFilter] = useState<BarUnitFilter>("all");
   const [ix, setIx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
+  const cycleUnit = () => {
+    playMechanicalClick();
+    setUnitFilter((cur) => {
+      const idx = UNIT_CYCLE.indexOf(cur);
+      return UNIT_CYCLE[(idx + 1) % UNIT_CYCLE.length] ?? "all";
+    });
+    setIx(0);
+    inputRef.current?.focus();
+  };
+
+  const hasBarItems = useMemo(
+    () => dishes.some((d) => dishUnitKind(d) !== null),
+    [dishes],
+  );
+
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of dishes) {
+      const cat = String(d.category || "Menu").trim() || "Menu";
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return sortGuestCategoryNames([...counts.keys()]).map((name) => ({
+      name,
+      count: counts.get(name) ?? 0,
+    }));
+  }, [dishes]);
+
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return dishes;
-    return dishes.filter(
-      (d) =>
+    return dishes.filter((d) => {
+      const cat = String(d.category || "Menu").trim() || "Menu";
+      if (selectedCat !== "__all__" && cat !== selectedCat) return false;
+      if (unitFilter !== "all") {
+        const uk = dishUnitKind(d);
+        if (uk !== unitFilter) return false;
+      }
+      if (!needle) return true;
+      return (
         d.name.toLowerCase().includes(needle) ||
         d.nameDz.toLowerCase().includes(needle) ||
-        (d.category || "").toLowerCase().includes(needle),
-    );
-  }, [q, dishes]);
+        cat.toLowerCase().includes(needle)
+      );
+    });
+  }, [q, dishes, selectedCat, unitFilter]);
 
   const scrollIxIntoView = useEffectEvent((i: number) => {
     const el = rowRefs.current.get(i);
@@ -40,9 +96,24 @@ export function DishFindSheet({ open, dishes, onPick, onClose }: Props) {
   useEffect(() => {
     if (open) {
       setQ("");
+      setSelectedCat("__all__");
+      setUnitFilter("all");
       setIx(0);
       queueMicrotask(() => inputRef.current?.focus());
     }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.altKey && e.code === "KeyU") {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleUnit();
+      }
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
 
   useEffect(() => {
@@ -81,17 +152,34 @@ export function DishFindSheet({ open, dishes, onPick, onClose }: Props) {
               {rows.length}/{dishes.length}
             </span>
           </h2>
-          <button
-            type="button"
-            className="rounded-xl bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white cursor-pointer dark:bg-white dark:text-slate-900"
-            data-testid="dish-find-close"
-            onClick={() => {
-              playMechanicalClick();
-              onClose();
-            }}
-          >
-            Esc
-          </button>
+          <div className="flex items-center gap-1.5">
+            {hasBarItems ? (
+              <button
+                type="button"
+                onClick={cycleUnit}
+                title="Cycle bar unit (Alt+U)"
+                data-testid="dish-find-unit-btn"
+                className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  unitFilter !== "all"
+                    ? "bg-[color:var(--jewel-saffron)] text-slate-950"
+                    : "bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-100"
+                }`}
+              >
+                Alt+U · {UNIT_LABEL[unitFilter]}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="rounded-xl bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white cursor-pointer dark:bg-white dark:text-slate-900"
+              data-testid="dish-find-close"
+              onClick={() => {
+                playMechanicalClick();
+                onClose();
+              }}
+            >
+              Esc
+            </button>
+          </div>
         </div>
         <input
           ref={inputRef}
@@ -132,6 +220,58 @@ export function DishFindSheet({ open, dishes, onPick, onClose }: Props) {
             }
           }}
         />
+        {categories.length > 1 ? (
+          <div
+            className="mt-2 flex gap-1.5 overflow-x-auto pb-1"
+            role="tablist"
+            aria-label="Menu categories"
+            data-testid="dish-find-categories"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedCat === "__all__"}
+              onClick={() => {
+                playMechanicalClick();
+                setSelectedCat("__all__");
+                setIx(0);
+                inputRef.current?.focus();
+              }}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                selectedCat === "__all__"
+                  ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                  : "bg-slate-200/80 text-slate-700 hover:bg-slate-300/80 dark:bg-slate-800 dark:text-slate-200"
+              }`}
+            >
+              All ({dishes.length})
+            </button>
+            {categories.map((c) => {
+              const active = selectedCat === c.name;
+              const t = themeForCategory(c.name);
+              return (
+                <button
+                  key={c.name}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    playMechanicalClick();
+                    setSelectedCat(active ? "__all__" : c.name);
+                    setIx(0);
+                    inputRef.current?.focus();
+                  }}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[color:var(--jewel-pine)] text-white"
+                      : "bg-white text-slate-700 ring-1 ring-slate-900/10 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-200 dark:ring-white/10"
+                  }`}
+                >
+                  {t.label || c.name} ({c.count})
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <ul
           ref={listRef}
           className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto"

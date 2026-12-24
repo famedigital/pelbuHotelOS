@@ -37,8 +37,9 @@ import { rewriteDeskDocInitials } from "../lib/hotel-identity";
 import { loadDeptSop, saveDeptSop, type DeptSop } from "../lib/dept-sop";
 import { deskCan } from "../lib/desk-auth";
 import { RoomPhotosPanel } from "./RoomPhotosPanel";
+import { StaffPinPanel } from "./StaffPinPanel";
 import { removePropertyLogo, resolveLogoSrc, uploadPropertyLogo } from "../lib/rate-share-remote";
-type Tab = "property" | "rooms" | "fiscal" | "payments" | "sop";
+type Tab = "property" | "rooms" | "fiscal" | "payments" | "pins" | "sop";
 
 const DZONGKHAGS: Dzongkhag[] = [
   "Paro",
@@ -285,7 +286,9 @@ export function SettingsPage() {
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(() => {
     const t = searchParams.get("tab");
-    return t === "rooms" || t === "fiscal" || t === "payments" || t === "sop" ? t : "property";
+    return t === "rooms" || t === "fiscal" || t === "payments" || t === "pins" || t === "sop"
+      ? t
+      : "property";
   });
   const s = useSettingsStore();
   const [floorLabel, setFloorLabel] = useState("");
@@ -316,13 +319,14 @@ export function SettingsPage() {
     { id: "rooms", label: "Rooms & Photos" },
     { id: "fiscal", label: "DRC Fiscal" },
     { id: "payments", label: "Payments & RMA" },
+    { id: "pins", label: "Staff PIN" },
     { id: "sop", label: "Dept SOP" },
   ];
 
   return (
     <ModuleFrame
       title="Settings"
-      description="Licensing · building architecture · DRC tax laws · RMA / till limits"
+      description="Licensing · rooms · DRC tax · payments · staff PIN · department SOP"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <StatusLegend
@@ -700,6 +704,8 @@ export function SettingsPage() {
           </Button>
         </GlassPanel>
       ) : null}
+
+      {tab === "pins" ? <StaffPinPanel /> : null}
 
       {tab === "sop" ? (
         <GlassPanel className="grid max-w-3xl gap-4 p-4">

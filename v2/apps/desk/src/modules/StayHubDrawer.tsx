@@ -226,6 +226,8 @@ export function StayHubDrawer() {
   const [moveReason, setMoveReason] = useState<(typeof MOVE_REASONS)[number]["id"]>("upgrade");
   const [tender, setTender] = useState<TenderMethod>("cash");
   const [cashGiven, setCashGiven] = useState<number | null>(null);
+  const tenderPanelRef = useRef<HTMLDivElement | null>(null);
+  const [tenderArmed, setTenderArmed] = useState(false);
   const [pin, setPin] = useState("");
   const [voidPin, setVoidPin] = useState("");
   const [voidReason, setVoidReason] = useState("");
@@ -537,6 +539,15 @@ export function StayHubDrawer() {
   }, [tab, stay?.groupId]);
 
   useEffect(() => {
+    if (!tenderArmed || tab !== "streams" || streamFocus !== "personal") return;
+    const id = window.requestAnimationFrame(() => {
+      tenderPanelRef.current?.scrollIntoView({ block: "nearest" });
+      setTenderArmed(false);
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [tenderArmed, tab, streamFocus]);
+
+  useEffect(() => {
     if (!partyDirtyPrompt) return;
     const id = window.setTimeout(() => partyDirtyPinRef.current?.focus(), 20);
     return () => window.clearTimeout(id);
@@ -721,9 +732,18 @@ export function StayHubDrawer() {
 
   /** Guest extras on this room — checkout gate. */
   const due = personal?.balance ?? 0;
+  const guestTenderDue = due > PERSONAL_CHECKOUT_GATE_BTN;
   /** Balance for the active folio stream (agency master vs guest personal). */
   const streamDue =
     (streamFocus === "master" ? master?.balance : personal?.balance) ?? 0;
+
+  const openGuestTender = () => {
+    setStreamFocus("personal");
+    setTab("streams");
+    setTender("cash");
+    setCashGiven(due);
+    setTenderArmed(true);
+  };
   const cashTender = cashGiven ?? streamDue;
   const changeDue =
     tender === "cash" ? Math.max(0, cashTender - streamDue) : 0;
@@ -750,7 +770,7 @@ export function StayHubDrawer() {
           method === "city_ledger" ? verifyDeskManagerPin(pin).ok : true,
       });
       if (!res.ok) {
-        toast.error(res.error);
+        toast.error(res.error, { duration: 8000 });
         return;
       }
       toast.success(
@@ -1306,9 +1326,29 @@ export function StayHubDrawer() {
               }}
             />
           ) : stay ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {isGroupHub ? (
                 <>
+                  {guestTenderDue ? (
+                    <Button
+                      size="sm"
+                      data-testid="stayhub-tender"
+                      className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[13px] font-semibold"
+                      onClick={openGuestTender}
+                    >
+                      Tender {formatNu(due)}
+                    </Button>
+                  ) : null}
+                  {stay.status === "checked_in" && !guestTenderDue ? (
+                    <Button
+                      size="sm"
+                      data-testid="stayhub-check-out"
+                      className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[13px] font-semibold"
+                      onClick={tryCheckout}
+                    >
+                      Check out
+                    </Button>
+                  ) : null}
                   {peers.some(
                     (p) =>
                       ["confirmed", "held"].includes(p.status) && !p.roomId,
@@ -1383,17 +1423,14 @@ export function StayHubDrawer() {
                       Check in
                     </Button>
                   ) : null}
-                  {stay.status === "checked_in" && due > PERSONAL_CHECKOUT_GATE_BTN ? (
+                  {stay.status === "checked_in" && guestTenderDue ? (
                     <Button
                       size="sm"
+                      data-testid="stayhub-tender"
                       className="hos-btn-ink !h-9 flex-1 !rounded-xl text-[13px] font-semibold"
-                      onClick={() => {
-                        setStreamFocus("personal");
-                        setTab("streams");
-                        setCashGiven(due);
-                      }}
+                      onClick={openGuestTender}
                     >
-                      Collect {formatNu(due)}
+                      Tender {formatNu(due)}
                     </Button>
                   ) : null}
                   {stay.status === "checked_in" && due <= PERSONAL_CHECKOUT_GATE_BTN ? (
@@ -1609,8 +1646,11 @@ export function StayHubDrawer() {
                   <button
                     type="button"
                     onClick={() => {
-                      setTab("streams");
-                      setStreamFocus("personal");
+                      if (guestTenderDue) openGuestTender();
+                      else {
+                        setTab("streams");
+                        setStreamFocus("personal");
+                      }
                     }}
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85 ${
                       personalDue
@@ -1680,8 +1720,11 @@ export function StayHubDrawer() {
               <button
                 type="button"
                 onClick={() => {
-                  setTab("streams");
-                  setStreamFocus("personal");
+                  if (guestTenderDue) openGuestTender();
+                  else {
+                    setTab("streams");
+                    setStreamFocus("personal");
+                  }
                 }}
                 className={`rounded-[14px] border px-3 py-2 text-left transition ${
                   due > PERSONAL_CHECKOUT_GATE_BTN
@@ -1832,7 +1875,13 @@ export function StayHubDrawer() {
                             Open group bill →
                           </div>
                         </button>
-                        <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2">
+                        <button
+                          type="button"
+                          data-testid="stayhub-guest-extras"
+                          onClick={openGuestTender}
+                          disabled={!guestTenderDue}
+                          className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2 text-left transition enabled:hover:border-[var(--hos-ruby)] disabled:cursor-default"
+                        >
                           <div className="text-[9px] font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
                             Guest extras · all rooms
                           </div>
@@ -1846,9 +1895,10 @@ export function StayHubDrawer() {
                             {formatNu(groupRollup.personal)}
                           </div>
                           <div className="mt-0.5 text-[10px] text-[var(--hos-ink-3)]">
-                            This room {formatNu(due)} · collect per room
+                            This room {formatNu(due)}
+                            {guestTenderDue ? " · Tender guest" : " · clear"}
                           </div>
-                        </div>
+                        </button>
                       </div>
                     </div>
 
@@ -2081,7 +2131,7 @@ export function StayHubDrawer() {
                                 method: tender === "rma_qr" ? "rma_qr" : tender,
                                 pinConfirmed: pinOk,
                               });
-                              if (!res.ok) toast.error(res.error);
+                              if (!res.ok) toast.error(res.error, { duration: 8000 });
                               else
                                 toast.success(
                                   `Agency master settled · ${formatNu(res.totalAmount)}`,
@@ -2885,9 +2935,13 @@ export function StayHubDrawer() {
                       </div>
                     ) : null}
 
-                    <div className="grid gap-2 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2.5">
+                    <div
+                      ref={tenderPanelRef}
+                      data-testid="stayhub-tender-panel"
+                      className="grid gap-2 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2.5"
+                    >
                       <strong className="text-[12px] font-semibold text-[var(--hos-ink)]">
-                        Settle{" "}
+                        {streamFocus === "master" ? "Settle " : "Tender "}
                         {streamFocus === "master"
                           ? stay.groupId
                             ? "this room’s agency share"

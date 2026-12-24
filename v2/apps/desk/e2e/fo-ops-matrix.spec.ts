@@ -113,7 +113,7 @@ async function assignBestAndCheckIn(page: Page, docId: string) {
           .filter({ hasText: /Checked in/i })
           .count();
         const status = await hub.getByText(/checked in/i).count();
-        const collect = await hub.getByRole("button", { name: /^Collect/i }).count();
+        const collect = await hub.getByRole("button", { name: /^(Tender|Collect)/i }).count();
         const checkOut = await hub.getByTestId("stayhub-check-out").count();
         const inHouseTab = await page.getByRole("tab", { name: /In-house [1-9]/i }).count();
         return toast + status + collect + checkOut + inHouseTab;
@@ -263,7 +263,7 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     });
     await assignBestAndCheckIn(page, `P-W1-${stamp}`);
     await expect(
-      page.getByRole("button", { name: /Collect|Check out/i }).first(),
+      page.getByRole("button", { name: /Tender|Collect|Check out/i }).first(),
     ).toBeVisible({ timeout: 15_000 });
   });
 

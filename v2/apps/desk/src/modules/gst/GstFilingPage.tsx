@@ -110,7 +110,7 @@ export function GstFilingPage() {
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="month"
-            className="rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+            className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
             value={periodYm}
             onChange={(e) => setYm(e.target.value)}
           />
@@ -122,14 +122,14 @@ export function GstFilingPage() {
             <Download className="mr-1 h-3.5 w-3.5" />
             Excel CSV
           </Button>
-          <Link className="text-sm text-amber-300 underline" to="/gst">
+          <Link className="text-sm font-semibold text-[var(--hos-primary)]" to="/gst">
             Hub
           </Link>
         </div>
       }
     >
       {error ? (
-        <p className="mb-3 rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+        <p className="mb-3 rounded-lg border border-[var(--hos-ruby)] px-3 py-2 text-sm text-[var(--hos-ruby)]">
           {error}
         </p>
       ) : null}
@@ -144,7 +144,7 @@ export function GstFilingPage() {
           </div>
 
           {!data.gstRegistered ? (
-            <p className="mb-3 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+            <p className="mb-3 rounded-lg border border-[var(--hos-brass)] bg-[rgba(245,158,11,0.08)] px-3 py-2 text-sm text-[var(--hos-ink)]">
               Property GST is off — output/input credit forced to Nu 0 (Settings / property flag).
             </p>
           ) : null}
@@ -153,7 +153,7 @@ export function GstFilingPage() {
             <label className="text-xs text-[var(--hos-ink-3)]">
               Manual adj output
               <input
-                className="mt-1 block w-full rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 font-mono text-sm"
+                className="mt-1 block w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 font-mono text-sm text-[var(--hos-ink)]"
                 value={adjOut}
                 onChange={(e) => setAdjOut(e.target.value)}
               />
@@ -161,7 +161,7 @@ export function GstFilingPage() {
             <label className="text-xs text-[var(--hos-ink-3)]">
               Manual adj input
               <input
-                className="mt-1 block w-full rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 font-mono text-sm"
+                className="mt-1 block w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 font-mono text-sm text-[var(--hos-ink)]"
                 value={adjIn}
                 onChange={(e) => setAdjIn(e.target.value)}
               />
@@ -169,7 +169,7 @@ export function GstFilingPage() {
             <label className="text-xs text-[var(--hos-ink-3)]">
               RRNO
               <input
-                className="mt-1 block w-full rounded-lg border border-white/12 bg-black/20 px-2 py-1.5 text-sm"
+                className="mt-1 block w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-1.5 text-sm text-[var(--hos-ink)]"
                 value={rrno}
                 onChange={(e) => setRrno(e.target.value)}
               />
@@ -253,9 +253,9 @@ export function GstFilingPage() {
             </Button>
           </GlassPanel>
 
-          <div className="overflow-x-auto rounded-xl border border-white/10 bg-[var(--hos-surface-opaque,#0f1419)]">
+          <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
             <table className="min-w-full text-left text-sm">
-              <thead className="border-b border-white/10 text-[11px] uppercase tracking-wide text-[var(--hos-ink-3)]">
+              <thead className="border-b border-[var(--hos-line)] text-[11px] uppercase tracking-wide text-[var(--hos-ink-3)]">
                 <tr>
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2">Description</th>
@@ -268,7 +268,7 @@ export function GstFilingPage() {
               </thead>
               <tbody>
                 {data.bankLines.map((b) => (
-                  <tr key={b.id} className="border-b border-white/5 align-top">
+                  <tr key={b.id} className="border-b border-[var(--hos-line)] align-top">
                     <td className="px-3 py-2 font-mono text-xs">{b.txnDate}</td>
                     <td className="max-w-[240px] px-3 py-2 text-xs text-[var(--hos-ink-2)]">
                       {b.description}
@@ -306,7 +306,7 @@ export function GstFilingPage() {
                   <tr>
                     <td colSpan={7} className="px-3 py-6 text-center text-sm text-[var(--hos-ink-3)]">
                       No bank lines in this month. Upload via{" "}
-                      <Link className="text-amber-300 underline" to="/bank-recon">
+                      <Link className="font-semibold text-[var(--hos-primary)]" to="/bank-recon">
                         Bank recon
                       </Link>
                       .
@@ -321,7 +321,7 @@ export function GstFilingPage() {
             Status: <strong>{data.status}</strong>
             {data.filedAt ? ` · filed ${data.filedAt.slice(0, 19)} by ${data.filedBy || "—"}` : ""}{" "}
             · Remitted Nu {formatGstNu(data.remittedNu)} ·{" "}
-            <Link className="text-amber-300 underline" to="/gst/remit">
+            <Link className="font-semibold text-[var(--hos-primary)]" to="/gst/remit">
               Record remittance
             </Link>
           </p>
@@ -339,13 +339,13 @@ function RegisterTable(props: {
   rows: string[][];
 }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-white/10 bg-[var(--hos-surface-opaque,#0f1419)]">
-      <div className="border-b border-white/10 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
+    <div className="overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+      <div className="border-b border-[var(--hos-line)] px-3 py-2 text-xs font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
         {props.title}
       </div>
       <div className="max-h-72 overflow-auto">
         <table className="min-w-full text-left text-sm">
-          <thead className="sticky top-0 bg-[var(--hos-surface-opaque,#0f1419)] text-[11px] uppercase tracking-wide text-[var(--hos-ink-3)]">
+          <thead className="sticky top-0 bg-[var(--hos-cell)] text-[11px] uppercase tracking-wide text-[var(--hos-ink-3)]">
             <tr>
               {props.headers.map((h) => (
                 <th key={h} className="px-3 py-2">
@@ -356,7 +356,7 @@ function RegisterTable(props: {
           </thead>
           <tbody>
             {props.rows.map((row, i) => (
-              <tr key={i} className="border-t border-white/5">
+              <tr key={i} className="border-t border-[var(--hos-line)]">
                 {row.map((cell, j) => (
                   <td key={j} className="px-3 py-1.5 text-xs text-[var(--hos-ink-2)]">
                     {cell}

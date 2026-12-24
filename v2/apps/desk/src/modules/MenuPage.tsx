@@ -1,14 +1,19 @@
-import { BookOpen, Library, Link2, Plus, RefreshCw } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Badge,
   Button,
+  DeskSidebar,
   EmptyState,
-  GlassPanel,
-  MorphTabs,
-  ModuleFrame,
+  SheetContextMenu,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
+  copySheetText,
+  useSheetContextMenu,
 } from "@hos-v2/ui";
 import { newIdempotencyKey, runCommand, sessionPropertyId } from "../lib/api";
 import { openPosTillTab } from "../lib/open-pos-till";
@@ -17,15 +22,11 @@ import { useFnbStore } from "../lib/fnb-store";
 import { useInventoryStore } from "../lib/inventory-store";
 import { hydrateInventoryFromApi } from "../lib/inventory-remote";
 import { useCatalogRevPoll } from "../lib/use-catalog-rev-poll";
+import { exportCsv } from "../lib/finance-reports";
+import { rawAmount } from "../lib/finance-books-api";
 import { MenuLibraryPanel } from "./MenuLibraryPanel";
 
-type MenuCategory =
-  | "restaurant"
-  | "bar"
-  | "cafe"
-  | "room_service"
-  | "banquet";
-
+type MenuCategory = "restaurant" | "bar" | "cafe" | "room_service" | "banquet";
 type SellSize = "pek" | "bottle" | "single" | "case";
 
 type MenuAdminItem = {
@@ -48,7 +49,6 @@ type MenuAdminItem = {
 
 type CatFilter = "all" | MenuCategory;
 
-/** Onboarding stored descriptive groups ("Bhutanese Beer"); fold them into the POS category tabs. */
 function categoryTab(m: MenuAdminItem): MenuCategory {
   const c = m.category.toLowerCase();
   if (c === "restaurant" || c === "bar" || c === "cafe" || c === "room_service" || c === "banquet") return c;
@@ -90,6 +90,8 @@ const emptyForm = {
 };
 
 export function MenuPage() {
+  const navigate = useNavigate();
+  const sheetMenu = useSheetContextMenu();
   const [, start] = useTransition();
   const hydrateCatalog = useFnbStore((s) => s.hydrateCatalog);
   const skus = useInventoryStore((s) => s.skus);
@@ -105,6 +107,7 @@ export function MenuPage() {
   const [q, setQ] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const libraryOpen = params.get("library") === "1";
   const setLibraryOpen = (open: boolean) =>
@@ -130,7 +133,7 @@ export function MenuPage() {
         });
         if (!res.ok) {
           setLoadError(res.error);
-          toast.error("Could not load menu", { description: res.error });
+          toast.error("Could not load products", { description: res.error });
           return;
         }
         setLoadError(null);
@@ -164,6 +167,11 @@ export function MenuPage() {
     });
   }, [items, cat, q]);
 
+  const onHandFor = (m: MenuAdminItem) => {
+    const sku = skus.find((s) => s.code.toUpperCase() === (m.inventorySkuCode ?? "").toUpperCase());
+    return sku ? `${sku.onHand} ${sku.uom}` : "—";
+  };
+
   const beginEdit = (m: MenuAdminItem) => {
     setForm({
       id: m.id,
@@ -184,9 +192,13 @@ export function MenuPage() {
       description: m.description ?? "",
       active: m.active,
     });
+    setPanelOpen(true);
   };
 
-  const resetForm = () => setForm(emptyForm);
+  const resetForm = () => {
+    setForm(emptyForm);
+    setPanelOpen(false);
+  };
 
   const save = () => {
     const name = form.name.trim();
@@ -227,7 +239,7 @@ export function MenuPage() {
           toast.error("Save failed", { description: res.error });
           return;
         }
-        toast.success(form.id ? "Menu item updated" : "Menu item created", {
+        toast.success(form.id ? "Product updated" : "Product registered", {
           description: res.data.name,
         });
         resetForm();
@@ -258,76 +270,78 @@ export function MenuPage() {
     });
   };
 
+  const exportProducts = () => {
+    const res = exportCsv(
+      "products.csv",
+      ["Barcode", "Name", "Category", "On-hand", "Cost", "Sell", "GST", "Status"],
+      filtered.map((m) => [
+        m.barcode ?? "",
+        m.name,
+        categoryTab(m),
+        onHandFor(m),
+        String(m.costPrice ?? 0),
+        String(m.netPrice),
+        String(m.gstRate ?? 0.05),
+        m.active ? "Active" : "Off",
+      ]),
+    );
+    toast.success(`Exported ${res.rows} products`);
+  };
+
   return (
-    <ModuleFrame
-      title="Products"
-      description="Gokora-style product master · barcode · cost · GST · stock SKU · POS sell price"
-      actions={
-        <div className="flex flex-wrap gap-2">
+    <SheetFrame>
+      <SheetRibbon
+        title="Products"
+        tabs={[
+          { id: "all", label: "All" },
+          ...CATEGORIES.map((c) => ({ id: c.id, label: c.label })),
+        ]}
+        tab={cat}
+        onTab={(id) => setCat(id as CatFilter)}
+        find={
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+                setQ("");
+              }
+            }}
+            placeholder="Search name, barcode, or SKU"
+            className="min-w-[180px] flex-1"
+            aria-label="Search products"
+          />
+        }
+        totals={`${filtered.length} shown · ${items.length} total${source ? ` · ${source}` : ""}`}
+        more={
+          <SheetMoreMenu
+            items={[
+              { id: "refresh", label: "Refresh", onSelect: () => load() },
+              { id: "excel", label: "Export Excel", onSelect: exportProducts, disabled: filtered.length === 0 },
+              { id: "library", label: "Library", onSelect: () => setLibraryOpen(true) },
+              { id: "stock", label: "Stock", onSelect: () => navigate("/stock") },
+              { id: "pos", label: "POS", onSelect: () => openPosTillTab() },
+            ]}
+          />
+        }
+        primary={
           <Button
             size="sm"
-            variant="secondary"
-            onClick={() => load()}
-            className="!min-h-9"
+            onClick={() => {
+              setForm(emptyForm);
+              setPanelOpen(true);
+            }}
+            data-testid="product-register"
           >
-            <RefreshCw className="mr-1 size-3.5" aria-hidden />
-            Refresh
+            <Plus className="mr-1 size-3.5" /> Register product
           </Button>
-          <button
-            type="button"
-            onClick={() => openPosTillTab()}
-            className="inline-flex cursor-pointer items-center rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold"
-          >
-            Open POS ↗
-          </button>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <BookOpen className="size-5 text-[var(--hos-primary)]" aria-hidden />
-              <h1 className="m-0 text-2xl font-bold tracking-tight text-[var(--hos-ink)]">
-                Products
-              </h1>
-              <Badge tone="vip">F&B</Badge>
-              {source ? (
-                <Badge tone="teal">{source}</Badge>
-              ) : null}
-            </div>
-            <p className="m-0 mt-0.5 text-xs text-[var(--hos-ink-3)]">
-              Create / edit items · bar pek/bottle → Stock code · Purchase receives that SKU
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              onClick={() => setLibraryOpen(true)}
-              className="hos-btn-ink !min-h-9"
-              data-testid="menu-open-library"
-            >
-              <Library className="mr-1 size-3.5" aria-hidden />
-              Add from menu library
-            </Button>
-            <Link
-              to="/stock"
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold text-[var(--hos-primary)]"
-            >
-              <Link2 className="size-3.5" aria-hidden />
-              Stock SKUs →
-            </Link>
-            <Link
-              to="/purchases"
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold text-[var(--hos-primary)]"
-            >
-              Purchase / GRN →
-            </Link>
-          </div>
-        </div>
-
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <GlassPanel className="relative flex min-h-[min(70vh,720px)] flex-col gap-3 p-3">
+        }
+      />
+      <SheetGrid>
+        <div className="relative flex min-h-0 flex-1">
+          <div className="hos-sheet-scroll relative min-h-0 min-w-0 flex-1">
             {libraryOpen ? (
               <MenuLibraryPanel
                 onClose={() => setLibraryOpen(false)}
@@ -337,31 +351,9 @@ export function MenuPage() {
                 }}
               />
             ) : null}
-            <MorphTabs
-              glowId="menuCatGlow"
-              value={cat}
-              onChange={(v) => setCat(v as CatFilter)}
-              items={[
-                { id: "all", label: "All" },
-                ...CATEGORIES.map((c) => ({ id: c.id, label: c.label })),
-              ]}
-            />
-            <input
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.currentTarget.blur();
-                  setQ("");
-                }
-              }}
-              placeholder="Search name, barcode, or SKU…"
-              className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2 text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
-            />
             {loadError ? (
               <EmptyState
-                title="Menu load failed"
+                title="Product load failed"
                 description={loadError}
                 action={
                   <Button size="sm" onClick={() => load()}>
@@ -371,8 +363,8 @@ export function MenuPage() {
               />
             ) : filtered.length === 0 ? (
               <EmptyState
-                title="No menu items"
-                description="Pick ready dishes and drinks from the Bhutan menu library, or create your own item on the right."
+                title="No products"
+                description="Register a dish or drink, or add items from the Bhutan menu library."
                 action={
                   <Button size="sm" onClick={() => setLibraryOpen(true)}>
                     Open menu library
@@ -380,299 +372,181 @@ export function MenuPage() {
                 }
               />
             ) : (
-              <div className="hos-scrollbar-slim max-h-[min(70vh,720px)] overflow-auto rounded-lg border border-[var(--hos-line)]">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="sticky top-0 bg-[var(--hos-cell)] text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                    <tr>
-                      <th className="px-3 py-2">Name</th>
-                      <th className="px-3 py-2">Barcode</th>
-                      <th className="px-3 py-2">SKU</th>
-                      <th className="px-3 py-2">Cat</th>
-                      <th className="px-3 py-2 tabular-nums">Sell</th>
-                      <th className="px-3 py-2 tabular-nums">Cost</th>
-                      <th className="px-3 py-2 tabular-nums">GST</th>
-                      <th className="px-3 py-2">Stock / on hand</th>
-                      <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2" />
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Category</th>
+                    <th className="text-right">On-hand</th>
+                    <th className="text-right">Cost</th>
+                    <th className="text-right">Sell</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((m) => (
+                    <tr
+                      key={m.id}
+                      className="hos-sheet-row"
+                      data-clickable="true"
+                      onClick={() => beginEdit(m)}
+                      onContextMenu={(e) =>
+                        sheetMenu.openAt(e, [
+                          { id: "open", label: "Open product", onSelect: () => beginEdit(m) },
+                          {
+                            id: "copy",
+                            label: "Copy barcode",
+                            disabled: !m.barcode,
+                            onSelect: () => {
+                              if (!m.barcode) return;
+                              void copySheetText(m.barcode).then((ok) => {
+                                if (ok) toast.success("Barcode copied");
+                                else toast.error("Could not copy barcode");
+                              });
+                            },
+                          },
+                        ])
+                      }
+                    >
+                      <td className="font-semibold text-[var(--hos-ink)]">
+                        {m.name}
+                        {m.sellSize ? (
+                          <span className="ml-1 rounded bg-[var(--hos-primary)]/15 px-1 text-[9px] font-bold uppercase text-[var(--hos-primary)]">
+                            {m.sellSize}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="capitalize text-[var(--hos-ink-2)]">{categoryTab(m).replace("_", " ")}</td>
+                      <td className="text-right font-mono tabular-nums">{onHandFor(m)}</td>
+                      <td className="text-right font-mono tabular-nums">{m.costPrice != null ? formatNu(m.costPrice) : "—"}</td>
+                      <td className="text-right font-mono font-semibold tabular-nums">{formatNu(m.netPrice)}</td>
+                      <td>{m.active ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Off</Badge>}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map((m) => (
-                      <tr
-                        key={m.id}
-                        className="border-t border-[var(--hos-line)] bg-[var(--hos-canvas)]"
-                      >
-                        <td className="px-3 py-2 font-semibold text-[var(--hos-ink)]">
-                          {m.name}
-                          {m.sellSize ? (
-                            <span className="ml-1 rounded bg-[var(--hos-primary)]/15 px-1 text-[9px] font-bold uppercase text-[var(--hos-primary)]">
-                              {m.sellSize}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-[var(--hos-ink-2)]">
-                          {m.barcode ?? "—"}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-[var(--hos-ink-2)]">
-                          {m.skuCode || m.inventorySkuCode || "—"}
-                        </td>
-                        <td className="px-3 py-2 text-[var(--hos-ink-2)]">
-                          {m.category}
-                        </td>
-                        <td className="px-3 py-2 tabular-nums font-bold">
-                          {formatNu(m.netPrice)}
-                        </td>
-                        <td className="px-3 py-2 tabular-nums text-[var(--hos-ink-2)]">
-                          {m.costPrice != null ? formatNu(m.costPrice) : "—"}
-                        </td>
-                        <td className="px-3 py-2 tabular-nums text-[var(--hos-ink-2)]">
-                          {m.gstRate != null ? `${Math.round(m.gstRate * 100)}%` : "5%"}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-[var(--hos-ink-2)]">
-                          {m.inventorySkuCode ?? "—"}
-                          {(() => {
-                            const sku = skus.find(
-                              (s) =>
-                                s.code.toUpperCase() ===
-                                (m.inventorySkuCode ?? "").toUpperCase(),
-                            );
-                            return sku ? ` · ${sku.onHand} ${sku.uom}` : "";
-                          })()}
-                        </td>
-                        <td className="px-3 py-2">
-                          {m.active ? (
-                            <Badge tone="success">Active</Badge>
-                          ) : (
-                            <Badge tone="danger">Off</Badge>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex flex-wrap gap-1">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="!min-h-8 !px-2 text-[11px]"
-                              onClick={() => beginEdit(m)}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="!min-h-8 !px-2 text-[11px]"
-                              onClick={() => toggleActive(m)}
-                            >
-                              {m.active ? "Deactivate" : "Activate"}
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             )}
-            <p className="m-0 text-[10px] text-[var(--hos-ink-3)]">
-              {filtered.length} shown · {items.length} total
-            </p>
-          </GlassPanel>
+          </div>
 
-          <GlassPanel className="flex flex-col gap-3 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-sm font-extrabold text-[var(--hos-ink)]">
-                {form.id ? "Edit item" : "New item"}
-              </h2>
-              {form.id ? (
-                <Button size="sm" variant="ghost" onClick={resetForm}>
-                  Clear
-                </Button>
-              ) : null}
-            </div>
-
-            <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Name
-              <input
-                value={form.name}
-                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-sm font-semibold text-[var(--hos-ink)]"
-                placeholder="e.g. Red Label Pek"
-              />
-            </label>
-
-            <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Category
-              <select
-                value={form.category}
-                onChange={(e) => {
-                  const category = e.target.value as MenuCategory;
-                  setForm((f) => ({
-                    ...f,
-                    category,
-                    station:
-                      category === "bar"
-                        ? "bar"
-                        : category === "cafe"
-                          ? "pass"
-                          : "kitchen",
-                  }));
-                }}
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-sm font-semibold"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              SKU / barcode / cost
-              <input
-                value={form.skuCode}
-                onChange={(e) => setForm((f) => ({ ...f, skuCode: e.target.value }))}
-                placeholder="SKU code"
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 font-mono text-xs"
-              />
-              <input
-                value={form.barcode}
-                onChange={(e) => setForm((f) => ({ ...f, barcode: e.target.value }))}
-                placeholder="Barcode"
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 font-mono text-xs"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  value={form.costPrice}
-                  onChange={(e) => setForm((f) => ({ ...f, costPrice: e.target.value }))}
-                  placeholder="Cost Nu"
-                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-xs tabular-nums"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={0.5}
-                  step={0.01}
-                  value={form.gstRate}
-                  onChange={(e) => setForm((f) => ({ ...f, gstRate: e.target.value }))}
-                  placeholder="GST rate"
-                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-xs tabular-nums"
-                />
+          <DeskSidebar
+            open={panelOpen}
+            kicker={form.id ? "Product 360" : "New registry"}
+            title={form.id ? form.name || "Product" : "Register product"}
+            onClose={resetForm}
+            closeDisabled={saving}
+            testId={form.id ? "product-360-sidebar" : "product-register-sidebar"}
+            footer={
+              <Button className="w-full" disabled={saving} onClick={save}>
+                {form.id ? "Save changes" : "Save product"}
+              </Button>
+            }
+          >
+              <div className="flex flex-col gap-2">
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  Name
+                  <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm font-semibold" />
+                </label>
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  Category
+                  <select
+                    value={form.category}
+                    onChange={(e) => {
+                      const category = e.target.value as MenuCategory;
+                      setForm((f) => ({
+                        ...f,
+                        category,
+                        station: category === "bar" ? "bar" : category === "cafe" ? "pass" : "kitchen",
+                      }));
+                    }}
+                    className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm font-semibold"
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="grid min-w-0 gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                    Barcode
+                    <input value={form.barcode} onChange={(e) => setForm((f) => ({ ...f, barcode: e.target.value }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs" />
+                  </label>
+                  <label className="grid min-w-0 gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                    SKU
+                    <input value={form.skuCode} onChange={(e) => setForm((f) => ({ ...f, skuCode: e.target.value }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs" />
+                  </label>
+                  <label className="grid min-w-0 gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                    Cost Nu
+                    <input value={form.costPrice} onChange={(e) => setForm((f) => ({ ...f, costPrice: rawAmount(e.target.value) }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs tabular-nums" />
+                  </label>
+                  <label className="grid min-w-0 gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                    Sell Nu
+                    <input value={form.netPrice} onChange={(e) => setForm((f) => ({ ...f, netPrice: rawAmount(e.target.value) }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm font-bold tabular-nums" />
+                  </label>
+                </div>
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  GST rate
+                  <input value={form.gstRate} onChange={(e) => setForm((f) => ({ ...f, gstRate: rawAmount(e.target.value) }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+                </label>
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  Description
+                  <input value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
+                </label>
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  KDS station
+                  <select value={form.station} onChange={(e) => setForm((f) => ({ ...f, station: e.target.value as (typeof STATIONS)[number] }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm">
+                    {STATIONS.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  Sell size
+                  <select value={form.sellSize} onChange={(e) => setForm((f) => ({ ...f, sellSize: e.target.value as "" | SellSize }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm">
+                    <option value="">None (food / no drain)</option>
+                    {SELL_SIZES.map((s) => (
+                      <option key={s.id} value={s.id}>{s.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">
+                  Stock SKU
+                  <select value={form.inventorySkuCode} onChange={(e) => setForm((f) => ({ ...f, inventorySkuCode: e.target.value }))} className="w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs">
+                    <option value="">— none —</option>
+                    {barSkus.map((s) => (
+                      <option key={s.id} value={s.code}>{s.code} · {s.name} · {s.onHand} {s.uom}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold">
+                  <input type="checkbox" checked={form.active} onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))} />
+                  Active on POS
+                </label>
+                <p className="m-0 text-[10px] text-[var(--hos-ink-3)]">
+                  Guest table QR stays on the dining QR page. This hub is the staff catalog for POS and stock.
+                </p>
+                {form.id ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      const hit = items.find((m) => m.id === form.id);
+                      if (hit) toggleActive(hit);
+                    }}
+                  >
+                    {form.active ? "Deactivate" : "Activate"}
+                  </Button>
+                ) : null}
               </div>
-              <input
-                value={form.description}
-                onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                placeholder="Description"
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-xs"
-              />
-            </label>
-
-            <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              Net price (Nu, before SC/GST)
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={form.netPrice}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, netPrice: e.target.value }))
-                }
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-sm font-bold tabular-nums"
-              />
-            </label>
-
-            <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-              KDS station
-              <select
-                value={form.station}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    station: e.target.value as (typeof STATIONS)[number],
-                  }))
-                }
-                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-2 py-2 text-sm font-semibold"
-              >
-                {STATIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] p-2.5">
-              <div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                Bar / stock link
-              </div>
-              <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                Sell size
-                <select
-                  value={form.sellSize}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      sellSize: e.target.value as "" | SellSize,
-                    }))
-                  }
-                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm font-semibold"
-                >
-                  <option value="">None (food / no drain)</option>
-                  {SELL_SIZES.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="mt-2 grid gap-1 text-[10px] font-bold uppercase tracking-wide text-[var(--hos-ink-3)]">
-                Stock SKU code
-                <select
-                  value={form.inventorySkuCode}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      inventorySkuCode: e.target.value,
-                    }))
-                  }
-                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs font-semibold"
-                >
-                  <option value="">— none —</option>
-                  {barSkus.map((s) => (
-                    <option key={s.id} value={s.code}>
-                      {s.code} · {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="m-0 mt-2 text-[10px] leading-snug text-[var(--hos-ink-3)]">
-                Purchase GRN to this code raises on-hand; POS settle of this sell size drains it.
-              </p>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs font-semibold text-[var(--hos-ink)]">
-              <input
-                type="checkbox"
-                checked={form.active}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, active: e.target.checked }))
-                }
-              />
-              Active on POS
-            </label>
-
-            <Button
-              className="hos-btn-ink !min-h-11 w-full"
-              disabled={saving}
-              onClick={save}
-            >
-              <Plus className="mr-1 size-4" aria-hidden />
-              {form.id ? "Save changes" : "Create menu item"}
-            </Button>
-          </GlassPanel>
+          </DeskSidebar>
         </div>
-      </div>
-    </ModuleFrame>
+      </SheetGrid>
+      <SheetContextMenu
+        open={Boolean(sheetMenu.menu)}
+        x={sheetMenu.menu?.x ?? 0}
+        y={sheetMenu.menu?.y ?? 0}
+        items={sheetMenu.menu?.items ?? []}
+        onClose={sheetMenu.close}
+      />
+    </SheetFrame>
   );
 }

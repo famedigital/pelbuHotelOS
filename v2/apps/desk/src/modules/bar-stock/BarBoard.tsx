@@ -19,7 +19,7 @@ import {
   type BarIssueReason,
   type BarMove,
 } from "../../lib/bar-stock-api";
-import { shortTime } from "./bar-ui";
+import { Bottle3DGauge, shortTime } from "./bar-ui";
 
 type Chip = "all" | "low" | "variance" | "oversold";
 
@@ -261,10 +261,33 @@ function ChipBtn({
   );
 }
 
+function bottleFillPct(i: BarBoardItem): number {
+  if (i.shelf.negative) return 0;
+  if (i.unit === "ml" && i.bottleMl && i.bottleMl > 0) {
+    if (i.shelf.openMl > 0) return Math.round((i.shelf.openMl / i.bottleMl) * 100);
+    return i.shelf.fullBottles > 0 ? 100 : 0;
+  }
+  if (i.parLevelBase > 0 && i.bottleMl) {
+    return Math.min(100, Math.round(((i.shelf.fullBottles || 0) / (i.parLevelBase / i.bottleMl)) * 100));
+  }
+  return i.shelf.fullBottles > 0 ? 100 : 0;
+}
+
+function bottleColor(group: BarGroup | null | undefined, belowPar: boolean): "amber" | "gold" | "emerald" | "ruby" | "clear" {
+  if (belowPar) return "ruby";
+  if (group === "whisky" || group === "rum") return "amber";
+  if (group === "beer") return "gold";
+  if (group === "wine") return "ruby";
+  if (group === "vodka" || group === "gin" || group === "local_ara") return "clear";
+  return "emerald";
+}
+
 function BoardRow({ item: i, active, onOpen }: { item: BarBoardItem; active: boolean; onOpen: () => void }) {
   const v = i.lastVarianceBase;
   const short = v != null && v < -1e-6;
   const over = v != null && v > 1e-6;
+  const fillPct = bottleFillPct(i);
+  const tint = bottleColor(i.barGroup, i.belowPar || i.shelf.negative);
   return (
     <tr
       onClick={onOpen}
@@ -275,16 +298,21 @@ function BoardRow({ item: i, active, onOpen }: { item: BarBoardItem; active: boo
       ].join(" ")}
       data-testid={`bar-row-${i.code}`}
     >
-      <td className="px-3 py-2.5">
-        <div className="flex items-center gap-1.5">
-          <Wine className="size-3.5 text-[var(--hos-brass)]" aria-hidden />
-          <strong className="text-[var(--hos-ink)]">{i.name}</strong>
-          {i.oversoldSinceCount > 0 ? <Badge tone="danger">Oversold ×{i.oversoldSinceCount}</Badge> : null}
-          {!i.trackBar ? <Badge tone="muted">Not on board</Badge> : null}
-        </div>
-        <div className="text-[10.5px] text-[var(--hos-ink-3)]">
-          {i.code}
-          {i.barGroup ? ` · ${BAR_GROUP_LABEL[i.barGroup]}` : ""}
+      <td className="px-3 py-2">
+        <div className="flex items-center gap-2.5">
+          <Bottle3DGauge pct={fillPct} color={tint} size="sm" label={`${i.name} ${fillPct}%`} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <strong className="text-[var(--hos-ink)]">{i.name}</strong>
+              {i.oversoldSinceCount > 0 ? <Badge tone="danger">Oversold ×{i.oversoldSinceCount}</Badge> : null}
+              {!i.trackBar ? <Badge tone="muted">Not on board</Badge> : null}
+            </div>
+            <div className="text-[10.5px] text-[var(--hos-ink-3)]">
+              {i.code}
+              {i.barGroup ? ` · ${BAR_GROUP_LABEL[i.barGroup]}` : ""}
+              {i.unit === "ml" && i.shelf.openMl > 0 ? ` · Open ${fillPct}%` : ""}
+            </div>
+          </div>
         </div>
       </td>
       <td className="px-3 py-2.5 text-[var(--hos-ink-2)]">

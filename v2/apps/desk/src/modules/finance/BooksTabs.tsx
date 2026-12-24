@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Badge, Button, EmptyState } from "@hos-v2/ui";
 import type { HotelBooks, LedgerLine } from "@hos-v2/domain";
 import type { DayBookRow } from "../../lib/finance-books-api";
-import { Kpi, TableShell, TD, TH, csv, nu } from "./finance-ui";
+import { TableShell, TD, TH, csv, nu } from "./finance-ui";
 
 function LedgerTable({ rows, highlight }: { rows: LedgerLine[]; highlight?: (r: LedgerLine) => boolean }) {
   const dr = rows.reduce((s, r) => s + r.debit, 0);
@@ -48,13 +48,10 @@ function exportLedger(name: string, books: HotelBooks, rows: LedgerLine[]) {
 export function ProfitLossTab({ books }: { books: HotelBooks }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <Kpi label="Sales (net of GST)" value={nu(books.salesNet)} />
-        <Kpi label="Cost of sales" value={nu(books.cogs)} />
-        <Kpi label="Gross profit" value={nu(books.gross)} tone={books.gross >= 0 ? "good" : "bad"} />
-        <Kpi label="Operating expenses" value={nu(books.opex)} />
-        <Kpi label={books.net >= 0 ? "Net profit" : "Net loss"} value={nu(books.net)} tone={books.net >= 0 ? "good" : "bad"} />
-      </div>
+      <p className="m-0 text-[12px] font-semibold tabular-nums text-[var(--hos-ink-2)]">
+        Sales {nu(books.salesNet)} · COS {nu(books.cogs)} · Gross {nu(books.gross)} · Opex {nu(books.opex)} ·{" "}
+        {books.net >= 0 ? "Net profit" : "Net loss"} {nu(books.net)}
+      </p>
       <div className="flex justify-end">
         <Button size="sm" variant="secondary" onClick={() => exportLedger("profit-loss", books, books.pnlRows)}>
           <Download className="mr-1 size-3.5" /> CSV
@@ -164,11 +161,9 @@ export function DayBookTab({ rows, from, to }: { rows: DayBookRow[]; from: strin
           <Download className="mr-1 size-3.5" /> CSV
         </Button>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        <Kpi label="In" value={nu(inflow)} tone="good" />
-        <Kpi label="Out" value={nu(outflow)} tone="bad" />
-        <Kpi label="Net" value={nu(inflow - outflow)} />
-      </div>
+      <p className="m-0 text-[12px] font-semibold tabular-nums text-[var(--hos-ink-2)]">
+        In {nu(inflow)} · Out {nu(outflow)} · Net {nu(inflow - outflow)}
+      </p>
       {shown.length === 0 ? (
         <EmptyState title="Nothing in the day book" description="No payments, sales, purchases or vouchers in this period." />
       ) : (

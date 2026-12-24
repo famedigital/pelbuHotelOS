@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useTransition, type ReactNode } from "react";
-import { Download, Plus, X } from "lucide-react";
+import { Download, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, EmptyState } from "@hos-v2/ui";
+import { Badge, Button, DeskSidebar, EmptyState } from "@hos-v2/ui";
 import { ACCOUNT_GROUP_LABEL, type AccountGroup } from "@hos-v2/domain";
 import {
   createExpense,
@@ -53,14 +53,24 @@ export function ExpenseTab({ from, to, onPosted }: { from: string; to: string; o
     toast.success(`Exported ${res.rows} expenses`, { description: res.filename });
   }
 
-  const afterSave = () => {
-    setPanel({ kind: "none" });
+  const afterSave = (keepOpen = false) => {
+    if (!keepOpen) setPanel({ kind: "none" });
     expenses.reload();
     onPosted();
   };
 
+  const recentPayees = useMemo(() => {
+    const seen = new Set<string>();
+    for (const row of all) {
+      const name = row.payee.trim();
+      if (name) seen.add(name);
+    }
+    return [...seen].slice(0, 24);
+  }, [all]);
+
   return (
-    <div className="relative flex min-h-[420px] flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto">
       {expenses.error ? <LoadError message={expenses.error} onRetry={expenses.reload} /> : null}
       {heads.error ? <LoadError message={heads.error} onRetry={heads.reload} /> : null}
 
@@ -94,7 +104,7 @@ export function ExpenseTab({ from, to, onPosted }: { from: string; to: string; o
             disabled={!heads.data}
             data-testid="finance-new-expense"
           >
-            <Plus className="mr-1 size-3.5" /> Expense
+            <Plus className="mr-1 size-3.5" /> Record expense
           </Button>
         </div>
       </div>
@@ -151,9 +161,16 @@ export function ExpenseTab({ from, to, onPosted }: { from: string; to: string; o
           </tbody>
         </TableShell>
       )}
+      </div>
 
       {panel.kind === "expense" && heads.data ? (
-        <ExpensePanel heads={heads.data} defaultDate={to} onClose={() => setPanel({ kind: "none" })} onSaved={afterSave} />
+        <ExpensePanel
+          heads={heads.data}
+          recentPayees={recentPayees}
+          onClose={() => setPanel({ kind: "none" })}
+          onSaved={afterSave}
+          onHeadCreated={() => heads.reload()}
+        />
       ) : null}
       {panel.kind === "head" ? (
         <HeadPanel
@@ -166,30 +183,37 @@ export function ExpenseTab({ from, to, onPosted }: { from: string; to: string; o
         />
       ) : null}
       {panel.kind === "void" ? (
-        <VoidPanel row={panel.row} onClose={() => setPanel({ kind: "none" })} onSaved={afterSave} />
+        <VoidPanel row={panel.row} onClose={() => setPanel({ kind: "none" })} onSaved={() => afterSave()} />
       ) : null}
     </div>
   );
 }
 
-export function PanelShell({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function todayThimphu(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Thimphu" });
+}
+
+function SidebarShell({
+  kicker,
+  title,
+  badge,
+  onClose,
+  children,
+  footer,
+  testId,
+}: {
+  kicker: string;
+  title: string;
+  badge?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  testId: string;
+}) {
   return (
-    <div
-      className="absolute inset-x-0 top-0 z-20 rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-4 shadow-xl"
-      role="group"
-      aria-label={title}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="m-0 text-sm font-bold">{title}</h3>
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 hover:bg-black/5">
-          <X className="size-4" />
-        </button>
-      </div>
+    <DeskSidebar open kicker={kicker} title={title} badge={badge} onClose={onClose} footer={footer} testId={testId}>
       {children}
-    </div>
+    </DeskSidebar>
   );
 }
 
@@ -204,17 +228,19 @@ export function groupHeads(heads: AccountHead[]): [string, AccountHead[]][] {
 
 function ExpensePanel({
   heads,
-  defaultDate,
+  recentPayees,
   onClose,
   onSaved,
+  onHeadCreated,
 }: {
   heads: AccountHead[];
-  defaultDate: string;
+  recentPayees: string[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (keepOpen?: boolean) => void;
+  onHeadCreated: () => void;
 }) {
-  const today = new Date().toISOString().slice(0, 10);
-  const [date, setDate] = useState(defaultDate < today ? defaultDate : today);
+  const today = todayThimphu();
+  const [date, setDate] = useState(today);
   const [headId, setHeadId] = useState("");
   const [amount, setAmount] = useState("");
   const [tds, setTds] = useState("");
@@ -223,13 +249,32 @@ function ExpensePanel({
   const [mode, setMode] = useState<"cash" | "bank">("cash");
   const [journal, setJournal] = useState("");
   const [pending, start] = useTransition();
+  const [addingHead, setAddingHead] = useState(false);
+  const [newHeadName, setNewHeadName] = useState("");
+  const [newHeadDept, setNewHeadDept] = useState("Admin");
+  const [newHeadGroup, setNewHeadGroup] = useState<AccountGroup>("indirect_expense");
+  const [headBusy, setHeadBusy] = useState(false);
   const key = useRef(newIdempotencyKey());
 
+  const selected = heads.find((h) => h.id === headId);
+  const direct = selected?.accountGroup === "direct_expense" || selected?.accountGroup === "stock";
+  const departments = [...new Set(heads.map((h) => h.department))];
   const amt = Number(amount) || 0;
   const tdsN = Number(tds) || 0;
   const canSave = Boolean(headId) && amt > 0 && tdsN <= amt && (mode === "cash" || journal.trim() !== "") && !pending;
 
-  function save() {
+  function resetForm() {
+    setDate(today);
+    setAmount("");
+    setTds("");
+    setPayee("");
+    setNote("");
+    setJournal("");
+    setMode("cash");
+    key.current = newIdempotencyKey();
+  }
+
+  function save(keepOpen: boolean) {
     if (!canSave) return;
     start(async () => {
       const res = await createExpense(
@@ -250,20 +295,101 @@ function ExpensePanel({
         return;
       }
       toast.success(res.data.replay ? "Expense already saved" : `Expense ${nu(amt)} saved`);
-      key.current = newIdempotencyKey();
-      onSaved();
+      if (keepOpen) resetForm();
+      onSaved(keepOpen);
     });
   }
 
+  async function addHead() {
+    const name = newHeadName.trim();
+    const department = newHeadDept.trim();
+    if (!name || !department || headBusy) return;
+    setHeadBusy(true);
+    const res = await upsertAccountHead({
+      department,
+      name,
+      accountGroup: newHeadGroup,
+      gstHintPct: 0,
+    });
+    setHeadBusy(false);
+    if (!res.ok) {
+      toast.error("Head not saved", { description: res.error });
+      return;
+    }
+    setHeadId(res.data.id);
+    setNewHeadName("");
+    setAddingHead(false);
+    onHeadCreated();
+    toast.success(`${department} · ${name} added`);
+  }
+
   return (
-    <PanelShell title="New expense" onClose={onClose}>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className={LABEL}>
-          Date
-          <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} className={FIELD} />
-        </label>
-        <label className={`${LABEL} sm:col-span-2`}>
-          Account head
+    <SidebarShell
+      kicker="Expense"
+      title="Record expense"
+      testId="finance-expense-sidebar"
+      onClose={onClose}
+      badge={
+        selected ? (
+          <span className="rounded-full border border-[var(--hos-line)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--hos-ink-2)]">
+            {direct ? "Direct" : "Indirect"}
+          </span>
+        ) : null
+      }
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="secondary" disabled={!canSave} onClick={() => save(true)} data-testid="finance-expense-save-another">
+            Save & add another
+          </Button>
+          <Button size="sm" disabled={!canSave} onClick={() => save(false)} data-testid="finance-expense-save">
+            {pending ? "Saving…" : "Save expense"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2.5">
+          <label className={LABEL}>
+            Amount (Nu)
+            <span className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono text-sm font-bold text-[var(--hos-ink-3)]">Nu</span>
+              <input
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmount(rawAmount(e.target.value))}
+                placeholder="0"
+                className="w-full bg-transparent font-mono text-2xl font-bold tabular-nums text-[var(--hos-ink)] outline-none"
+                data-testid="finance-expense-amount"
+              />
+            </span>
+          </label>
+        </div>
+
+        <div className={LABEL}>
+          Paid by
+          <div className="grid grid-cols-2 gap-2">
+            {(["cash", "bank"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                className={`rounded-xl border px-2 py-2 text-xs font-semibold capitalize ${
+                  mode === m ? "border-[var(--hos-primary)] text-[var(--hos-primary)]" : "border-[var(--hos-line)] text-[var(--hos-ink-2)]"
+                }`}
+              >
+                {m === "bank" ? "Bank" : "Cash"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-bold uppercase text-[var(--hos-ink-3)]">Account head</span>
+            <button type="button" className="text-[11px] font-semibold text-[var(--hos-primary)]" onClick={() => setAddingHead((v) => !v)}>
+              {addingHead ? "Close" : "New head"}
+            </button>
+          </div>
           <select value={headId} onChange={(e) => setHeadId(e.target.value)} className={FIELD} data-testid="finance-expense-head">
             <option value="">Select head…</option>
             {groupHeads(heads).map(([dept, list]) => (
@@ -276,63 +402,83 @@ function ExpensePanel({
               </optgroup>
             ))}
           </select>
-        </label>
-        <label className={LABEL}>
-          Amount (Nu.)
-          <input
-            inputMode="decimal"
-            value={amount}
-            onChange={(e) => setAmount(rawAmount(e.target.value))}
-            className={`${FIELD} font-mono`}
-            data-testid="finance-expense-amount"
-          />
-        </label>
-        <label className={LABEL}>
-          TDS withheld
-          <input inputMode="decimal" value={tds} onChange={(e) => setTds(rawAmount(e.target.value))} className={`${FIELD} font-mono`} />
-        </label>
-        <label className={LABEL}>
-          Payee
-          <input value={payee} onChange={(e) => setPayee(e.target.value)} className={FIELD} maxLength={120} />
-        </label>
-        <div className={LABEL}>
-          Paid by
-          <div className="flex gap-1">
-            {(["cash", "bank"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMode(m)}
-                className={`flex-1 rounded-lg border px-2 py-2 text-xs font-semibold capitalize ${
-                  mode === m ? "border-[var(--hos-primary)] text-[var(--hos-primary)]" : "border-[var(--hos-line)]"
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
+          {addingHead ? (
+            <div className="mt-1 grid gap-2 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
+              <input
+                value={newHeadName}
+                onChange={(e) => setNewHeadName(e.target.value)}
+                placeholder="Head name"
+                className={FIELD}
+                maxLength={60}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  list="finance-expense-departments"
+                  value={newHeadDept}
+                  onChange={(e) => setNewHeadDept(e.target.value)}
+                  className={FIELD}
+                  maxLength={40}
+                />
+                <datalist id="finance-expense-departments">
+                  {departments.map((d) => (
+                    <option key={d} value={d} />
+                  ))}
+                </datalist>
+                <select value={newHeadGroup} onChange={(e) => setNewHeadGroup(e.target.value as AccountGroup)} className={FIELD}>
+                  {GROUPS.map((g) => (
+                    <option key={g} value={g}>{ACCOUNT_GROUP_LABEL[g]}</option>
+                  ))}
+                </select>
+              </div>
+              <Button size="sm" disabled={headBusy || !newHeadName.trim()} onClick={() => void addHead()}>
+                {headBusy ? "Saving…" : "Add head"}
+              </Button>
+            </div>
+          ) : null}
         </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className={LABEL}>
+            Date
+            <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} className={FIELD} />
+          </label>
+          <label className={LABEL}>
+            TDS withheld
+            <input inputMode="decimal" value={tds} onChange={(e) => setTds(rawAmount(e.target.value))} className={`${FIELD} font-mono`} />
+          </label>
+        </div>
+
         {mode === "bank" ? (
           <label className={LABEL}>
             Journal / cheque no.
             <input value={journal} onChange={(e) => setJournal(e.target.value)} className={FIELD} maxLength={64} />
           </label>
         ) : null}
-        <label className={`${LABEL} sm:col-span-3`}>
-          Note
-          <input value={note} onChange={(e) => setNote(e.target.value)} className={FIELD} maxLength={500} />
+
+        <label className={LABEL}>
+          Payee
+          <input
+            list="finance-expense-payees"
+            value={payee}
+            onChange={(e) => setPayee(e.target.value)}
+            className={FIELD}
+            maxLength={120}
+            placeholder="Who was paid?"
+          />
+          <datalist id="finance-expense-payees">
+            {recentPayees.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
         </label>
+
+        <label className={LABEL}>
+          Note
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} className={`${FIELD} min-h-[72px] resize-none`} maxLength={500} />
+        </label>
+        {tdsN > amt ? <p className="m-0 text-xs text-[var(--hos-ruby)]">TDS cannot exceed the amount.</p> : null}
       </div>
-      {tdsN > amt ? <p className="mt-2 text-xs text-[var(--hos-ruby)]">TDS cannot exceed the amount.</p> : null}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={save} disabled={!canSave} data-testid="finance-expense-save">
-          {pending ? "Saving…" : amt > 0 ? `Save ${nu(amt)}` : "Save"}
-        </Button>
-      </div>
-    </PanelShell>
+    </SidebarShell>
   );
 }
 
@@ -376,8 +522,18 @@ export function HeadPanel({
   }
 
   return (
-    <PanelShell title="Add account head" onClose={onClose}>
-      <div className="grid gap-3 sm:grid-cols-4">
+    <SidebarShell
+      kicker="Head"
+      title="Add account head"
+      testId="finance-head-sidebar"
+      onClose={onClose}
+      footer={
+        <Button className="w-full" onClick={save} disabled={!canSave} data-testid="finance-head-save">
+          {pending ? "Saving…" : "Add head"}
+        </Button>
+      }
+    >
+      <div className="grid gap-3">
         <label className={LABEL}>
           Department
           <input
@@ -415,15 +571,7 @@ export function HeadPanel({
       <p className="mt-2 text-[11px] text-[var(--hos-ink-3)]">
         Stock purchase heads feed cost of sales through stock lots; direct and indirect heads go straight to the P&amp;L.
       </p>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={save} disabled={!canSave} data-testid="finance-head-save">
-          {pending ? "Saving…" : "Add head"}
-        </Button>
-      </div>
-    </PanelShell>
+    </SidebarShell>
   );
 }
 
@@ -431,20 +579,14 @@ function VoidPanel({ row, onClose, onSaved }: { row: ExpenseEntry; onClose: () =
   const [reason, setReason] = useState("");
   const [pending, start] = useTransition();
   return (
-    <PanelShell title={`Void ${row.head} ${nu(row.amount)}`} onClose={onClose}>
-      <p className="m-0 mb-2 text-xs text-[var(--hos-ink-2)]">
-        The row stays in the register marked void. Record a corrected expense afterwards if needed.
-      </p>
-      <label className={LABEL}>
-        Reason
-        <input value={reason} onChange={(e) => setReason(e.target.value)} className={FIELD} maxLength={300} autoFocus />
-      </label>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
+    <SidebarShell
+      kicker="Void"
+      title={`Void ${row.head}`}
+      testId="finance-expense-void-sidebar"
+      onClose={onClose}
+      footer={
         <Button
-          size="sm"
+          className="w-full"
           disabled={reason.trim().length < 3 || pending}
           onClick={() =>
             start(async () => {
@@ -460,7 +602,16 @@ function VoidPanel({ row, onClose, onSaved }: { row: ExpenseEntry; onClose: () =
         >
           {pending ? "Voiding…" : "Void expense"}
         </Button>
-      </div>
-    </PanelShell>
+      }
+    >
+      <p className="m-0 mb-2 text-xs text-[var(--hos-ink-2)]">
+        The row stays in the register marked void. Record a corrected expense afterwards if needed.
+      </p>
+      <p className="m-0 mb-3 font-mono text-sm font-bold tabular-nums">{nu(row.amount)}</p>
+      <label className={LABEL}>
+        Reason
+        <input value={reason} onChange={(e) => setReason(e.target.value)} className={FIELD} maxLength={300} autoFocus />
+      </label>
+    </SidebarShell>
   );
 }

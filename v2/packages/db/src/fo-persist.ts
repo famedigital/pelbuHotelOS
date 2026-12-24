@@ -829,15 +829,15 @@ export async function holdRoomPersist(input: {
         if (assigned.some((a) => a.booking_line_id !== input.bookingLineId)) {
           return { ok: false as const, error: "Room was just taken", code: "CONFLICT" };
         }
-        const held = await tx<{ staff_id: string; hold_token: string }>(
-          `SELECT staff_id, hold_token::text
+        const held = await tx<{ hold_token: string }>(
+          `SELECT hold_token::text
              FROM v2.room_holds
             WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date
               AND released_at IS NULL
             FOR UPDATE`,
           [input.propertyId, input.roomId, stayDate],
         );
-        const other = held.find((h) => h.staff_id !== input.staffId);
+        const other = held.find((h) => h.hold_token !== input.holdToken);
         if (other) {
           return { ok: false as const, error: "Room was just taken", code: "HELD" };
         }
@@ -849,16 +849,16 @@ export async function holdRoomPersist(input: {
           `SELECT id::text
              FROM v2.room_holds
             WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date
-              AND released_at IS NULL AND staff_id = $4
+              AND released_at IS NULL AND hold_token = $4::uuid
             FOR UPDATE`,
-          [input.propertyId, input.roomId, stayDate, input.staffId],
+          [input.propertyId, input.roomId, stayDate, input.holdToken],
         );
         if (mine[0]) {
           await tx(
             `UPDATE v2.room_holds
-                SET hold_token = $2::uuid, expires_at = $3::timestamptz, booking_line_id = $4::uuid
+                SET expires_at = $2::timestamptz, booking_line_id = $3::uuid, staff_id = $4
               WHERE id = $1::uuid`,
-            [mine[0].id, input.holdToken, expiresAt, input.bookingLineId ?? null],
+            [mine[0].id, expiresAt, input.bookingLineId ?? null, input.staffId],
           );
         } else {
           await tx(
@@ -927,6 +927,7 @@ export async function assignRoomsPersist(
     /** Move from this night only — earlier nights keep their room. */
     fromDate?: string;
     staffId?: string;
+    holdToken?: string | null;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -946,15 +947,15 @@ export async function assignRoomsPersist(
         if (assigned.some((a) => a.booking_line_id !== input.bookingLineId)) {
           throw new Error("ROOM_TAKEN");
         }
-        const held = await tx<{ staff_id: string }>(
-          `SELECT staff_id
+        const held = await tx<{ hold_token: string }>(
+          `SELECT hold_token::text
              FROM v2.room_holds
             WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date
               AND released_at IS NULL AND expires_at > now()
             FOR UPDATE`,
           [input.propertyId, input.roomId, stayDate],
         );
-        if (held.some((h) => h.staff_id !== (input.staffId ?? ""))) {
+        if (held.some((h) => h.hold_token !== (input.holdToken ?? ""))) {
           throw new Error("ROOM_HELD");
         }
       }

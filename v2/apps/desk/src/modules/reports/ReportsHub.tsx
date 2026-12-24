@@ -81,8 +81,12 @@ export function ReportsHub() {
       setLoading(false);
       if (!res.ok) {
         if (res.error === "ABORTED") return;
-        setError(res.error);
-        toast.error("Reports unavailable", { description: res.error });
+        const message =
+          res.error === "DATABASE_REQUIRED"
+            ? "Reports need the hotel database"
+            : res.error;
+        setError(message);
+        toast.error("Reports unavailable", { description: message });
         return;
       }
       setCatalog(res.data);

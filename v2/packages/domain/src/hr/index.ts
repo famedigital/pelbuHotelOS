@@ -6,4 +6,5 @@ export {
   shiftCoversLocalNow,
   type StaffShiftWindow,
 } from "./desk-shift-gate.js";
+export { DESK_PIN_PATTERN, deskPinError } from "./desk-pin.js";
 export { calculatePayrollLine, type PayrollLineInput, type PayrollLineResult } from "./payroll.js";

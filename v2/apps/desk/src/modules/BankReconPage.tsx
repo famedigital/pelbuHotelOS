@@ -15,10 +15,11 @@ import {
   Button,
   EmptyState,
   GlassPanel,
-  KpiCard,
   MorphTabs,
-  ModuleFrame,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
 } from "@hos-v2/ui";
 import { formatNu, useEnterpriseOpsStore } from "../lib/enterprise-ops-store";
 import { useExtrasStore } from "../lib/extras-store";
@@ -114,7 +115,6 @@ export function BankReconPage() {
   const statementRows =
     tab === "all" ? bankLines : bankLines.filter((l) => l.bankCode === tab);
   const openLines = bankLines.filter((l) => l.status === "open");
-  const openAmt = openLines.reduce((s, l) => s + l.amountBtn, 0);
   const openShift = tillShifts.find((t) => !t.closedAt);
   const reconSummary = useMemo(
     () => buildBankReconSummary(bankLines),
@@ -306,6 +306,38 @@ export function BankReconPage() {
     ],
   );
 
+  const exportBankCsv = () => {
+    const rows = tab === "all" ? bankLines : bankLines.filter((l) => l.bankCode === tab);
+    const res = exportCsv(
+      `bank-recon-${tab}-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Date", "Bank", "Description", "Direction", "Amount", "Status"],
+      rows.map((l) => [
+        l.txnDate,
+        l.bankCode,
+        l.description,
+        l.direction,
+        String(l.amountBtn),
+        l.status,
+      ]),
+    );
+    toast.success(`Exported ${res.rows} lines`, {
+      description: res.filename,
+    });
+  };
+
+  const pushBank = (code: "bob" | "bnb" | "drukpnb") => {
+    start(async () => {
+      const res = await pushBankStatementRemote({ bankCode: code });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      toast.success(`${BANK_LABEL[code]} imported`, {
+        description: `Statement ${res.statementId.slice(0, 8)} · Postgres`,
+      });
+    });
+  };
+
   const applySuggestion = (s: MatchSuggestion) => {
     start(() => {
       void (async () => {
@@ -341,99 +373,45 @@ export function BankReconPage() {
   };
 
   return (
-    <ModuleFrame
-      title="Bank Reconciliation"
-      description="Statement match · till bridge"
-      actions={
-        <StatusLegend
-          dense
-          items={[
-            { id: "match", label: "Matched", swatch: "var(--hos-emerald)" },
-            { id: "open", label: "Open", swatch: "var(--hos-brass)" },
-            { id: "in", label: "In", swatch: "var(--hos-primary)" },
-            { id: "out", label: "Out", swatch: "var(--hos-ruby)" },
-          ]}
-        />
-      }
-    >
-    <div className="flex flex-col gap-4">
-      <div>
-        <div className="flex items-center gap-2">
-          <Banknote className="size-6 text-[var(--hos-primary)]" aria-hidden />
-          <h1 className="m-0 text-2xl font-bold text-[var(--hos-ink)]">
-            Bank recon
-          </h1>
-          <Badge tone="default">BoB · BNB · DrukPNB</Badge>
-        </div>
-        <p className="m-0 mt-0.5 text-xs text-[var(--hos-ink-3)]">
-          Unified cash timeline · smart match · close-day bridge to print
-        </p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <KpiCard label="Lines" value={String(reconSummary.totalLines)} />
-          <KpiCard
-            label="Matched"
-            value={String(reconSummary.matched)}
-            delta={`${reconSummary.matchPct}% match`}
+    <SheetFrame>
+      <SheetRibbon
+        title="Bank"
+        tabs={[
+          { id: "timeline", label: "Cash timeline" },
+          { id: "statements", label: "Statements" },
+        ]}
+        tab={view}
+        onTab={(id) => setView(id as ViewTab)}
+        chips={
+          <>
+            <span className="hos-sheet-chip">Lines {reconSummary.totalLines}</span>
+            <span className="hos-sheet-chip">Matched {reconSummary.matched}</span>
+            <span className="hos-sheet-chip">Open {reconSummary.open}</span>
+            <span className="hos-sheet-chip">Open in {formatNu(reconSummary.openIn)}</span>
+            <span className="hos-sheet-chip">Open out {formatNu(reconSummary.openOut)}</span>
+            <span className="hos-sheet-chip">Till {formatNu(tillBalance)}</span>
+          </>
+        }
+        more={
+          <SheetMoreMenu
+            items={[
+              { id: "csv", label: "Export CSV", onSelect: exportBankCsv },
+              { id: "bob", label: "Push BoB / mBoB", onSelect: () => pushBank("bob") },
+              { id: "bnb", label: "Push BNB", onSelect: () => pushBank("bnb") },
+              { id: "druk", label: "Push DrukPNB", onSelect: () => pushBank("drukpnb") },
+            ]}
           />
-          <KpiCard label="Open" value={String(reconSummary.open)} />
-          <KpiCard label="Open in" value={formatNu(reconSummary.openIn)} />
-          <KpiCard label="Open out" value={formatNu(reconSummary.openOut)} />
-        </div>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="hos-btn-tactile"
-            onClick={() => {
-              const rows =
-                tab === "all"
-                  ? bankLines
-                  : bankLines.filter((l) => l.bankCode === tab);
-              const res = exportCsv(
-                `bank-recon-${tab}-${new Date().toISOString().slice(0, 10)}.csv`,
-                ["Date", "Bank", "Description", "Direction", "Amount", "Status"],
-                rows.map((l) => [
-                  l.txnDate,
-                  l.bankCode,
-                  l.description,
-                  l.direction,
-                  String(l.amountBtn),
-                  l.status,
-                ]),
-              );
-              toast.success(`Exported ${res.rows} lines`, {
-                description: res.filename,
-              });
-            }}
-          >
-            <Printer className="mr-1 size-3.5" />
+        }
+        primary={
+          <Button size="sm" variant="secondary" onClick={exportBankCsv}>
             Export CSV
           </Button>
-          {(["bob", "bnb", "drukpnb"] as const).map((code) => (
-            <Button
-              key={code}
-              size="sm"
-              variant="secondary"
-              className="hos-btn-tactile"
-              onClick={() => {
-                start(async () => {
-                  const res = await pushBankStatementRemote({ bankCode: code });
-                  if (!res.ok) {
-                    toast.error(res.error);
-                    return;
-                  }
-                  toast.success(`${BANK_LABEL[code]} imported`, {
-                    description: `Statement ${res.statementId.slice(0, 8)} · Postgres`,
-                  });
-                });
-              }}
-            >
-              <ArrowDownToLine className="mr-1 size-3.5" />
-              Push {BANK_LABEL[code]}
-            </Button>
-          ))}
-        </div>
-        <GlassPanel className="mt-3 flex flex-col gap-2 p-3">
+        }
+      />
+      <SheetGrid>
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
+      <div>
+        <GlassPanel className="flex flex-col gap-2 p-2">
           <strong className="text-[10px] font-bold uppercase tracking-widest text-[var(--hos-ink-3)]">
             Drop / paste statement (BoB · BNB · DrukPNB)
           </strong>
@@ -550,17 +528,7 @@ export function BankReconPage() {
         </GlassPanel>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <KpiCard label="Open lines" value={openLines.length} />
-        <KpiCard label="Open amount" value={formatNu(openAmt)} />
-        <KpiCard
-          label="Matched"
-          value={bankLines.filter((l) => l.status === "matched").length}
-        />
-        <KpiCard label="Live till" value={formatNu(tillBalance)} delta="Drawer" />
-      </div>
-
-      <GlassPanel className="flex flex-col gap-3 p-3.5">
+      <GlassPanel className="flex flex-col gap-2 p-2">
         <strong className="text-xs font-semibold uppercase tracking-wide text-[var(--hos-ink-3)]">
           Close-day ritual
         </strong>
@@ -648,18 +616,7 @@ export function BankReconPage() {
         </div>
       </GlassPanel>
 
-      <MorphTabs
-        glowId="bankViewGlow"
-        value={view}
-        onChange={setView}
-        size="md"
-        items={[
-          { id: "timeline", label: "Cash timeline" },
-          { id: "statements", label: "Statements" },
-        ]}
-      />
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[1fr_300px]">
         <div className="flex flex-col gap-4">
           {view === "timeline" ? (
             <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3.5">
@@ -866,6 +823,7 @@ export function BankReconPage() {
         </GlassPanel>
       </div>
     </div>
-    </ModuleFrame>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

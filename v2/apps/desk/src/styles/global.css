@@ -345,3 +345,127 @@
     width: 80mm !important;
   }
 }
+
+.hos-desk-sidebar-root {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+
+.hos-desk-sidebar-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: color-mix(in srgb, var(--hos-ink) 28%, transparent);
+  cursor: pointer;
+}
+
+.hos-desk-sidebar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--hos-canvas);
+  border-left: 1px solid var(--hos-line);
+  box-shadow: -10px 0 30px -4px rgba(15, 23, 42, 0.12);
+  animation: hos-desk-sidebar-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+.hos-desk-sidebar-md {
+  width: min(100vw, 440px);
+}
+
+.hos-desk-sidebar-lg {
+  width: min(100vw, 560px);
+}
+
+.hos-desk-sidebar-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--hos-line);
+  padding: 0.85rem 1rem;
+}
+
+.hos-desk-sidebar-kicker {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hos-ink-3);
+}
+
+.hos-desk-sidebar-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.hos-desk-sidebar-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--hos-ink);
+}
+
+.hos-desk-sidebar-sub {
+  margin: 0.15rem 0 0;
+  font-size: 11px;
+  color: var(--hos-ink-3);
+}
+
+.hos-desk-sidebar-close {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hos-ink-2);
+  cursor: pointer;
+}
+
+.hos-desk-sidebar-close:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hos-desk-sidebar-body {
+  min-height: 0;
+  flex: 1;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+}
+
+.hos-desk-sidebar-foot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--hos-line);
+  padding: 0.75rem 1rem;
+}
+
+@keyframes hos-desk-sidebar-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hos-desk-sidebar {
+    animation: none;
+  }
+}

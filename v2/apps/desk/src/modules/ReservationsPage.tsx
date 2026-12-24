@@ -1,15 +1,20 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
-import { ChevronDown, Download, SlidersHorizontal, Users, X } from "lucide-react";
+import { ChevronDown, SlidersHorizontal, Users, X } from "lucide-react";
 import {
   Badge,
   Button,
   EmptyState,
-  GlassPanel,
-  ModuleFrame,
-  MorphTabs,
+  SheetContextMenu,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
+  compactStayDates,
+  copySheetText,
+  useSheetContextMenu,
 } from "@hos-v2/ui";
 import {
   formatNu,
@@ -179,28 +184,9 @@ export function ReservationsPage() {
   const [moneyChip, setMoneyChip] = useState<ResMoneyChip>("none");
   const [sort, setSort] = useState<ResSortKey>("arrival");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const exportRef = useRef<HTMLDivElement>(null);
+  const sheetMenu = useSheetContextMenu();
 
   const bd = businessDate || todayIso();
-
-  useEffect(() => {
-    if (!exportOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
-        setExportOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setExportOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [exportOpen]);
 
   useEffect(() => {
     if (params.get("fastBook") === "1") {
@@ -594,7 +580,6 @@ export function ReservationsPage() {
     "mt-1 block w-full rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]";
 
   const runExport = (kind: "csv" | "print" | "manifest") => {
-    setExportOpen(false);
     if (kind === "csv") exportCsv();
     else if (kind === "print") printList();
     else void exportManifest();
@@ -717,7 +702,7 @@ export function ReservationsPage() {
           onClick={() => toggleGroup(g.groupId)}
           data-testid="res-group-row"
         >
-          <td className="border-l-4 border-l-[var(--hos-brass)] px-3 py-2.5" colSpan={3}>
+          <td className="border-l-4 border-l-[var(--hos-brass)]" colSpan={2}>
             <button
               type="button"
               aria-expanded={open}
@@ -731,14 +716,14 @@ export function ReservationsPage() {
               {groupHeaderBody(g, open)}
             </button>
           </td>
-          <td className="px-3 py-2.5 tabular-nums text-[var(--hos-ink-2)]">
-            {g.checkIn} → {g.checkOut}
+          <td className="tabular-nums text-[var(--hos-ink-2)]">
+            {compactStayDates(g.checkIn, g.checkOut)}
           </td>
-          <td className="px-3 py-2.5 font-mono text-[var(--hos-ink-2)]">
+          <td className="font-mono text-[var(--hos-ink-2)]">
             {g.roomsAssigned}/{g.members.length}
           </td>
-          <td className="px-3 py-2.5 text-[11px] text-[var(--hos-teal)]">{g.agencyName ?? "—"}</td>
-          <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
+          <td className="truncate text-[11px] text-[var(--hos-teal)]">{g.agencyName ?? "—"}</td>
+          <td className="text-right tabular-nums font-semibold">
             {money.quoted ? (
               <QuotedNu amount={money.amount} />
             ) : (
@@ -747,7 +732,7 @@ export function ReservationsPage() {
               </span>
             )}
           </td>
-          <td className="px-3 py-2.5 text-right">
+          <td className="text-right">
             <Button
               size="sm"
               variant="ghost"
@@ -788,8 +773,8 @@ export function ReservationsPage() {
                                 <span className="truncate">{s.guestName}</span>
                                 <span>{flag}</span>
                               </div>
-                              <div className="font-mono text-[10px] text-[var(--hos-primary)]">
-                                {s.confirmationNo}
+                              <div className="text-[10px] text-[var(--hos-ink-3)]">
+                                {s.roomNumber ? `Rm ${s.roomNumber}` : "Unassigned"}
                               </div>
                             </div>
                             <Badge tone={statusTone(s.status, bal > 0.5)}>
@@ -798,7 +783,7 @@ export function ReservationsPage() {
                           </div>
                           <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--hos-ink-3)]">
                             <span className="tabular-nums">
-                              {s.checkIn} → {s.checkOut}
+                              {compactStayDates(s.checkIn, s.checkOut)}
                             </span>
                             <span>
                               {s.roomNumber ? `Rm ${s.roomNumber}` : "unassigned"}
@@ -886,22 +871,63 @@ export function ReservationsPage() {
 
   const renderDesktopStay = (s: Stay, nestedIndex?: number) => {
                       const bal = balances[s.id] ?? 0;
-                      const paid = paidById[s.id] ?? 0;
                       const flag = FLAG[s.nationality] ?? "🏳️";
                       const follow = isCheckoutUnpaid(s, bal);
                       return (
                         <motion.tr
                           key={s.id}
                           {...memberRowMotion(nestedIndex)}
-                          className="group hover:bg-[color-mix(in_srgb,var(--hos-primary)_4%,transparent)]"
+                          className="hos-sheet-row group"
+                          data-clickable="true"
+                          onClick={() => openStay(s.id)}
+                          onContextMenu={(e) =>
+                            sheetMenu.openAt(e, [
+                              { id: "open", label: "Open stay", onSelect: () => openStay(s.id) },
+                              {
+                                id: "copy",
+                                label: "Copy ref",
+                                onSelect: () => {
+                                  void copySheetText(s.confirmationNo).then((ok) => {
+                                    if (ok) toast.success("Ref copied");
+                                    else toast.error("Could not copy ref");
+                                  });
+                                },
+                              },
+                              ...(["confirmed", "held"].includes(s.status) && s.roomId
+                                ? [
+                                    {
+                                      id: "checkin",
+                                      label: "Check-in",
+                                      onSelect: () => {
+                                        void checkIn(s.id).then((res) => {
+                                          if (!res.ok) toast.error(res.error);
+                                          else toast.success(`Checked in · Rm ${s.roomNumber}`);
+                                        });
+                                      },
+                                    },
+                                  ]
+                                : []),
+                              ...(s.source === "agent" && bal > 0.5
+                                ? [
+                                    {
+                                      id: "statement",
+                                      label: "Statement",
+                                      onSelect: () =>
+                                        navigate(
+                                          `/agents?filter=unpaid&agent=${encodeURIComponent(
+                                            s.agencyName ?? "",
+                                          )}&print=1`,
+                                        ),
+                                    },
+                                  ]
+                                : []),
+                            ])
+                          }
                         >
-                          <td className="px-3 py-2.5">
-                            <div className="flex items-center gap-2.5">
-                              <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_6%,var(--hos-cell))] text-[10px] font-bold text-[var(--hos-ink-2)]">
-                                {initials(s.guestName)}
-                              </div>
+                          <td>
+                            <div className="flex items-center gap-2">
                               <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1 font-semibold text-[var(--hos-ink)]">
+                                <div className="flex items-center gap-1 font-semibold text-[var(--hos-ink)]">
                                   <span className="truncate">{s.guestName}</span>
                                   <span title={s.nationality}>{flag}</span>
                                   {s.vip ? <Badge tone="vip">VIP</Badge> : null}
@@ -910,35 +936,27 @@ export function ReservationsPage() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold text-[var(--hos-primary)]">
-                            {s.confirmationNo}
-                          </td>
-                          <td className="px-3 py-2.5">
+                          <td>
                             <Badge tone={statusTone(s.status, bal > 0.5)}>
                               {s.status.replace("_", " ")}
                             </Badge>
                           </td>
-                          <td className="px-3 py-2.5 tabular-nums text-[var(--hos-ink-2)]">
-                            {s.checkIn} → {s.checkOut}
+                          <td className="whitespace-nowrap tabular-nums text-[var(--hos-ink-2)]">
+                            {compactStayDates(s.checkIn, s.checkOut)}
                           </td>
-                          <td className="px-3 py-2.5">
+                          <td>
                             {s.roomNumber ? (
-                              <span className="rounded-md bg-[color-mix(in_srgb,var(--hos-primary)_10%,transparent)] px-2 py-0.5 font-mono font-bold text-[var(--hos-primary)]">
+                              <span className="font-mono font-bold text-[var(--hos-primary)]">
                                 {s.roomNumber}
                               </span>
                             ) : (
                               <span className="text-[var(--hos-ruby)]">—</span>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-[var(--hos-ink-2)]">
-                            <div className="capitalize">{s.source.replace("_", " ")}</div>
-                            {s.agencyName ? (
-                              <div className="text-[10px] text-[var(--hos-teal)]">
-                                {s.agencyName}
-                              </div>
-                            ) : null}
+                          <td className="max-w-[160px] truncate text-[var(--hos-ink-2)]">
+                            {s.agencyName ?? s.source.replace("_", " ")}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums">
+                          <td className="text-right tabular-nums">
                             {stayShowsQuote(s) ? (
                               <div className="font-semibold">
                                 <QuotedNu amount={stayQuotedTotal(rooms, s)} />
@@ -952,161 +970,38 @@ export function ReservationsPage() {
                                 {formatNu(bal)}
                               </div>
                             )}
-                            {paid > 0.5 ? (
-                              <div className="text-[11px] text-[var(--hos-ink-3)]">
-                                paid {formatNu(paid)}
-                              </div>
-                            ) : null}
                           </td>
-                          <td className="px-3 py-2.5 text-right">
-                            <div className="flex justify-end gap-1 opacity-90">
-                              {["confirmed", "held"].includes(s.status) && s.roomId ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void (async () => {
-                                      const res = await checkIn(s.id);
-                                      if (!res.ok) toast.error(res.error);
-                                      else
-                                        toast.success(
-                                          `Checked in · Rm ${s.roomNumber}`,
-                                        );
-                                    })();
-                                  }}
-                                >
-                                  Check-in
-                                </Button>
-                              ) : null}
-                              {s.source === "agent" && bal > 0.5 ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    navigate(
-                                      `/agents?filter=unpaid&agent=${encodeURIComponent(
-                                        s.agencyName ?? "",
-                                      )}&print=1`,
-                                    );
-                                  }}
-                                >
-                                  Statement
-                                </Button>
-                              ) : null}
+                          <td className="text-right">
+                            {["confirmed", "held"].includes(s.status) && s.roomId ? (
                               <Button
                                 size="sm"
-                                variant="ghost"
+                                variant="secondary"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  openStay(s.id);
+                                  void (async () => {
+                                    const res = await checkIn(s.id);
+                                    if (!res.ok) toast.error(res.error);
+                                    else toast.success(`Checked in · Rm ${s.roomNumber}`);
+                                  })();
                                 }}
                               >
-                                Open
+                                Check-in
                               </Button>
-                            </div>
+                            ) : null}
                           </td>
                         </motion.tr>
                       );
   };
 
   return (
-    <ModuleFrame
-      title="Reservations"
-      actions={
-        <div className="relative" ref={exportRef}>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setExportOpen((v) => !v)}
-            aria-haspopup="menu"
-            aria-expanded={exportOpen}
-          >
-            <Download className="size-3.5" strokeWidth={2} aria-hidden />
-            Export
-            <ChevronDown className="size-3.5" strokeWidth={2} aria-hidden />
-          </Button>
-          {exportOpen ? (
-            <div
-              role="menu"
-              className="absolute right-0 top-[calc(100%+6px)] z-20 min-w-[190px] rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-1 shadow-[0_10px_28px_rgba(0,0,0,0.14)]"
-            >
-              {(
-                [
-                  ["csv", "Download CSV"],
-                  ["print", "Print list"],
-                  ["manifest", "Tourist manifest (CSV)"],
-                ] as const
-              ).map(([kind, label]) => (
-                <button
-                  key={kind}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => runExport(kind)}
-                  className="block w-full rounded-lg px-3 py-2 text-left text-[13px] font-medium text-[var(--hos-ink)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <div
-          role="group"
-          aria-label="Needs attention"
-          className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-line)] sm:grid-cols-3 xl:grid-cols-6"
-        >
-          {attention.map((a) => {
-            const cellClass = `flex min-h-[58px] flex-col justify-center gap-0.5 px-3.5 py-2.5 text-left no-underline transition-colors ${
-              a.active
-                ? "bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))] shadow-[inset_0_-2px_0_var(--hos-primary)]"
-                : "bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_5%,var(--hos-cell))]"
-            }`;
-            const body = (
-              <>
-                <span className="text-[11.5px] font-medium text-[var(--hos-ink-3)]">
-                  {a.label}
-                  {a.to ? " ›" : ""}
-                </span>
-                <span
-                  className={`text-[17px] font-semibold leading-tight tabular-nums ${toneClass(a.tone)}`}
-                >
-                  {a.value}
-                </span>
-              </>
-            );
-            return a.to ? (
-              <Link key={a.id} to={a.to} className={cellClass} title={a.title}>
-                {body}
-              </Link>
-            ) : (
-              <button
-                key={a.id}
-                type="button"
-                className={cellClass}
-                onClick={a.onClick}
-                aria-pressed={a.active}
-                title={a.title}
-              >
-                {body}
-              </button>
-            );
-          })}
-        </div>
-
-        <GlassPanel className="flex flex-col gap-3 p-3.5">
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-            <MorphTabs
-              glowId="activeTabGlow"
-              value={filter}
-              onChange={setFilter}
-              items={FILTERS}
-              size="sm"
-            />
+    <SheetFrame>
+      <SheetRibbon
+        title="Reservations"
+        tabs={FILTERS}
+        tab={filter}
+        onTab={(id) => setFilter(id as ResStatusTab)}
+        find={
+          <>
             <input
               type="search"
               value={query}
@@ -1116,7 +1011,7 @@ export function ReservationsPage() {
               }}
               placeholder="Guest, ref, room, group, phone, agency"
               aria-label="Search reservations"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-[13px] text-[var(--hos-ink)] outline-none focus:border-[var(--hos-primary)]"
+              className="min-w-[180px] flex-1"
             />
             <Button
               size="sm"
@@ -1128,7 +1023,52 @@ export function ReservationsPage() {
               <SlidersHorizontal className="size-3.5" strokeWidth={2} aria-hidden />
               Filters{panelFilterCount > 0 ? ` · ${panelFilterCount}` : ""}
             </Button>
+          </>
+        }
+        chips={
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Needs attention">
+            {attention.map((a) =>
+              a.to ? (
+                <Link key={a.id} to={a.to} className="hos-sheet-chip no-underline" title={a.title}>
+                  {a.label} {a.value}
+                </Link>
+              ) : (
+                <button
+                  key={a.id}
+                  type="button"
+                  className="hos-sheet-chip"
+                  data-active={a.active ? "true" : "false"}
+                  onClick={a.onClick}
+                  aria-pressed={a.active}
+                  title={a.title}
+                >
+                  {a.label} {a.value}
+                </button>
+              ),
+            )}
           </div>
+        }
+        totals={`${filtered.length === 1 ? "1 reservation" : `${filtered.length} reservations`}${
+          viewUnpaid > 0.5 ? ` · ${formatNu(viewUnpaid)} unpaid` : ""
+        }`}
+        more={
+          <SheetMoreMenu
+            label="Export"
+            items={[
+              { id: "csv", label: "Download CSV", onSelect: () => runExport("csv") },
+              { id: "print", label: "Print list", onSelect: () => runExport("print") },
+              { id: "manifest", label: "Tourist manifest (CSV)", onSelect: () => runExport("manifest") },
+            ]}
+          />
+        }
+        primary={
+          <Button size="sm" onClick={() => openFastBook()}>
+            Fast Book
+          </Button>
+        }
+      />
+      <SheetGrid className="gap-2 p-0">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
 
           {filtersOpen ? (
             <div
@@ -1240,10 +1180,6 @@ export function ReservationsPage() {
                 Clear all
               </button>
             ) : null}
-            <p className="m-0 ml-auto text-[12px] font-medium tabular-nums text-[var(--hos-ink-3)]">
-              {filtered.length === 1 ? "1 reservation" : `${filtered.length} reservations`}
-              {viewUnpaid > 0.5 ? ` · ${formatNu(viewUnpaid)} unpaid` : ""}
-            </p>
           </div>
 
           {filtered.length === 0 ? (
@@ -1269,18 +1205,17 @@ export function ReservationsPage() {
                 )}
               </ul>
 
-              <div className="hidden overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] lg:block">
-                <table className="w-full min-w-[880px] text-left text-[12.5px]">
-                  <thead className="sticky top-0 z-[1] bg-[var(--hos-cell)]">
-                    <tr className="border-b border-[var(--hos-line)] text-[11.5px] font-medium text-[var(--hos-ink-3)]">
-                      <th className="px-3 py-2.5">Guest</th>
-                      <th className="px-3 py-2.5">Conf #</th>
-                      <th className="px-3 py-2.5">Status</th>
-                      <th className="px-3 py-2.5">In → Out</th>
-                      <th className="px-3 py-2.5">Room</th>
-                      <th className="px-3 py-2.5">Source / Agent</th>
-                      <th className="px-3 py-2.5 text-right">Balance</th>
-                      <th className="px-3 py-2.5 text-right">Actions</th>
+              <div className="hos-sheet-scroll hidden lg:block">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Guest</th>
+                      <th>Status</th>
+                      <th>In → Out</th>
+                      <th>Room</th>
+                      <th>Source / Agent</th>
+                      <th className="text-right">Balance</th>
+                      <th className="text-right">Next</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--hos-line)]">
@@ -1294,8 +1229,15 @@ export function ReservationsPage() {
               </div>
             </>
           )}
-        </GlassPanel>
-      </div>
-    </ModuleFrame>
+        </div>
+      </SheetGrid>
+      <SheetContextMenu
+        open={Boolean(sheetMenu.menu)}
+        x={sheetMenu.menu?.x ?? 0}
+        y={sheetMenu.menu?.y ?? 0}
+        items={sheetMenu.menu?.items ?? []}
+        onClose={sheetMenu.close}
+      />
+    </SheetFrame>
   );
 }

@@ -30,6 +30,7 @@ import {
   type StaffRemark,
 } from "../lib/hr-payroll";
 import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "../lib/api";
+import { setStaffPinRemote } from "../lib/staff-pin-remote";
 import type { HrStaffRow } from "../lib/enterprise-ops-store";
 
 type Tab =
@@ -82,7 +83,6 @@ export function HrPage() {
   const lockTipPool = useEnterpriseOpsStore((s) => s.lockTipPool);
   const lockedTipPools = useEnterpriseOpsStore((s) => s.lockedTipPools);
   const salaryPreview = useEnterpriseOpsStore((s) => s.salaryPreview);
-  const saveStaffPin = useEnterpriseOpsStore((s) => s.saveStaffPin);
   const remapEmployeeCode = useEnterpriseOpsStore((s) => s.remapEmployeeCode);
   const salaryAdvances = useEnterpriseOpsStore((s) => s.salaryAdvances);
   const rotaSlots = useEnterpriseOpsStore((s) => s.rotaSlots);
@@ -98,7 +98,8 @@ export function HrPage() {
   const [newStaffName, setNewStaffName] = useState("");
   const [newStaffRole, setNewStaffRole] = useState("fo_agent");
   const [newStaffPin, setNewStaffPin] = useState("");
-  const [newPin, setNewPin] = useState("7890");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
   const [tab, setTab] = useState<Tab>("salary");
   const [deptFilter, setDeptFilter] = useState<(typeof DEPTS)[number]>("all");
   const [periodYm, setPeriodYm] = useState(() =>
@@ -1019,8 +1020,8 @@ export function HrPage() {
                 />
                 <input
                   value={newStaffPin}
-                  onChange={(e) => setNewStaffPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-                  placeholder="PIN 4–8 digits (optional)"
+                  onChange={(e) => setNewStaffPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  placeholder="PIN 4 digits (optional)"
                   className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
                 />
                 <Button
@@ -1127,20 +1128,41 @@ export function HrPage() {
                     }
                     maxLength={4}
                     inputMode="numeric"
+                    autoComplete="off"
+                    className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 tracking-[0.3em]"
+                  />
+                </label>
+                <label className="mt-2 grid gap-1 text-xs font-medium">
+                  Confirm PIN
+                  <input
+                    value={confirmPin}
+                    onChange={(e) =>
+                      setConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 4))
+                    }
+                    maxLength={4}
+                    inputMode="numeric"
+                    autoComplete="off"
                     className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 tracking-[0.3em]"
                   />
                 </label>
                 <Button
                   className="mt-2"
                   size="sm"
+                  disabled={newPin.length !== 4 || confirmPin.length !== 4}
                   onClick={() => {
-                    start(() => {
-                      const res = saveStaffPin(selected.id, newPin);
+                    start(async () => {
+                      const res = await setStaffPinRemote({
+                        staffId: selected.id,
+                        pin: newPin,
+                        confirmPin,
+                      });
                       if (!res.ok) {
                         toast.error("PIN not saved", { description: res.error });
                         return;
                       }
                       toast.success(`PIN updated for ${selected.name}`);
+                      setNewPin("");
+                      setConfirmPin("");
                     });
                   }}
                 >

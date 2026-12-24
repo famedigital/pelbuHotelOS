@@ -21,7 +21,7 @@ function addDays(ymd: string, days: number): string {
 }
 
 async function settlePersonal(page: Page): Promise<void> {
-  const collect = page.getByRole("button", { name: /^Collect/i }).first();
+  const collect = page.getByRole("button", { name: /^(Tender|Collect)/i }).first();
   if (await collect.isVisible().catch(() => false)) {
     await collect.click({ force: true });
     await page.waitForTimeout(300);

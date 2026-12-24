@@ -2,6 +2,93 @@ import { Minus, Plus, X } from "lucide-react";
 import { useId } from "react";
 
 /**
+ * 3D-shaded glass bottle gauge showing exact liquid level left (amber/gold/emerald/ruby).
+ * Lightweight, opaque vector shading with specular highlight + meniscus so it stays 60fps on bar tablets.
+ */
+export function Bottle3DGauge({
+  pct,
+  color = "amber",
+  size = "sm",
+  label,
+}: {
+  pct: number; // 0..100
+  color?: "amber" | "gold" | "emerald" | "ruby" | "clear";
+  size?: "sm" | "lg";
+  label?: string;
+}) {
+  const id = useId();
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  const fillTop = 61 - (clamped / 100) * 40;
+  const palette = {
+    amber: { top: "#f59e0b", mid: "#b45309", bot: "#78350f", meniscus: "#fde68a" },
+    gold: { top: "#fbbf24", mid: "#d97706", bot: "#92400e", meniscus: "#fef3c7" },
+    emerald: { top: "#34d399", mid: "#059669", bot: "#064e3b", meniscus: "#a7f3d0" },
+    ruby: { top: "#fb7185", mid: "#e11d48", bot: "#881337", meniscus: "#fecdd3" },
+    clear: { top: "#7dd3fc", mid: "#0284c7", bot: "#0c4a6e", meniscus: "#e0f2fe" },
+  }[color];
+
+  const cls = size === "lg" ? "h-36 w-16 shrink-0" : "h-11 w-5 shrink-0";
+
+  return (
+    <div className="inline-flex flex-col items-center gap-1" aria-label={label ?? `${Math.round(clamped)}% full`}>
+      <svg viewBox="0 0 36 68" className={cls} aria-hidden>
+        <defs>
+          <clipPath id={`${id}-body`}>
+            <path d="M13 5h10v11c0 3 9 6 9 13v31a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V29c0-7 9-10 9-13z" />
+          </clipPath>
+          <linearGradient id={`${id}-liq`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={palette.bot} />
+            <stop offset="35%" stopColor={palette.top} />
+            <stop offset="68%" stopColor={palette.mid} />
+            <stop offset="100%" stopColor={palette.bot} />
+          </linearGradient>
+          <linearGradient id={`${id}-glass`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.34" />
+            <stop offset="22%" stopColor="#ffffff" stopOpacity="0.06" />
+            <stop offset="78%" stopColor="#0f172a" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0.22" />
+          </linearGradient>
+        </defs>
+        {/* Neck cap */}
+        <rect x="12" y="1" width="12" height="5" rx="1.5" fill="#1e293b" />
+        {/* Glass shell */}
+        <g clipPath={`url(#${id}-body)`}>
+          <rect x="0" y="0" width="36" height="68" fill="rgba(148,163,184,0.18)" />
+          {/* Liquid fill */}
+          {clamped > 0 ? (
+            <>
+              <rect x="0" y={fillTop} width="36" height={68 - fillTop} fill={`url(#${id}-liq)`} />
+              <ellipse cx="18" cy={fillTop} rx="14" ry="2.2" fill={palette.meniscus} opacity="0.88" />
+            </>
+          ) : null}
+          {/* Glass cylindrical sheen */}
+          <rect x="0" y="0" width="36" height="68" fill={`url(#${id}-glass)`} />
+          {/* Specular vertical highlight */}
+          <rect x="7.5" y="26" width="2.8" height="33" rx="1.4" fill="#ffffff" opacity="0.36" />
+          {/* Measurement ticks */}
+          {[31, 41, 51].map((y) => (
+            <line key={y} x1="25" y1={y} x2="31" y2={y} stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1" />
+          ))}
+        </g>
+        {/* Crisp outer rim */}
+        <path
+          d="M13 5h10v11c0 3 9 6 9 13v31a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V29c0-7 9-10 9-13z"
+          fill="none"
+          stroke="var(--hos-ink-2)"
+          strokeWidth="1.4"
+          opacity="0.7"
+        />
+      </svg>
+      {size === "lg" ? (
+        <span className="font-mono text-xs font-bold tabular-nums text-[var(--hos-ink)]">
+          {Math.round(clamped)}% full
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * Partender-style open bottle: drag the level in tenths. 1 = a splash left, 9 = nearly full.
  * Opaque fill (no blur) so it stays readable on bar tablets.
  */

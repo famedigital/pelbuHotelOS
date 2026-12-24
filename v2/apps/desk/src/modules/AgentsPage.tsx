@@ -1,9 +1,9 @@
 import { Drawer } from "vaul";
-import { FileText, Search, UserPlus } from "lucide-react";
+import { FileText, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Badge, Button, EmptyState, GlassPanel, ModuleFrame } from "@hos-v2/ui";
+import { Badge, Button, EmptyState, GlassPanel, SheetFrame, SheetGrid, SheetMoreMenu, SheetRibbon } from "@hos-v2/ui";
 import {
   rateCardById,
   useCommercialStore,
@@ -353,127 +353,74 @@ export function AgentsPage() {
   };
 
   return (
-    <ModuleFrame
-      title="Agents"
-      description="Who books with us · what they owe · print statement"
-      eyebrow="Reservation · B2B"
-      actions={
-        <>
+    <SheetFrame>
+      <SheetRibbon
+        title="Agents"
+        tabs={[
+          { id: "with_bookings", label: "With bookings", count: bookedPool.length },
+          { id: "directory", label: "Directory", count: directoryCount },
+        ]}
+        tab={segment}
+        onTab={(id) => setSegment(id as typeof segment)}
+        chips={
+          <>
+            <button
+              type="button"
+              className="hos-sheet-chip"
+              onClick={() => {
+                setSegment("with_bookings");
+                setFilter("unpaid");
+              }}
+            >
+              Unpaid {formatNu(kpiUnpaid)}
+            </button>
+            <button
+              type="button"
+              className="hos-sheet-chip"
+              onClick={() => {
+                setSegment("with_bookings");
+                setFilter("overdue");
+              }}
+            >
+              Overdue {formatNu(kpiOverdue)}
+            </button>
+          </>
+        }
+        find={
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder="Search agent or code"
+            aria-label="Search agents"
+            className="min-w-[180px] flex-1"
+          />
+        }
+        more={
+          <SheetMoreMenu
+            items={[
+              { id: "csv", label: "Export CSV", onSelect: exportCsv },
+              { id: "print", label: "Print list", onSelect: printList },
+            ]}
+          />
+        }
+        primary={
           <Button size="sm" onClick={() => setAddOpen(true)} data-testid="agents-add-open">
             <UserPlus className="size-4" aria-hidden />
             Add agent
           </Button>
-          <Button size="sm" variant="ghost" onClick={exportCsv}>
-            Export CSV
-          </Button>
-          <Button size="sm" variant="ghost" onClick={printList}>
-            Print list
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <section
-          aria-label="Agent ledger summary"
-          className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] sm:grid-cols-3 sm:divide-x sm:divide-[var(--hos-line)]"
-        >
-          <button
-            type="button"
-            className="flex flex-col gap-1 px-5 py-4 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--hos-ruby)_4%,transparent)]"
-            onClick={() => {
-              setSegment("with_bookings");
-              setFilter("unpaid");
-            }}
-          >
-            <span className="text-[12px] text-[var(--hos-ink-3)]">Unpaid by agents</span>
-            <span
-              className={`font-mono text-[24px] font-medium tabular-nums ${
-                kpiUnpaid > 0.5 ? "text-[var(--hos-ruby)]" : "text-[var(--hos-ink)]"
-              }`}
-            >
-              {formatNu(kpiUnpaid)}
-            </span>
-            <span className="text-[12px] text-[var(--hos-ink-3)]">
-              {followUps.length > 0
-                ? `${followUps.length} agent${followUps.length === 1 ? "" : "s"} to follow up`
-                : "Nothing to chase"}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="flex flex-col gap-1 border-t border-[var(--hos-line)] px-5 py-4 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--hos-brass)_6%,transparent)] sm:border-t-0"
-            onClick={() => {
-              setSegment("with_bookings");
-              setFilter("overdue");
-            }}
-          >
-            <span className="text-[12px] text-[var(--hos-ink-3)]">Overdue 90+ days</span>
-            <span
-              className={`font-mono text-[24px] font-medium tabular-nums ${
-                kpiOverdue > 0.5 ? "text-[var(--hos-brass)]" : "text-[var(--hos-ink)]"
-              }`}
-            >
-              {formatNu(kpiOverdue)}
-            </span>
-            <span className="text-[12px] text-[var(--hos-ink-3)]">
-              {kpiOverdue > 0.5 ? "Older than 90 days" : "Nothing overdue"}
-            </span>
-          </button>
-          <div className="flex flex-col gap-1 border-t border-[var(--hos-line)] px-5 py-4 sm:border-t-0">
-            <span className="text-[12px] text-[var(--hos-ink-3)]">Agents booking with us</span>
-            <span className="font-mono text-[24px] font-medium tabular-nums text-[var(--hos-ink)]">
-              {bookedPool.length}
-            </span>
-            <span className="text-[12px] text-[var(--hos-ink-3)]">
-              {directoryCount} more in directory
-            </span>
-          </div>
-        </section>
-
-        <GlassPanel className="flex flex-col gap-3 p-4">
+        }
+      />
+      <SheetGrid>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2">
+        <GlassPanel className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="tablist"
-              aria-label="Agent list"
-              className="inline-flex rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-1"
-            >
-              {(
-                [
-                  ["with_bookings", "With bookings", bookedPool.length],
-                  ["directory", "Directory", directoryCount],
-                ] as const
-              ).map(([id, label, count]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={segment === id}
-                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                    segment === id
-                      ? "bg-[var(--hos-surface)] text-[var(--hos-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                      : "text-[var(--hos-ink-3)] hover:text-[var(--hos-ink)]"
-                  }`}
-                  onClick={() => setSegment(id)}
-                >
-                  {label}
-                  <span className="ml-1.5 font-mono text-[11px] text-[var(--hos-ink-3)]">{count}</span>
-                </button>
-              ))}
-            </div>
-            <div className="hos-search-field min-w-[180px] flex-1">
-              <Search className="hos-search-icon" strokeWidth={1.5} aria-hidden />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") (e.target as HTMLInputElement).blur();
-                }}
-                placeholder="Search agent or code"
-                aria-label="Search agents"
-                className="hos-search-input w-full rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] py-2 text-[13px] outline-none focus:border-[var(--hos-primary)]"
-              />
-            </div>
             <label className="flex items-center gap-2 text-[12px] text-[var(--hos-ink-3)]">
               Show
               <select
@@ -652,7 +599,8 @@ export function AgentsPage() {
             </>
           )}
         </GlassPanel>
-      </div>
+        </div>
+      </SheetGrid>
 
       <Drawer.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <Drawer.Portal>
@@ -961,6 +909,6 @@ export function AgentsPage() {
         }}
       />
       {addOpen ? <AgentAddModal onClose={() => setAddOpen(false)} /> : null}
-    </ModuleFrame>
+    </SheetFrame>
   );
 }

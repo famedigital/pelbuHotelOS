@@ -1,9 +1,11 @@
 /**
  * Desk room holds — tap reserves the room-night on the server before the picker
- * treats it as selected. Other desks hide it on the next live hydrate.
+ * treats it as selected. Other desks, including the same staff on a second
+ * device, hide it on the next live hydrate.
  */
 import { syncHoldRoomRemote, syncReleaseRoomHoldRemote } from "./fo-remote";
 import { datesBetween, useFrontOfficeStore } from "./front-office-store";
+import { forgetDeskHold, rememberDeskHold } from "./hold-session";
 
 const RENEW_MS = 60_000;
 
@@ -63,6 +65,7 @@ export async function holdDeskRoom(input: {
     });
   }, RENEW_MS);
   active.set(holdToken, entry);
+  rememberDeskHold(holdToken, input.deskRoomId);
   void useFrontOfficeStore.getState().hydrateFromApi();
   return { ok: true, holdToken };
 }
@@ -72,6 +75,7 @@ export async function releaseDeskHold(holdToken: string | null | undefined): Pro
   const entry = active.get(holdToken);
   if (entry?.timer) clearInterval(entry.timer);
   active.delete(holdToken);
+  forgetDeskHold(holdToken);
   const released = await syncReleaseRoomHoldRemote(holdToken);
   if (!released.ok) console.warn("[room-hold] release failed", released.error);
 }

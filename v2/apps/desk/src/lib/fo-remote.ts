@@ -627,6 +627,8 @@ export async function syncAssignRoomRemote(input: {
   dirtyOverridePin?: string;
   /** Move from this night only; earlier nights keep their room. */
   fromDate?: string;
+  /** Desk session hold that owns this room-night, when the picker already held it. */
+  holdToken?: string;
 }): Promise<
   | { ok: true; roomNumber: string; mode: string; fromDate: string | null }
   | { ok: false; error: string }
@@ -645,6 +647,7 @@ export async function syncAssignRoomRemote(input: {
       reason: input.reason,
       dirtyOverridePin: input.dirtyOverridePin,
       ...(input.fromDate ? { fromDate: input.fromDate } : {}),
+      ...(input.holdToken ? { holdToken: input.holdToken } : {}),
       idempotencyKey: commandIdempotencyKey(
         "assign",
         input.bookingLineId,
@@ -653,6 +656,7 @@ export async function syncAssignRoomRemote(input: {
         input.reason ?? "",
         input.dirtyOverridePin ? "dirty" : "clean",
         input.fromDate ?? "",
+        input.holdToken ?? "",
       ),
     },
   );

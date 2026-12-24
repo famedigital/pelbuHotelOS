@@ -43,6 +43,8 @@ import type {
   SpatialRoomRenderItem,
   StaySignal,
 } from "./spatial/Property3DViewport";
+import { PropertyPlaceSearch } from "./spatial/PropertyPlaceSearch";
+import { useSettingsStore } from "../lib/settings-store";
 
 const Property3DViewport = lazy(() =>
   import("./spatial/Property3DViewport").then((m) => ({
@@ -154,6 +156,8 @@ export function FloorMapPage() {
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const workOrders = useOpsStore((s) => s.workOrders);
 
+  const hotelName = useSettingsStore((s) => s.hotelName);
+  const dzongkhag = useSettingsStore((s) => s.dzongkhag);
   const spatialConfig = useSpatialStore((s) => s.config);
   const savedSpatial = useSpatialStore((s) => s.rooms);
   const setSpatialConfig = useSpatialStore((s) => s.setConfig);
@@ -417,6 +421,9 @@ export function FloorMapPage() {
                   colorMode={colorMode}
                   highlightClusterIds={highlightClusterIds}
                   modelUrl={spatialConfig.modelUrl}
+                  placeName={spatialConfig.placeName ?? ""}
+                  lat={spatialConfig.lat}
+                  lng={spatialConfig.lng}
                   onSelectRoom={(id) => setSelectedRoomId(id)}
                 />
               </Suspense>
@@ -749,6 +756,23 @@ export function FloorMapPage() {
                   <RotateCcw className="mr-1 size-3.5" /> Reset
                 </Button>
               </div>
+
+              <PropertyPlaceSearch
+                hotelName={hotelName}
+                near={dzongkhag}
+                placeName={spatialConfig.placeName ?? ""}
+                lat={spatialConfig.lat}
+                lng={spatialConfig.lng}
+                onPin={(hit) => {
+                  setSpatialConfig({
+                    lat: hit.lat,
+                    lng: hit.lng,
+                    placeName: hit.label,
+                  });
+                  setTab("3d");
+                }}
+                onOpenTwin={() => setTab("3d")}
+              />
 
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <label className="grid gap-1 font-semibold text-[var(--hos-ink-2)]">

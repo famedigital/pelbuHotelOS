@@ -93,16 +93,63 @@ describe("stayview room holds", () => {
     if (!second.ok) assert.match(second.error, /just taken/);
   });
 
-  it("refuses assign by another staff while the hold is live, then allows the holder", async () => {
+  it("refuses a second hold from the same staff on another desk session", async () => {
     const s = seed();
     const dates = ["2026-12-26", "2026-12-27"];
-    const held = await run(
+    const firstToken = crypto.randomUUID();
+    const first = await run(
+      "stayview.holdRoom",
+      {
+        propertyId: s.propertyId,
+        roomId: s.roomId,
+        stayDates: dates,
+        holdToken: firstToken,
+        idempotencyKey: crypto.randomUUID(),
+      },
+      "staff-a",
+      s.propertyId,
+    );
+    assert.equal(first.ok, true);
+    const second = await run(
       "stayview.holdRoom",
       {
         propertyId: s.propertyId,
         roomId: s.roomId,
         stayDates: dates,
         holdToken: crypto.randomUUID(),
+        idempotencyKey: crypto.randomUUID(),
+      },
+      "staff-a",
+      s.propertyId,
+    );
+    assert.equal(second.ok, false);
+    if (!second.ok) assert.match(second.error, /just taken/);
+    const renew = await run(
+      "stayview.holdRoom",
+      {
+        propertyId: s.propertyId,
+        roomId: s.roomId,
+        stayDates: dates,
+        holdToken: firstToken,
+        idempotencyKey: crypto.randomUUID(),
+      },
+      "staff-a",
+      s.propertyId,
+    );
+    assert.equal(renew.ok, true);
+  });
+
+  it("refuses assign by another desk while the hold is live, then allows the holding token", async () => {
+    const s = seed();
+    const dates = ["2026-12-26", "2026-12-27"];
+    const holdToken = crypto.randomUUID();
+    const held = await run(
+      "stayview.holdRoom",
+      {
+        propertyId: s.propertyId,
+        roomId: s.roomId,
+        stayDates: dates,
+        holdToken,
         bookingLineId: s.lineId,
         idempotencyKey: crypto.randomUUID(),
       },
@@ -122,12 +169,26 @@ describe("stayview room holds", () => {
       s.propertyId,
     );
     assert.equal(blocked.ok, false);
+    const sameStaffOtherDesk = await run(
+      "stayview.assignRooms",
+      {
+        propertyId: s.propertyId,
+        bookingLineId: s.lineId,
+        roomId: s.roomId,
+        holdToken: crypto.randomUUID(),
+        idempotencyKey: crypto.randomUUID(),
+      },
+      "staff-a",
+      s.propertyId,
+    );
+    assert.equal(sameStaffOtherDesk.ok, false);
     const assigned = await run(
       "stayview.assignRooms",
       {
         propertyId: s.propertyId,
         bookingLineId: s.lineId,
         roomId: s.roomId,
+        holdToken,
         idempotencyKey: crypto.randomUUID(),
       },
       "staff-a",

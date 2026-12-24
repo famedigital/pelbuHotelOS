@@ -142,7 +142,7 @@ async function liveBooks(propertyId: string, ym: string, gstRegistered: boolean)
        coalesce(grand_total_btn, 0)::float8 AS grand_total_btn
      FROM v2.procurement_bills
      WHERE property_id = ${sqlLiteral(propertyId)}::uuid
-       AND status = 'posted'
+       AND status = 'posted' AND voided_at IS NULL
        AND bill_date >= ${sqlLiteral(fromDay)}::date
        AND bill_date <= ${sqlLiteral(toDay)}::date
      ORDER BY bill_date`,
@@ -288,15 +288,64 @@ async function monthsArchive(propertyId: string, fyStart: number) {
     rrno: string | null;
     filed_at: string | null;
   }>;
-  return (rows ?? []).map((r) => ({
-    periodYm: r.period_ym,
-    fromDay: r.from_day,
-    toDay: r.to_day,
-    status: r.status as GstFilingStatus,
-    netPayableNu: num(r.net_payable_nu),
-    rrno: r.rrno,
-    filedAt: r.filed_at,
-  }));
+  const filed = new Map(
+    (rows ?? []).map((r) => [
+      r.period_ym,
+      {
+        periodYm: r.period_ym,
+        fromDay: r.from_day,
+        toDay: r.to_day,
+        status: r.status as GstFilingStatus,
+        netPayableNu: num(r.net_payable_nu),
+        rrno: r.rrno,
+        filedAt: r.filed_at,
+      },
+    ]),
+  );
+  const fromDay = months[0] ? periodBounds(months[0].ym).fromDay : "";
+  const toDay = months.length ? periodBounds(months[months.length - 1]!.ym).toDay : "";
+  const output = fromDay && toDay
+    ? ((await queryRaw(
+        `SELECT to_char((created_at AT TIME ZONE 'Asia/Thimphu'), 'YYYY-MM') AS ym,
+                coalesce(sum(gst_amount), 0)::float8 AS gst
+           FROM v2.folio_lines
+          WHERE property_id = ${sqlLiteral(propertyId)}::uuid
+            AND (created_at AT TIME ZONE 'Asia/Thimphu')::date >= ${sqlLiteral(fromDay)}::date
+            AND (created_at AT TIME ZONE 'Asia/Thimphu')::date <= ${sqlLiteral(toDay)}::date
+          GROUP BY 1`,
+      )) as Array<{ ym: string; gst: number }>)
+    : [];
+  const input = fromDay && toDay
+    ? ((await queryRaw(
+        `SELECT to_char(bill_date, 'YYYY-MM') AS ym,
+                coalesce(sum(gst_btn), 0)::float8 AS gst
+           FROM v2.procurement_bills
+          WHERE property_id = ${sqlLiteral(propertyId)}::uuid
+            AND status = 'posted' AND voided_at IS NULL
+            AND bill_date >= ${sqlLiteral(fromDay)}::date
+            AND bill_date <= ${sqlLiteral(toDay)}::date
+          GROUP BY 1`,
+      )) as Array<{ ym: string; gst: number }>)
+    : [];
+  const outputByYm = new Map(output.map((r) => [r.ym, num(r.gst)]));
+  const inputByYm = new Map(input.map((r) => [r.ym, num(r.gst)]));
+  return months.map((m) => {
+    const row = filed.get(m.ym);
+    const bounds = periodBounds(m.ym);
+    const outputGstNu = outputByYm.get(m.ym) ?? 0;
+    const inputGstNu = inputByYm.get(m.ym) ?? 0;
+    return {
+      periodYm: m.ym,
+      fromDay: row?.fromDay ?? bounds.fromDay,
+      toDay: row?.toDay ?? bounds.toDay,
+      status: row?.status ?? ("open" as GstFilingStatus),
+      netPayableNu: row?.status === "filed" ? row.netPayableNu : roundNu(outputGstNu - inputGstNu),
+      outputGstNu,
+      inputGstNu,
+      rrno: row?.rrno ?? null,
+      filedAt: row?.filedAt ?? null,
+    };
+  });
 }
 
 export async function registerGstRoutes(app: FastifyInstance): Promise<void> {

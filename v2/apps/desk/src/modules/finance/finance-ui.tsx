@@ -102,7 +102,7 @@ export function Kpi({ label, value, tone }: { label: string; value: string; tone
 
 export function TableShell({ children, minWidth = 720 }: { children: ReactNode; minWidth?: number }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+    <div className="hos-sheet-scroll overflow-x-auto">
       <table className="w-full text-left text-xs" style={{ minWidth }}>
         {children}
       </table>
@@ -110,8 +110,8 @@ export function TableShell({ children, minWidth = 720 }: { children: ReactNode; 
   );
 }
 
-export const TH = "px-3 py-2 text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--hos-ink-3)]";
-export const TD = "px-3 py-2";
+export const TH = "px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.04em] text-[var(--hos-ink-3)]";
+export const TD = "px-2.5 py-1.5";
 
 export function csv(filename: string, headers: string[], rows: (string | number)[][]) {
   return exportCsv(

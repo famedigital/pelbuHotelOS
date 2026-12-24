@@ -29,6 +29,9 @@ type Props = {
   colorMode: ColorMode;
   highlightClusterIds: string[];
   modelUrl?: string;
+  placeName?: string;
+  lat?: number | null;
+  lng?: number | null;
   onSelectRoom: (roomId: string) => void;
 };
 
@@ -94,6 +97,9 @@ export function Property3DViewport({
   colorMode,
   highlightClusterIds,
   modelUrl,
+  placeName,
+  lat,
+  lng,
   onSelectRoom,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -424,6 +430,11 @@ export function Property3DViewport({
         className="h-full w-full touch-none"
         aria-label="Interactive 3D property map"
       />
+      {lat != null && lng != null ? (
+        <div className="pointer-events-none absolute bottom-3 left-3 max-w-[min(92%,28rem)] rounded-lg bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white">
+          Pin · {placeName?.trim() || "Property"} · {lat.toFixed(5)}, {lng.toFixed(5)}
+        </div>
+      ) : null}
       {lidarState !== "idle" ? (
         <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
           {lidarState === "loading"

@@ -33,6 +33,7 @@ export type RoomSpatialMeta = {
 export type PropertySpatialConfig = {
   lat: number | null;
   lng: number | null;
+  placeName: string;
   bearingDeg: number;
   modelUrl: string;
   modelKind: "parametric" | "glb" | "splat";
@@ -59,6 +60,7 @@ type SpatialState = {
 const DEFAULT_CONFIG: PropertySpatialConfig = {
   lat: 27.4728,
   lng: 89.6393,
+  placeName: "",
   bearingDeg: 0,
   modelUrl: "",
   modelKind: "parametric",
@@ -275,7 +277,7 @@ export const useSpatialStore = create<SpatialState>()(
       config: DEFAULT_CONFIG,
       rooms: {},
       setConfig: (patch) =>
-        set((s) => ({ config: { ...s.config, ...patch } })),
+        set((s) => ({ config: { ...DEFAULT_CONFIG, ...s.config, ...patch } })),
       setRoomMeta: (roomId, patch) =>
         set((s) => ({
           rooms: {

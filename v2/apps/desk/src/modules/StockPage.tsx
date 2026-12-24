@@ -1,16 +1,16 @@
-import { Package, Plus, Minus } from "lucide-react";
+import { Plus, Minus } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Badge,
   Button,
   EmptyState,
   GlassPanel,
-  KpiCard,
-  MorphTabs,
-  ModuleFrame,
-  StatusLegend,
+  SheetFrame,
+  SheetGrid,
+  SheetMoreMenu,
+  SheetRibbon,
 } from "@hos-v2/ui";
 import { formatNu } from "../lib/front-office-store";
 import {
@@ -33,6 +33,7 @@ function fmtQty(n: number): string {
 }
 
 export function StockPage() {
+  const navigate = useNavigate();
   const [, start] = useTransition();
   const skus = useInventoryStore((s) => s.skus);
   const movements = useInventoryStore((s) => s.movements);
@@ -54,8 +55,13 @@ export function StockPage() {
 
   useEffect(() => {
     void hydrateInventoryFromApi().then((res) => {
-      if (!res.ok) setLoadError(res.error);
-      else setLoadError(null);
+      if (!res.ok) {
+        setLoadError(
+          res.error === "DATABASE_REQUIRED"
+            ? "Stock needs the hotel database"
+            : res.error,
+        );
+      } else setLoadError(null);
     });
   }, []);
 
@@ -77,92 +83,19 @@ export function StockPage() {
   );
 
   return (
-    <ModuleFrame
-      title="Stock lots"
-      description="Gokora-style lots · opening · reduced · on hand · count / journal"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/stock/add"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-xs font-semibold text-[var(--hos-primary)]"
-          >
-            Add items
-          </Link>
-          <Link
-            to="/stock/new-spirit"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-1.5 text-xs font-semibold text-[var(--hos-primary)]"
-          >
-            New spirit
-          </Link>
-          <StatusLegend
-            dense
-            items={[
-              { id: "ok", label: "OK", swatch: "var(--hos-emerald)" },
-              { id: "low", label: "Low", swatch: "var(--hos-brass)" },
-              { id: "out", label: "Out", swatch: "var(--hos-ruby)" },
-            ]}
-          />
-        </div>
-      }
-    >
-      <div className="flex min-h-0 flex-1 flex-col gap-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <Package className="size-5 text-[var(--hos-primary)]" aria-hidden />
-              <h1 className="m-0 text-2xl font-bold tracking-tight text-[var(--hos-ink)]">
-                Stock lots
-              </h1>
-              <Badge tone="teal">F&B · HK</Badge>
-            </div>
-            <p className="m-0 mt-0.5 text-xs text-[var(--hos-ink-3)]">
-              Postgres SKU ledger · opening · movements · live on hand
-            </p>
-          </div>
-          <Link
-            to="/purchases"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-xs font-semibold text-[var(--hos-primary)]"
-          >
-            Purchase / GRN entry →
-          </Link>
-        </div>
-
-        {loadError ? (
-          <p className="m-0 text-xs text-[var(--hos-danger)]">{loadError}</p>
-        ) : null}
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <KpiCard
-            label="Total opening"
-            value={fmtQty(totals.opening)}
-            delta="Baseline"
-          />
-          <KpiCard
-            label="Reduced"
-            value={fmtQty(totals.reduced)}
-            delta="Sales · waste · out"
-          />
-          <KpiCard
-            label="On hand"
-            value={fmtQty(totals.onHand)}
-            delta="Live shelf"
-          />
-          <KpiCard label="Low stock" value={low.length} delta="At/below reorder" />
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <MorphTabs
-            glowId="stockCatGlow"
-            value={cat}
-            onChange={setCat}
-            items={[
-              { id: "all", label: "All" },
-              { id: "kitchen", label: "Kitchen" },
-              { id: "bar", label: "Bar" },
-              { id: "housekeeping", label: "HK" },
-              { id: "other", label: "Other" },
-            ]}
-          />
+    <SheetFrame>
+      <SheetRibbon
+        title="Stock"
+        tabs={[
+          { id: "all", label: "All" },
+          { id: "kitchen", label: "Kitchen" },
+          { id: "bar", label: "Bar" },
+          { id: "housekeeping", label: "HK" },
+          { id: "other", label: "Other" },
+        ]}
+        tab={cat}
+        onTab={(id) => setCat(id as CatFilter)}
+        find={
           <input
             type="search"
             value={stockQuery}
@@ -173,10 +106,34 @@ export function StockPage() {
                 setStockQuery("");
               }
             }}
-            placeholder="Search SKU or item…"
-            className="min-w-[220px] flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-canvas)] px-3 py-2 text-sm font-medium outline-none focus:border-[var(--hos-primary)]"
+            placeholder="Search SKU or item"
+            aria-label="Search stock"
+            className="min-w-[180px] flex-1"
           />
-        </div>
+        }
+        chips={
+          <>
+            <span className="hos-sheet-chip">Opening {fmtQty(totals.opening)}</span>
+            <span className="hos-sheet-chip">Reduced {fmtQty(totals.reduced)}</span>
+            <span className="hos-sheet-chip">On hand {fmtQty(totals.onHand)}</span>
+            <span className="hos-sheet-chip">Low {low.length}</span>
+          </>
+        }
+        more={
+          <SheetMoreMenu
+            items={[
+              { id: "add", label: "Add items", onSelect: () => navigate("/stock/add") },
+              { id: "spirit", label: "New spirit", onSelect: () => navigate("/stock/new-spirit") },
+              { id: "purchases", label: "Purchase / GRN entry", onSelect: () => navigate("/purchases") },
+            ]}
+          />
+        }
+      />
+      <SheetGrid>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
+        {loadError ? (
+          <p className="m-0 text-xs text-[var(--hos-danger)]">{loadError}</p>
+        ) : null}
 
         <GlassPanel className="min-h-0 flex-1 overflow-auto p-0">
           {filtered.length === 0 ? (
@@ -267,8 +224,9 @@ export function StockPage() {
           )}
         </GlassPanel>
 
-        <GlassPanel className="flex flex-col gap-2 p-3.5">
-          <strong className="text-sm text-[var(--hos-ink)]">New SKU</strong>
+        <details className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--hos-ink)]">New SKU</summary>
+          <div className="mt-2 flex flex-col gap-2">
           <div className="grid gap-2 sm:grid-cols-4">
             <input value={skuCode} onChange={(e) => setSkuCode(e.target.value)} placeholder="Code" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 font-mono text-xs" />
             <input value={skuName} onChange={(e) => setSkuName(e.target.value)} placeholder="Name" className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-xs" />
@@ -312,10 +270,13 @@ export function StockPage() {
           >
             Save SKU
           </Button>
-        </GlassPanel>
+          </div>
+        </details>
 
-        <div className="grid gap-3 lg:grid-cols-2">
-          <GlassPanel className="flex flex-col gap-2 p-3.5">
+        <details className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-2">
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--hos-ink)]">Adjust stock</summary>
+        <div className="mt-2 grid gap-3 lg:grid-cols-2">
+          <GlassPanel className="flex flex-col gap-2 p-3">
             <strong className="text-sm text-[var(--hos-ink)]">Manual adjustment</strong>
             <label className="grid gap-1 text-[11px] font-medium">
               SKU
@@ -465,6 +426,7 @@ export function StockPage() {
             )}
           </GlassPanel>
         </div>
+        </details>
 
         {low.length ? (
           <GlassPanel className="p-3.5">
@@ -478,7 +440,8 @@ export function StockPage() {
             </p>
           </GlassPanel>
         ) : null}
-      </div>
-    </ModuleFrame>
+        </div>
+      </SheetGrid>
+    </SheetFrame>
   );
 }

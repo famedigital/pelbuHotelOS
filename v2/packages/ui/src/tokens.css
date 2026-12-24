@@ -3260,6 +3260,13 @@ button.hos-mobile-kpi-cell {
   overflow-x: clip;
 }
 
+/* StayHub / Vaul / Fast Book portal to body (z-60–90). Toaster must also
+   portal to body; GlassShell wraps the desk in z-[1], so an in-tree toast
+   stays under those sheets even with a huge z-index. */
+[data-sonner-toaster] {
+  z-index: 1000000 !important;
+}
+
 /* Calm, confident notifications — never crowd mobile docks or login pads */
 .hos-toast {
   border-radius: 14px !important;
@@ -3447,4 +3454,246 @@ button.hos-mobile-kpi-cell {
 ::view-transition-new(hos-desk-view) {
   animation-duration: 0.32s;
   animation-timing-function: var(--hos-ease);
+}
+
+/* Excel / Sheets register chrome — data owns leftover height */
+.hos-sheet-frame {
+  min-height: 0;
+}
+
+.hos-sheet-ribbon {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0 6px;
+  border-bottom: 1px solid var(--hos-line);
+  background: var(--hos-canvas);
+}
+
+.hos-sheet-ribbon-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.hos-sheet-title {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--hos-ink);
+}
+
+.hos-sheet-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.hos-sheet-tab {
+  flex-shrink: 0;
+  min-height: 28px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hos-ink-2);
+}
+
+.hos-sheet-tab[data-active="true"] {
+  border-bottom-color: var(--hos-primary);
+  color: var(--hos-ink);
+}
+
+.hos-sheet-tab-count {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--hos-ink-3);
+}
+
+.hos-sheet-ribbon-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.hos-sheet-more {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--hos-line);
+  border-radius: 9px;
+  background: var(--hos-cell);
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--hos-ink);
+}
+
+.hos-sheet-find {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hos-sheet-find input,
+.hos-sheet-find select {
+  min-height: 32px;
+  border: 1px solid var(--hos-line);
+  border-radius: 8px;
+  background: var(--hos-cell);
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--hos-ink);
+}
+
+.hos-sheet-find input[type="date"] {
+  width: 9.4rem;
+}
+
+.hos-sheet-chip {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--hos-line);
+  border-radius: 999px;
+  background: var(--hos-cell);
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--hos-ink-2);
+}
+
+.hos-sheet-chip[data-active="true"] {
+  border-color: color-mix(in srgb, var(--hos-primary) 45%, var(--hos-line));
+  background: color-mix(in srgb, var(--hos-primary) 10%, var(--hos-cell));
+  color: var(--hos-ink);
+}
+
+.hos-sheet-totals {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--hos-ink-2);
+  white-space: nowrap;
+}
+
+.hos-sheet-grid {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--hos-line);
+  border-radius: 8px;
+  background: var(--hos-cell);
+}
+
+.hos-sheet-grid > .hos-sheet-scroll,
+.hos-sheet-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.hos-sheet-grid table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.hos-sheet-grid thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--hos-cell);
+}
+
+.hos-sheet-grid th {
+  padding: 6px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hos-ink-3);
+  border-bottom: 1px solid var(--hos-line);
+  background: color-mix(in srgb, var(--hos-cell) 94%, var(--hos-primary) 6%);
+  white-space: nowrap;
+}
+
+.hos-sheet-grid td {
+  padding: 6px 10px;
+  color: var(--hos-ink);
+  border-bottom: 1px solid var(--hos-line);
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.hos-sheet-grid tbody tr[data-clickable="true"],
+.hos-sheet-grid tbody tr.hos-sheet-row {
+  cursor: pointer;
+}
+
+.hos-sheet-grid tbody tr:hover {
+  background: color-mix(in srgb, var(--hos-primary) 6%, var(--hos-cell));
+}
+
+.hos-sheet-menu {
+  z-index: 80;
+  min-width: 180px;
+  border: 1px solid var(--hos-line);
+  border-radius: 10px;
+  background: var(--hos-cell);
+  padding: 4px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+}
+
+.hos-sheet-menu-anchor {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+}
+
+.hos-sheet-menu-float {
+  position: fixed;
+}
+
+.hos-sheet-menu-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--hos-ink);
+}
+
+.hos-sheet-menu-item:hover,
+.hos-sheet-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--hos-primary) 8%, transparent);
+  outline: none;
+}
+
+.hos-sheet-menu-item[data-danger="true"] {
+  color: var(--hos-ruby);
+}
+
+.hos-sheet-menu-item:disabled {
+  opacity: 0.4;
 }
