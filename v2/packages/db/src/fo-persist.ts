@@ -27,6 +27,17 @@ function money(n: number): string {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+function isoCreatedAt(value: Date | string | null | undefined): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? trimmed : parsed.toISOString();
+}
+
 /**
  * A unique hit on `(property_id, idempotency_key)` is only a replay when the stored
  * row is the same posting; anything else is a key collision and must fail closed.
@@ -1715,6 +1726,7 @@ export type FoHydrateSnapshot = {
     checkIn: string;
     checkOut: string;
     source: string;
+    createdAt?: string | null;
     notes?: string | null;
     billingMode?: "standard" | "complementary" | "room_foc" | "no_bill";
     companionName?: string | null;
@@ -1907,6 +1919,7 @@ export async function loadFrontOfficeSnapshot(
           checkIn: String(b.checkIn),
           checkOut: String(b.checkOut),
           source: b.source,
+          createdAt: isoCreatedAt(b.createdAt),
           notes: b.notes,
           billingMode: normalizeBillingMode(b.billingMode, b.notes),
           companionName: b.companionName,

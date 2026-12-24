@@ -1189,6 +1189,7 @@ type ApiBooking = {
   checkIn: string;
   checkOut: string;
   source: string;
+  createdAt?: string | null;
   agentId?: string | null;
   agencyName?: string | null;
   groupId?: string | null;
@@ -1386,6 +1387,8 @@ export function mapApiBookingToStay(
     checkIn: b.checkIn,
     checkOut: b.checkOut,
     mealPlan: ((line?.mealPlan as MealPlan) ?? "EP"),
+    createdAt: b.createdAt?.trim() || null,
+    agentId: b.agentId ?? null,
     source: mapApiSource(b.source, {
       agentId: b.agentId,
       agencyName,

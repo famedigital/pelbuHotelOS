@@ -31,17 +31,17 @@ function accountLabel(bankName: string): string {
   return `${bankName.trim()} A/c#`;
 }
 
-/** Uploaded Settings logo, or the cottages stationery mark when the profile logo is empty. */
+/** Cottage paper always uses the stationery mark cropped from the hotel PDF. Other hotels keep the Settings upload. */
 export function resolveHotelLogoSrc(input: {
   logoUrl?: string | null;
   slug?: string | null;
   name?: string | null;
 }): string {
-  const uploaded = (input.logoUrl ?? "").trim();
-  if (uploaded) return resolveLogoSrc(uploaded);
   if (isPunatshangchuCottagesPaper({ slug: input.slug, name: input.name })) {
     return PUNATSHANGCHU_STATIONERY.logoSrc;
   }
+  const uploaded = (input.logoUrl ?? "").trim();
+  if (uploaded) return resolveLogoSrc(uploaded);
   return "";
 }
 

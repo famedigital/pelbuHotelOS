@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { formatNu } from "../../lib/front-office-store";
+import { formatNu, useFrontOfficeStore } from "../../lib/front-office-store";
 import { runCommandRaw, sessionPropertyId } from "../../lib/api";
 import { printGuestCheck } from "../../lib/pos-thermal-print";
 import { useSettingsStore } from "../../lib/settings-store";
 import { inferPosPaperDept } from "../../lib/bill-sections";
 import { formatPaperDocNo, ledgerSerialLine, PAPER_DEPT_LABEL } from "../../lib/paper-numbers";
 import { hotelLetterheadFromStore } from "../../lib/hotel-letterhead";
+import {
+  bookingIdOf,
+  salesBillStayMeta,
+  type SalesStaySlice,
+} from "../../lib/sales-agent-desk";
 
 export type RecentPosBill = {
   id: string;
@@ -15,12 +20,39 @@ export type RecentPosBill = {
   table_label?: string | null;
   invoice_no?: string | null;
   business_date?: string | null;
+  booking_id?: string | null;
   total_amount?: string | number | null;
   settled_at?: string | null;
   created_at?: string | null;
   line_count?: number | null;
   tenders?: string | null;
 };
+
+function toStaySlice(s: {
+  id: string;
+  apiBookingId?: string;
+  agentId?: string | null;
+  agencyName?: string | null;
+  guestName: string;
+  confirmationNo: string;
+  roomNumber: string | null;
+  checkIn: string;
+  checkOut: string;
+  status: string;
+}): SalesStaySlice {
+  return {
+    id: s.id,
+    apiBookingId: s.apiBookingId,
+    agentId: s.agentId ?? null,
+    agencyName: s.agencyName ?? null,
+    guestName: s.guestName,
+    confirmationNo: s.confirmationNo,
+    roomNumber: s.roomNumber,
+    checkIn: s.checkIn,
+    checkOut: s.checkOut,
+    status: s.status,
+  };
+}
 
 type SaleDetail = {
   id: string;
@@ -95,6 +127,10 @@ export function RecentBillsSheet({ open, onClose }: Props) {
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const stays = useFrontOfficeStore((s) => s.stays);
+  const hydrateFromApi = useFrontOfficeStore((s) => s.hydrateFromApi);
+  const openStay = useFrontOfficeStore((s) => s.openStay);
+  const staySlices = useMemo(() => stays.map(toStaySlice), [stays]);
 
   const load = (q: string) => {
     const propertyId = sessionPropertyId();
@@ -112,7 +148,12 @@ export function RecentBillsSheet({ open, onClose }: Props) {
     })
       .then((res) => {
         if (!res.ok) throw new Error(res.error);
-        setRows(res.data.orders ?? []);
+        setRows(
+          (res.data.orders ?? []).map((o) => ({
+            ...o,
+            booking_id: bookingIdOf(o.booking_id) || null,
+          })),
+        );
         setSelected(0);
       })
       .catch((err: unknown) => {
@@ -128,8 +169,13 @@ export function RecentBillsSheet({ open, onClose }: Props) {
     if (!open) return;
     setQuery("");
     load("");
+    if (stays.length === 0) {
+      void hydrateFromApi().then((res) => {
+        if (!res.ok) console.warn("[pos] recent bills FO hydrate deferred", res.error);
+      });
+    }
     queueMicrotask(() => inputRef.current?.focus());
-  }, [open]);
+  }, [open, stays.length, hydrateFromApi]);
 
   const filtered = useMemo(() => rows, [rows]);
 
@@ -218,12 +264,28 @@ export function RecentBillsSheet({ open, onClose }: Props) {
                 <tr>
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2">Vch No</th>
+                  <th className="px-3 py-2">Room</th>
+                  <th className="px-3 py-2">Agent</th>
                   <th className="px-3 py-2">Particulars</th>
                   <th className="px-3 py-2 text-right">Amount Nu</th>
+                  <th className="px-3 py-2">StayHub</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((r, i) => (
+                {filtered.map((r, i) => {
+                  const meta = salesBillStayMeta(
+                    {
+                      id: r.id,
+                      booking_id: r.booking_id,
+                      table_label: r.table_label,
+                      sale_path: r.sale_path,
+                      business_date: r.business_date,
+                      status: r.status,
+                      tenders: r.tenders,
+                    },
+                    staySlices,
+                  );
+                  return (
                   <tr
                     key={r.id}
                     data-recent-selected={i === selected ? "true" : undefined}
@@ -240,6 +302,8 @@ export function RecentBillsSheet({ open, onClose }: Props) {
                       {r.business_date ? String(r.business_date).slice(0, 10) : "—"}
                     </td>
                     <td className="px-3 py-2 font-mono font-semibold">{r.invoice_no ?? `#${r.id.slice(0, 8)}`}</td>
+                    <td className="px-3 py-2 font-mono font-semibold">{meta.roomNumber || "—"}</td>
+                    <td className="max-w-[140px] truncate px-3 py-2">{meta.agentName || "—"}</td>
                     <td className="px-3 py-2">
                       {r.table_label || "Counter"} · {r.line_count ?? 0} ln
                       {r.tenders ? ` · ${r.tenders}` : ""}
@@ -248,8 +312,27 @@ export function RecentBillsSheet({ open, onClose }: Props) {
                     <td className="hos-num px-3 py-2 text-right font-semibold">
                       {formatNu(Number(r.total_amount ?? 0))}
                     </td>
+                    <td className="px-3 py-2">
+                      {meta.stayId ? (
+                        <button
+                          type="button"
+                          data-testid="pos-recent-open-stay"
+                          className="rounded-md border border-[var(--hos-line)] px-2 py-1 text-[11px] font-semibold text-[var(--hos-primary)]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openStay(meta.stayId!);
+                            onClose();
+                          }}
+                        >
+                          StayHub
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

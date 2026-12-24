@@ -20,6 +20,7 @@ import {
   buildSalesAgentRows,
   posOrdersForStays,
   preferredStayForHub,
+  salesBillStayMeta,
   stayForPosOrder,
   staysForSalesAgent,
   type SalesStaySlice,
@@ -202,6 +203,18 @@ export function SalesPage() {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
       if (r.status !== "settled" && r.status !== "void") return false;
+      const meta = salesBillStayMeta(
+        {
+          id: r.id,
+          booking_id: r.booking_id,
+          table_label: r.table_label,
+          sale_path: r.sale_path,
+          business_date: r.business_date,
+          status: r.status,
+          tenders: r.tenders,
+        },
+        staySlices,
+      );
       if (
         q &&
         !(r.invoice_no ?? "").toLowerCase().includes(q) &&
@@ -209,17 +222,20 @@ export function SalesPage() {
         !r.id.toLowerCase().includes(q) &&
         !String(r.tenders ?? "")
           .toLowerCase()
-          .includes(q)
+          .includes(q) &&
+        !(meta.roomNumber ?? "").toLowerCase().includes(q) &&
+        !(meta.agentName ?? "").toLowerCase().includes(q) &&
+        !(meta.guestName ?? "").toLowerCase().includes(q)
       ) {
         return false;
       }
       if (!textMatch(`${r.invoice_no ?? ""} ${r.id}`, colInv)) return false;
-      if (!textMatch(`${r.table_label ?? ""} ${r.sale_path ?? ""}`, colTable)) return false;
+      if (!textMatch(`${r.table_label ?? ""} ${r.sale_path ?? ""} ${meta.roomNumber ?? ""} ${meta.agentName ?? ""}`, colTable)) return false;
       if (!minNumMatch(Number(r.total_amount ?? 0), colTotalMin)) return false;
       if (!mopMatch(r.tenders, mop)) return false;
       return true;
     });
-  }, [rows, query, colInv, colTable, colTotalMin, mop]);
+  }, [rows, query, colInv, colTable, colTotalMin, mop, staySlices]);
 
   const totals = useMemo(() => {
     return filtered.reduce(
@@ -306,19 +322,35 @@ export function SalesPage() {
     }
     const res = exportCsv(
       `pos-sales-${from || "all"}-to-${to || "all"}.csv`,
-      ["invoice_no", "business_date", "table_label", "sale_path", "tenders", "status", "net_btn", "sc_btn", "gst_btn", "total_btn"],
-      filtered.map((r) => [
-        r.invoice_no ?? "",
-        r.business_date ?? "",
-        r.table_label ?? "",
-        r.sale_path ?? "counter",
-        r.tenders ?? "",
-        r.status,
-        Number(r.net_amount ?? 0).toFixed(2),
-        Number(r.sc_amount ?? 0).toFixed(2),
-        Number(r.gst_amount ?? 0).toFixed(2),
-        Number(r.total_amount ?? 0).toFixed(2),
-      ]),
+      ["invoice_no", "business_date", "room_no", "agent", "table_label", "sale_path", "tenders", "status", "net_btn", "sc_btn", "gst_btn", "total_btn"],
+      filtered.map((r) => {
+        const meta = salesBillStayMeta(
+          {
+            id: r.id,
+            booking_id: r.booking_id,
+            table_label: r.table_label,
+            sale_path: r.sale_path,
+            business_date: r.business_date,
+            status: r.status,
+            tenders: r.tenders,
+          },
+          staySlices,
+        );
+        return [
+          r.invoice_no ?? "",
+          r.business_date ?? "",
+          meta.roomNumber ?? "",
+          meta.agentName ?? "",
+          r.table_label ?? "",
+          r.sale_path ?? "counter",
+          r.tenders ?? "",
+          r.status,
+          Number(r.net_amount ?? 0).toFixed(2),
+          Number(r.sc_amount ?? 0).toFixed(2),
+          Number(r.gst_amount ?? 0).toFixed(2),
+          Number(r.total_amount ?? 0).toFixed(2),
+        ];
+      }),
     );
     toast.success("Exported POS sales CSV", { description: `${res.rows} rows` });
   };
@@ -459,7 +491,7 @@ export function SalesPage() {
                   e.currentTarget.blur();
                 }
               }}
-              placeholder={view === "agents" ? "Agent / code" : "Invoice / table / tender"}
+              placeholder={view === "agents" ? "Agent / code" : "Invoice / room / agent / tender"}
               className="min-w-[160px] flex-1"
             />
             {view === "bills"
@@ -530,6 +562,8 @@ export function SalesPage() {
                         />
                       </th>
                       <th>Date</th>
+                      <th>Room</th>
+                      <th>Agent</th>
                       <th>
                         Table / path
                         <input
@@ -555,10 +589,24 @@ export function SalesPage() {
                           className="mt-1 w-full text-right"
                         />
                       </th>
+                      <th>StayHub</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((r) => (
+                    {filtered.map((r) => {
+                      const meta = salesBillStayMeta(
+                        {
+                          id: r.id,
+                          booking_id: r.booking_id,
+                          table_label: r.table_label,
+                          sale_path: r.sale_path,
+                          business_date: r.business_date,
+                          status: r.status,
+                          tenders: r.tenders,
+                        },
+                        staySlices,
+                      );
+                      return (
                       <tr
                         key={r.id}
                         className="hos-sheet-row"
@@ -567,6 +615,8 @@ export function SalesPage() {
                       >
                         <td className="font-mono font-semibold">{r.invoice_no ?? `#${r.id.slice(0, 8)}`}</td>
                         <td className="font-mono">{r.business_date ? String(r.business_date).slice(0, 10) : "—"}</td>
+                        <td className="font-mono font-semibold">{meta.roomNumber || "—"}</td>
+                        <td className="max-w-[160px] truncate">{meta.agentName || "—"}</td>
                         <td>
                           {r.table_label || "Counter"}{" "}
                           <span className="text-[10px] text-[var(--hos-ink-3)]">({r.sale_path || "counter"})</span>
@@ -577,8 +627,26 @@ export function SalesPage() {
                           {formatNu(Number(r.sc_amount ?? 0) + Number(r.gst_amount ?? 0))}
                         </td>
                         <td className="hos-num text-right font-semibold">{formatNu(Number(r.total_amount ?? 0))}</td>
+                        <td>
+                          {meta.stayId ? (
+                            <button
+                              type="button"
+                              data-testid="sales-row-open-stay"
+                              className="rounded-md border border-[var(--hos-line)] px-2 py-1 text-[11px] font-semibold text-[var(--hos-primary)]"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openStay(meta.stayId!);
+                              }}
+                            >
+                              StayHub
+                            </button>
+                          ) : (
+                            <span className="text-[var(--hos-ink-3)]">—</span>
+                          )}
+                        </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               )

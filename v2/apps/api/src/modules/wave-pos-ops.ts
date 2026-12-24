@@ -154,7 +154,7 @@ registerCommand("pos.recent.list", async (raw, ctx) => {
   const needle = input.query?.trim() ? `%${input.query.trim()}%` : null;
   const rows = await queryParams(
     `SELECT o.id::text, o.status, o.sale_path, o.table_label, o.invoice_no, o.business_date::text,
-            o.net_amount, o.sc_amount, o.gst_amount, o.total_amount, o.settled_at, o.created_at,
+            o.booking_id::text, o.net_amount, o.sc_amount, o.gst_amount, o.total_amount, o.settled_at, o.created_at,
             (SELECT count(*)::int FROM v2.pos_order_lines l
               WHERE l.order_id = o.id AND l.property_id = o.property_id AND NOT l.voided) AS line_count,
             (SELECT string_agg(DISTINCT p.tender, ' + ') FROM v2.pos_payments p

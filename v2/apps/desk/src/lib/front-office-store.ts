@@ -182,6 +182,10 @@ export type Stay = {
   checkOut: string;
   mealPlan: MealPlan;
   source: BookingSource;
+  /** ISO created timestamp from the server booking row. */
+  createdAt?: string | null;
+  /** Server agent id when hydrated — POS sales StayHub join. */
+  agentId?: string | null;
   nightlyNet: number;
   /** Stable tour-group key — links StayView / StayHub / Groups. */
   groupId: string | null;
@@ -2058,6 +2062,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
                 groupId: apiStay.groupId ?? prev.groupId,
                 groupName: apiStay.groupName ?? prev.groupName,
                 agencyName: apiStay.agencyName ?? prev.agencyName,
+                agentId: apiStay.agentId ?? prev.agentId ?? null,
+                createdAt: apiStay.createdAt ?? prev.createdAt ?? null,
                 companions:
                   apiStay.companions && apiStay.companions.length > 0
                     ? apiStay.companions
@@ -2782,6 +2788,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         checkOut: input.checkOut,
         mealPlan: input.mealPlan,
         source: input.source,
+        createdAt: new Date().toISOString(),
+        agentId: input.agentId ?? null,
         nightlyNet: uniformNet ?? type.nightlyNet,
         dailyPlans: initialExtraBedPlans(
           datesBetween(input.checkIn, input.checkOut),

@@ -122,6 +122,35 @@ export function stayForPosOrder(
   return stays.find((s) => posOrderMatchesStay(order, s)) ?? null;
 }
 
+export type SalesBillStayMeta = {
+  stayId: string | null;
+  roomNumber: string | null;
+  agentName: string | null;
+  guestName: string | null;
+};
+
+/** Room + agent for a POS check. Table label fills room when the stay join is missing. */
+export function salesBillStayMeta(
+  order: SalesPosOrderSlice,
+  stays: readonly SalesStaySlice[],
+): SalesBillStayMeta {
+  const stay = stayForPosOrder(order, stays);
+  const tableRoom = roomKey(order.table_label);
+  const roomFromTable =
+    tableRoom && /^[a-z0-9][a-z0-9-]*$/i.test(tableRoom) && tableRoom !== "counter"
+      ? String(order.table_label ?? "")
+          .replace(/^rm\.?\s*/i, "")
+          .replace(/^room\s*/i, "")
+          .trim()
+      : "";
+  return {
+    stayId: stay?.id ?? null,
+    roomNumber: stay?.roomNumber?.trim() || roomFromTable || null,
+    agentName: stay?.agencyName?.trim() || null,
+    guestName: stay?.guestName ?? null,
+  };
+}
+
 export type SalesAgentRow = SalesAgentRef & {
   stays: number;
   inHouse: number;

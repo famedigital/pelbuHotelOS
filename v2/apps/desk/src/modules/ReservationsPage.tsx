@@ -76,9 +76,11 @@ const MONEY_LABEL: Record<Exclude<ResMoneyChip, "none">, string> = {
 };
 
 const SORT_LABEL: Record<ResSortKey, string> = {
-  arrival: "Arrival",
+  created: "Date created",
+  guest: "Name",
+  arrival: "Stay date",
+  amount: "Amount",
   departure: "Departure",
-  guest: "Guest",
   balance: "Balance",
   conf: "Conf #",
 };
@@ -211,6 +213,12 @@ export function ReservationsPage() {
     return map;
   }, [stays]);
 
+  const amounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of stays) map[s.id] = folioTotals(s).charged;
+    return map;
+  }, [stays]);
+
   const agencies = useMemo(() => agencyOptions(stays), [stays]);
 
   const sheetFiltered = useMemo(
@@ -218,6 +226,7 @@ export function ReservationsPage() {
       filterReservations({
         stays,
         balances,
+        amounts,
         status: filter,
         source: sourceFilter,
         agent: agentFilter,
@@ -230,6 +239,7 @@ export function ReservationsPage() {
     [
       stays,
       balances,
+      amounts,
       filter,
       sourceFilter,
       agentFilter,
@@ -1062,6 +1072,30 @@ export function ReservationsPage() {
               aria-label="Search reservations"
               className="min-w-[180px] flex-1"
             />
+            <select
+              aria-label="Sort reservations"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as ResSortKey)}
+              className="min-h-8 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 text-[12px] font-semibold text-[var(--hos-ink)]"
+            >
+              {(Object.keys(SORT_LABEL) as ResSortKey[]).map((k) => (
+                <option key={k} value={k}>
+                  Sort · {SORT_LABEL[k]}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter reservations"
+              value={moneyChip}
+              onChange={(e) => setMoneyChip(e.target.value as ResMoneyChip)}
+              className="min-h-8 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 text-[12px] font-semibold text-[var(--hos-ink)]"
+            >
+              <option value="none">Filter · All</option>
+              <option value="balance_due">Filter · Balance due</option>
+              <option value="follow_up">Filter · Checkout unpaid</option>
+              <option value="agent_only">Filter · Agent bookings</option>
+              <option value="unassigned">Filter · Unassigned</option>
+            </select>
             <Button
               size="sm"
               variant={filtersOpen || panelFilterCount > 0 ? "secondary" : "ghost"}

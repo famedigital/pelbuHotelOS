@@ -35,6 +35,10 @@ import {
   roomOpenForStay,
   type Stay,
 } from "../lib/front-office-store";
+import {
+  filterAndSortGroups,
+  type GroupSortKey,
+} from "../lib/groups-list";
 import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 import {
   displayHotelDocNo,
@@ -255,6 +259,7 @@ export function GroupsPage() {
   );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortKey, setSortKey] = useState<GroupSortKey>("date");
   const [activeTab, setActiveTab] = useState<"rooming" | "logistics" | "billing">(
     "rooming",
   );
@@ -323,19 +328,16 @@ export function GroupsPage() {
     [selectedGroup, memberFolioKey],
   );
 
-  const filteredGroups = groups.filter((g) => {
-    if (statusFilter !== "all" && g.status !== statusFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        g.name.toLowerCase().includes(q) ||
-        g.agencyName.toLowerCase().includes(q) ||
-        g.guideName.toLowerCase().includes(q) ||
-        g.code.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const filteredGroups = useMemo(
+    () =>
+      filterAndSortGroups({
+        groups,
+        status: statusFilter,
+        query: searchQuery,
+        sort: sortKey,
+      }),
+    [groups, statusFilter, searchQuery, sortKey],
+  );
 
   const totalActiveGroups = groups.filter(
     (g) => g.status === "in_house" || g.status === "confirmed",
@@ -531,20 +533,47 @@ export function GroupsPage() {
         tab={statusFilter}
         onTab={(id) => setStatusFilter(id as typeof statusFilter)}
         find={
-          <input
-            type="search"
-            placeholder="Search group, agency, guide"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setSearchQuery("");
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label="Search groups"
-            className="min-w-[180px] flex-1"
-          />
+          <>
+            <input
+              type="search"
+              placeholder="Search group, agency, guide"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setSearchQuery("");
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-label="Search groups"
+              className="min-w-[180px] flex-1"
+            />
+            <select
+              aria-label="Sort groups"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as GroupSortKey)}
+              className="min-h-8 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 text-[12px] font-semibold text-[var(--hos-ink)]"
+            >
+              <option value="created">Sort · Date created</option>
+              <option value="name">Sort · Name</option>
+              <option value="date">Sort · Stay date</option>
+              <option value="amount">Sort · Amount</option>
+              <option value="balance">Sort · Balance</option>
+              <option value="checkout">Sort · Check-out</option>
+            </select>
+            <select
+              aria-label="Filter groups"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="min-h-8 rounded-md border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 text-[12px] font-semibold text-[var(--hos-ink)]"
+            >
+              <option value="all">Filter · All</option>
+              <option value="in_house">Filter · In-house</option>
+              <option value="confirmed">Filter · Confirmed</option>
+              <option value="quote">Filter · Quote</option>
+              <option value="departed">Filter · Departed</option>
+            </select>
+          </>
         }
         chips={
           <>

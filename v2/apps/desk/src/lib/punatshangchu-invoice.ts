@@ -16,7 +16,7 @@ export const PUNATSHANGCHU_STATIONERY = {
   license: "1022083",
   bobAccount: "201537571",
   email: "cottagesreservations2025@gmail.com",
-  logoSrc: "/brand/punatshangchu/logo.png",
+  logoSrc: "/brand/punatshangchu/logo.png?v=sonaxit",
   managerStampSrc: "/brand/punatshangchu/manager-stamp.png",
   preparedSignSrc: "/brand/punatshangchu/prepared-sign.png",
   companySealSrc: "/brand/punatshangchu/company-seal.png",

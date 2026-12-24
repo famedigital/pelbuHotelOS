@@ -16,6 +16,7 @@ export type ResStayLike = {
   status: string;
   checkIn: string;
   checkOut: string;
+  createdAt?: string | null;
   nationality?: string;
   mealPlan?: string;
   typeCode?: string;
@@ -31,9 +32,11 @@ export type ResStatusTab =
   | "cancelled";
 
 export type ResSortKey =
+  | "created"
   | "arrival"
   | "departure"
   | "guest"
+  | "amount"
   | "balance"
   | "conf";
 
@@ -83,9 +86,14 @@ export function isUnassignedLive(stay: ResStayLike): boolean {
   return stay.status === "confirmed" || stay.status === "held";
 }
 
+function createdStamp(stay: ResStayLike): string {
+  return stay.createdAt?.trim() || stay.confirmationNo;
+}
+
 export function filterReservations(input: {
   stays: ResStayLike[];
   balances: Record<string, number>;
+  amounts?: Record<string, number>;
   status: ResStatusTab;
   source: string;
   agent: string;
@@ -114,11 +122,18 @@ export function filterReservations(input: {
     return true;
   });
 
+  const amounts = input.amounts ?? input.balances;
   list = [...list].sort((a, b) => {
     const balA = input.balances[a.id] ?? 0;
     const balB = input.balances[b.id] ?? 0;
+    if (input.sort === "created") {
+      return createdStamp(b).localeCompare(createdStamp(a)) || a.guestName.localeCompare(b.guestName);
+    }
     if (input.sort === "departure") return a.checkOut.localeCompare(b.checkOut);
     if (input.sort === "guest") return a.guestName.localeCompare(b.guestName);
+    if (input.sort === "amount") {
+      return (amounts[b.id] ?? 0) - (amounts[a.id] ?? 0) || a.guestName.localeCompare(b.guestName);
+    }
     if (input.sort === "balance") return balB - balA;
     if (input.sort === "conf") return a.confirmationNo.localeCompare(b.confirmationNo);
     return (

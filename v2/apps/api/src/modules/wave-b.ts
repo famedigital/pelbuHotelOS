@@ -144,6 +144,7 @@ registerCommand("reservations.createReservation", async (raw, ctx) => {
     checkIn: input.checkIn,
     checkOut: input.checkOut,
     source: input.source,
+    createdAt: new Date().toISOString(),
     agencyName: input.agencyName?.trim() || null,
     adults: input.adults ?? null,
     children: input.children ?? null,

@@ -100,6 +100,8 @@ export type BookingRow = {
   checkIn: string;
   checkOut: string;
   source: string;
+  /** ISO timestamp from v2.bookings.created_at — reservations/groups created-date sort. */
+  createdAt?: string | null;
   /** Tour operator display name — partner portal own-stays filter. */
   agencyName?: string | null;
   /** Desk stay notes — survive hydrate. */

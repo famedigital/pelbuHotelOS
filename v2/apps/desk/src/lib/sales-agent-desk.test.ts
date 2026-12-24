@@ -6,6 +6,7 @@ import {
   posOrdersForStays,
   preferredStayForHub,
   salesStayMatchesAgent,
+  salesBillStayMeta,
   stayForPosOrder,
   staysForSalesAgent,
   type SalesAgentRef,
@@ -104,6 +105,12 @@ describe("sales-agent-desk", () => {
       ["mine"],
     );
     assert.equal(stayForPosOrder(orders[0]!, stays)?.id, "s1");
+    assert.deepEqual(salesBillStayMeta(orders[0]!, stays), {
+      stayId: "s1",
+      roomNumber: "204",
+      agentName: "Bhutan Travel Club",
+      guestName: "A",
+    });
   });
 
   it("sorts agents with in-house stays and POS bills first", () => {

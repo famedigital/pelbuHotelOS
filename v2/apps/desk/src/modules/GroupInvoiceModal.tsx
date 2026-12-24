@@ -296,15 +296,16 @@ export function GroupInvoiceModal({
         if (e.target === e.currentTarget) onClose();
       }}
       onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
     >
       <div
-        className={`relative flex w-full max-w-[920px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[0_24px_64px_-20px_rgba(15,23,42,0.55)] sm:rounded-2xl ${
-          inSheet ? "h-full max-h-full" : "max-h-[96dvh]"
+        className={`relative flex min-h-0 w-full max-w-[920px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[0_24px_64px_-20px_rgba(15,23,42,0.55)] sm:rounded-2xl ${
+          inSheet ? "h-full max-h-full" : "h-[min(96dvh,920px)] max-h-[96dvh]"
         }`}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <header className="hos-invoice-chrome-hide no-print flex items-start justify-between gap-3 border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 py-3">
+        <header className="hos-invoice-chrome-hide no-print flex shrink-0 items-start justify-between gap-3 border-b border-[var(--hos-line)] bg-[var(--hos-cell)] px-4 py-3">
           <div className="min-w-0">
             <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--hos-brass-ink)]">
               Group master bill · fiscal paper

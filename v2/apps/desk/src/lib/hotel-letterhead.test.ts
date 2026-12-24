@@ -3,10 +3,18 @@ import test from "node:test";
 import { resolveHotelLogoSrc } from "./hotel-letterhead.ts";
 import { PUNATSHANGCHU_STATIONERY } from "./punatshangchu-invoice.ts";
 
-test("Settings and bills use the cottages stationery logo when profile logo is empty", () => {
+test("Cottage paper uses the PDF stationery logo; other hotels keep the Settings upload", () => {
   assert.equal(
     resolveHotelLogoSrc({ logoUrl: "", slug: "demo-hotel", name: "Demo Hotel" }),
     "",
+  );
+  assert.equal(
+    resolveHotelLogoSrc({
+      logoUrl: "https://cdn.example.bt/logo.png",
+      slug: "demo-hotel",
+      name: "Demo Hotel",
+    }),
+    "https://cdn.example.bt/logo.png",
   );
   assert.equal(
     resolveHotelLogoSrc({
@@ -22,6 +30,6 @@ test("Settings and bills use the cottages stationery logo when profile logo is e
       slug: "punatshangchu-cottages",
       name: "Punatshangchu Cottages",
     }),
-    "https://cdn.example.bt/logo.png",
+    PUNATSHANGCHU_STATIONERY.logoSrc,
   );
 });

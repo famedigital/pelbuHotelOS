@@ -75,6 +75,76 @@ describe("reservations-list", () => {
     );
   });
 
+  it("sorts by created date, name, and charged amount", () => {
+    const stays = [
+      stay({
+        id: "old",
+        guestName: "Zed",
+        confirmationNo: "PS-1",
+        createdAt: "2026-11-01T08:00:00.000Z",
+        checkIn: "2026-11-12",
+      }),
+      stay({
+        id: "new",
+        guestName: "Ann",
+        confirmationNo: "PS-2",
+        createdAt: "2026-12-20T08:00:00.000Z",
+        checkIn: "2026-11-10",
+      }),
+    ];
+    const created = filterReservations({
+      stays,
+      balances: { old: 10, new: 0 },
+      amounts: { old: 100, new: 900 },
+      status: "all",
+      source: "all",
+      agent: "all",
+      query: "",
+      fromDate: "",
+      toDate: "",
+      moneyChip: "none",
+      sort: "created",
+    });
+    assert.deepEqual(
+      created.map((s) => s.id),
+      ["new", "old"],
+    );
+    const byName = filterReservations({
+      stays,
+      balances: { old: 10, new: 0 },
+      amounts: { old: 100, new: 900 },
+      status: "all",
+      source: "all",
+      agent: "all",
+      query: "",
+      fromDate: "",
+      toDate: "",
+      moneyChip: "none",
+      sort: "guest",
+    });
+    assert.deepEqual(
+      byName.map((s) => s.id),
+      ["new", "old"],
+    );
+    const byAmount = filterReservations({
+      stays,
+      balances: { old: 10, new: 0 },
+      amounts: { old: 100, new: 900 },
+      status: "all",
+      source: "all",
+      agent: "all",
+      query: "",
+      fromDate: "",
+      toDate: "",
+      moneyChip: "none",
+      sort: "amount",
+    });
+    assert.deepEqual(
+      byAmount.map((s) => s.id),
+      ["new", "old"],
+    );
+  });
+
   it("filters balance due and sorts by unpaid", () => {
     const stays = [
       stay({ id: "1", guestName: "A", confirmationNo: "PS-1" }),
