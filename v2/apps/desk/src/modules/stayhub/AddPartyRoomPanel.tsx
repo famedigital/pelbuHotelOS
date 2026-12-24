@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@hos-v2/ui";
 import { moveFromDatePlan } from "@hos-v2/domain";
+import { holdDeskRoom, releaseDeskHold } from "../../lib/room-hold";
 import {
   formatNu,
   roomOpenForStay,
@@ -18,6 +19,8 @@ export function AddPartyRoomPanel({ stay, onClose }: { stay: Stay; onClose: () =
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const stays = useFrontOfficeStore((s) => s.stays);
   const rooms = useFrontOfficeStore((s) => s.rooms);
+  const roomHolds = useFrontOfficeStore((s) => s.roomHolds);
+  const holdTokenRef = useRef<string | null>(null);
   const addRoomToParty = useFrontOfficeStore((s) => s.addRoomToParty);
   const openStay = useFrontOfficeStore((s) => s.openStay);
 
@@ -44,11 +47,18 @@ export function AddPartyRoomPanel({ stay, onClose }: { stay: Stay; onClose: () =
   const [rateRaw, setRateRaw] = useState(String(stay.nightlyNet));
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    return () => {
+      void releaseDeskHold(holdTokenRef.current);
+      holdTokenRef.current = null;
+    };
+  }, []);
+
   const openRooms = useMemo(() => {
     if (!fromDate) return [];
     const probe: Stay = { ...stay, id: "__party-room__", checkIn: fromDate };
     return rooms.filter((r) => r.typeCode === typeCode && roomOpenForStay(stays, r, probe));
-  }, [rooms, stays, stay, fromDate, typeCode]);
+  }, [rooms, stays, stay, fromDate, typeCode, roomHolds]);
 
   const rate = rateRaw === "" ? NaN : Number(rateRaw);
   const canSubmit =
@@ -116,7 +126,30 @@ export function AddPartyRoomPanel({ stay, onClose }: { stay: Stay; onClose: () =
           Room
           <select
             value={roomId}
-            onChange={(e) => setRoomId(e.target.value)}
+            onChange={(e) => {
+              const id = e.target.value;
+              void (async () => {
+                if (!id) {
+                  await releaseDeskHold(holdTokenRef.current);
+                  holdTokenRef.current = null;
+                  setRoomId("");
+                  return;
+                }
+                const held = await holdDeskRoom({
+                  deskRoomId: id,
+                  checkIn: fromDate || stay.checkIn,
+                  checkOut: stay.checkOut,
+                  previousToken: holdTokenRef.current,
+                });
+                if (!held.ok) {
+                  const room = rooms.find((r) => r.id === id);
+                  toast.error(`Room ${room?.number ?? ""} was just taken`, { description: held.error });
+                  return;
+                }
+                holdTokenRef.current = held.holdToken;
+                setRoomId(id);
+              })();
+            }}
             className="rounded-[10px] border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm"
           >
             <option value="">Assign later</option>

@@ -126,6 +126,17 @@ export type AssignmentRow = {
   active: boolean;
 };
 
+export type RoomHoldRow = {
+  id: string;
+  propertyId: string;
+  roomId: string;
+  stayDate: string;
+  staffId: string;
+  holdToken: string;
+  bookingLineId: string | null;
+  expiresAt: string;
+};
+
 export type RoomBlockRow = {
   id: string;
   propertyId: string;
@@ -356,6 +367,7 @@ class MemoryStore {
   groups: GroupRow[] = [];
   bookings: BookingRow[] = [];
   roomBlocks: RoomBlockRow[] = [];
+  roomHolds: RoomHoldRow[] = [];
   assignments: AssignmentRow[] = [];
   folios: FolioRow[] = [];
   /** Sealed fiscal register (RRCO) — in-memory when DB unbound. */
@@ -587,6 +599,7 @@ class MemoryStore {
     bookings: BookingRow[];
     assignments: AssignmentRow[];
     roomBlocks?: RoomBlockRow[];
+    roomHolds?: RoomHoldRow[];
     folios: FolioRow[];
     folioLines: {
       id: string;
@@ -649,6 +662,15 @@ class MemoryStore {
       const idx = this.roomBlocks.findIndex((x) => x.id === b.id);
       if (idx >= 0) this.roomBlocks[idx] = b;
       else this.roomBlocks.push(b);
+    }
+    if (snap.roomHolds) {
+      const liveIds = new Set(snap.roomHolds.map((h) => h.id));
+      this.roomHolds = this.roomHolds.filter((h) => liveIds.has(h.id) || !snap.properties.some((p) => p.id === h.propertyId));
+      for (const h of snap.roomHolds) {
+        const idx = this.roomHolds.findIndex((x) => x.id === h.id);
+        if (idx >= 0) this.roomHolds[idx] = h;
+        else this.roomHolds.push(h);
+      }
     }
     for (const f of snap.folios) {
       const idx = this.folios.findIndex((x) => x.id === f.id);

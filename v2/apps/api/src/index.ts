@@ -1036,7 +1036,17 @@ app.get<{ Querystring: { propertyId?: string } }>("/v1/stayview/blocks", async (
       reason: b.reason,
     }))
     .sort((a, b) => a.fromDate.localeCompare(b.fromDate));
-  return { ok: true, blocks };
+  const now = Date.now();
+  const holds = store.roomHolds
+    .filter((h) => h.propertyId === propertyId && Date.parse(h.expiresAt) > now)
+    .map((h) => ({
+      roomId: h.roomId,
+      stayDate: h.stayDate,
+      staffId: h.staffId,
+      holdToken: h.holdToken,
+      expiresAt: h.expiresAt,
+    }));
+  return { ok: true, blocks, holds };
 });
 
 app.get<{ Querystring: { propertyId?: string } }>("/v1/reservations", async (req, reply) => {

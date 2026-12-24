@@ -631,6 +631,33 @@ export const roomAssignments = v2.table(
   },
   (t) => [
     index("room_assignments_room_date").on(t.roomId, t.stayDate, t.active),
+    uniqueIndex("room_assignments_one_active_night").on(t.roomId, t.stayDate).where(sql`active`),
+  ],
+);
+
+/** Short desk hold on a room-night while a staff member is picking it. */
+export const roomHolds = v2.table(
+  "room_holds",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id),
+    roomId: uuid("room_id")
+      .notNull()
+      .references(() => rooms.id),
+    stayDate: date("stay_date").notNull(),
+    staffId: text("staff_id").notNull(),
+    holdToken: uuid("hold_token").notNull(),
+    bookingLineId: uuid("booking_line_id").references(() => bookingLines.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    createdAt: ts("created_at"),
+  },
+  (t) => [
+    uniqueIndex("room_holds_one_open_night").on(t.roomId, t.stayDate).where(sql`released_at is null`),
+    uniqueIndex("room_holds_idem_night").on(t.propertyId, t.idempotencyKey, t.stayDate),
   ],
 );
 

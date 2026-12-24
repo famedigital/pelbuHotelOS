@@ -8,6 +8,7 @@ import {
   billingModeAllowsTaxInvoice,
 } from "../lib/billing-mode";
 import { toast } from "sonner";
+import { holdDeskRoom, releaseDeskHold } from "../lib/room-hold";
 import { Badge, Button, StaySheet, STAY_SHEET_MODAL_ROOT_ID } from "@hos-v2/ui";
 import {
   BILLING_MODE_LABEL,
@@ -186,6 +187,7 @@ export function StayHubDrawer() {
   const confirmHold = useFrontOfficeStore((s) => s.confirmHold);
   const updateGuestIdentity = useFrontOfficeStore((s) => s.updateGuestIdentity);
   const assignRoom = useFrontOfficeStore((s) => s.assignRoom);
+  const roomHolds = useFrontOfficeStore((s) => s.roomHolds);
   const moveRoom = useFrontOfficeStore((s) => s.moveRoom);
   const settleFolio = useFrontOfficeStore((s) => s.settleFolio);
   const postCharge = useFrontOfficeStore((s) => s.postCharge);
@@ -238,12 +240,23 @@ export function StayHubDrawer() {
   const [addPartyOpen, setAddPartyOpen] = useState(false);
   /** Inline reason ask for a free (FOC) night — in-sheet, never a dialog. */
   const [focEdit, setFocEdit] = useState<{ date: string; reason: string } | null>(null);
+  const roomHoldToken = useRef<string | null>(null);
+  const peerHoldTokens = useRef<Record<string, string>>({});
+  const releaseStayHubHolds = () => {
+    const tokens = [roomHoldToken.current, ...Object.values(peerHoldTokens.current)];
+    roomHoldToken.current = null;
+    peerHoldTokens.current = {};
+    for (const token of tokens) void releaseDeskHold(token);
+  };
   useEffect(() => {
     setFocEdit(null);
     setLeaveEarlyOpen(false);
     setMoveFrom("");
     setMoveRateRaw("");
     setAddPartyOpen(false);
+    return () => {
+      releaseStayHubHolds();
+    };
   }, [selectedStayId]);
   const [dirtyAssignPrompt, setDirtyAssignPrompt] = useState<{
     stayId: string;
@@ -682,8 +695,7 @@ export function StayHubDrawer() {
   const candidates = rooms.filter(
     (r) =>
       stay &&
-      r.hkStatus !== "ooo" &&
-      (r.id === stay.roomId || r.hkStatus !== "occupied") &&
+      (r.id === stay.roomId || roomOpenForStay(stays, r, stay)) &&
       (r.typeCode === stay.typeCode || moveReason === "upgrade"),
   );
 
@@ -705,7 +717,7 @@ export function StayHubDrawer() {
       allowUpgrade: moveReason === "upgrade",
       limit: 5,
     });
-  }, [stay, stays, rooms, moveReason]);
+  }, [stay, stays, rooms, roomHolds, moveReason]);
 
   /** Guest extras on this room — checkout gate. */
   const due = personal?.balance ?? 0;
@@ -1049,6 +1061,7 @@ export function StayHubDrawer() {
             const fo = useFrontOfficeStore.getState();
             if (fo.fastBookOpen) return;
             if (Date.now() < fo.stayHubDismissGuardUntil) return;
+            releaseStayHubHolds();
             openStay(null);
           }
         }}
@@ -2247,12 +2260,33 @@ export function StayHubDrawer() {
                                     ) : null}
                                     <select
                                       value={pick}
-                                      onChange={(e) =>
-                                        setPeerRoomPick((prev) => ({
-                                          ...prev,
-                                          [p.id]: e.target.value,
-                                        }))
-                                      }
+                                      onChange={(e) => {
+                                        const id = e.target.value;
+                                        void (async () => {
+                                          if (!id) {
+                                            await releaseDeskHold(peerHoldTokens.current[p.id]);
+                                            delete peerHoldTokens.current[p.id];
+                                            setPeerRoomPick((prev) => ({ ...prev, [p.id]: "" }));
+                                            return;
+                                          }
+                                          const held = await holdDeskRoom({
+                                            deskRoomId: id,
+                                            checkIn: p.checkIn,
+                                            checkOut: p.checkOut,
+                                            bookingLineId: p.apiBookingLineId,
+                                            previousToken: peerHoldTokens.current[p.id],
+                                          });
+                                          if (!held.ok) {
+                                            const room = rooms.find((r) => r.id === id);
+                                            toast.error(`Room ${room?.number ?? ""} was just taken`, {
+                                              description: held.error,
+                                            });
+                                            return;
+                                          }
+                                          peerHoldTokens.current[p.id] = held.holdToken;
+                                          setPeerRoomPick((prev) => ({ ...prev, [p.id]: id }));
+                                        })();
+                                      }}
                                       className="min-w-[7rem] flex-1 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-bg)] px-2 py-1 text-[11px]"
                                     >
                                       <option value="">
@@ -3101,7 +3135,34 @@ export function StayHubDrawer() {
                       {stay.roomId ? "1-tap room move target" : "All rooms · manual pick"}
                       <select
                         value={roomPick || stay.roomId || ""}
-                        onChange={(e) => setRoomPick(e.target.value)}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          void (async () => {
+                            if (!id) {
+                              await releaseDeskHold(roomHoldToken.current);
+                              roomHoldToken.current = null;
+                              setRoomPick("");
+                              return;
+                            }
+                            const held = await holdDeskRoom({
+                              deskRoomId: id,
+                              checkIn: stay.checkIn,
+                              checkOut: stay.checkOut,
+                              fromDate: moveFrom || undefined,
+                              bookingLineId: stay.apiBookingLineId,
+                              previousToken: roomHoldToken.current,
+                            });
+                            if (!held.ok) {
+                              const room = rooms.find((r) => r.id === id);
+                              toast.error(`Room ${room?.number ?? ""} was just taken`, {
+                                description: held.error,
+                              });
+                              return;
+                            }
+                            roomHoldToken.current = held.holdToken;
+                            setRoomPick(id);
+                          })();
+                        }}
                         className="rounded-[10px] border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2 text-sm"
                       >
                         <option value="">Select room…</option>

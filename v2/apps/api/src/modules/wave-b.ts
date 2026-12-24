@@ -9,6 +9,8 @@ import {
 import {
   closeBusinessDayPersist,
   assignRoomsPersist,
+  holdRoomPersist,
+  releaseRoomHoldPersist,
   blockRoomPersist,
   changeBookingDatesPersist,
   createReservationPersist,
@@ -391,6 +393,158 @@ registerCommand("reservations.joinGroup", async (raw, ctx) => {
   return { ok: true, data: { bookingId: booking.id, groupId: group.id, groupName: group.name } };
 });
 
+const HOLD_TTL_MS = 3 * 60 * 1000;
+
+function liveHolds(propertyId: string, roomId: string, stayDate: string) {
+  const now = Date.now();
+  return store.roomHolds.filter(
+    (h) =>
+      h.propertyId === propertyId &&
+      h.roomId === roomId &&
+      h.stayDate === stayDate &&
+      Date.parse(h.expiresAt) > now,
+  );
+}
+
+function dropHolds(propertyId: string, roomId: string, stayDates: string[]): void {
+  const nights = new Set(stayDates);
+  store.roomHolds = store.roomHolds.filter(
+    (h) => !(h.propertyId === propertyId && h.roomId === roomId && nights.has(h.stayDate)),
+  );
+}
+
+registerCommand("stayview.holdRoom", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      roomId: z.string().uuid(),
+      stayDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(60),
+      holdToken: z.string().uuid(),
+      bookingLineId: z.string().uuid().optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("stayview", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const room = store.rooms.find((r) => r.id === input.roomId && r.propertyId === input.propertyId);
+  if (!room) return { ok: false, error: "Room not found", code: "NOT_FOUND" };
+
+  const db = getDb();
+  if (db) {
+    const persisted = await holdRoomPersist({
+      propertyId: input.propertyId,
+      roomId: input.roomId,
+      stayDates: input.stayDates,
+      staffId: ctx.actor.staffId,
+      holdToken: input.holdToken,
+      bookingLineId: input.bookingLineId ?? null,
+      idempotencyKey: input.idempotencyKey,
+    });
+    if (!persisted.ok) return { ok: false, error: persisted.error, code: persisted.code };
+    const expiresAt = persisted.expiresAt;
+    dropHolds(input.propertyId, input.roomId, input.stayDates);
+    for (const stayDate of input.stayDates) {
+      store.roomHolds.push({
+        id: crypto.randomUUID(),
+        propertyId: input.propertyId,
+        roomId: input.roomId,
+        stayDate,
+        staffId: ctx.actor.staffId,
+        holdToken: input.holdToken,
+        bookingLineId: input.bookingLineId ?? null,
+        expiresAt,
+      });
+    }
+    ctx.emit({
+      type: "room.held",
+      aggregateType: "room",
+      aggregateId: input.roomId,
+      payload: { roomId: input.roomId, stayDates: input.stayDates, roomNumber: room.number },
+    });
+    return { ok: true, data: { roomNumber: room.number, expiresAt, holdToken: input.holdToken } };
+  }
+
+  for (const stayDate of input.stayDates) {
+    const clash = store.assignments.find(
+      (a) =>
+        a.active &&
+        a.propertyId === input.propertyId &&
+        a.roomId === input.roomId &&
+        a.stayDate === stayDate &&
+        a.bookingLineId !== input.bookingLineId,
+    );
+    if (clash) return { ok: false, error: `Room ${room.number} was just taken`, code: "CONFLICT" };
+    const other = liveHolds(input.propertyId, input.roomId, stayDate).find(
+      (h) => h.staffId !== ctx.actor.staffId,
+    );
+    if (other) return { ok: false, error: `Room ${room.number} was just taken`, code: "HELD" };
+  }
+  const expiresAt = new Date(Date.now() + HOLD_TTL_MS).toISOString();
+  dropHolds(input.propertyId, input.roomId, input.stayDates);
+  for (const stayDate of input.stayDates) {
+    store.roomHolds.push({
+      id: crypto.randomUUID(),
+      propertyId: input.propertyId,
+      roomId: input.roomId,
+      stayDate,
+      staffId: ctx.actor.staffId,
+      holdToken: input.holdToken,
+      bookingLineId: input.bookingLineId ?? null,
+      expiresAt,
+    });
+  }
+  ctx.emit({
+    type: "room.held",
+    aggregateType: "room",
+    aggregateId: input.roomId,
+    payload: { roomId: input.roomId, stayDates: input.stayDates, roomNumber: room.number },
+  });
+  return { ok: true, data: { roomNumber: room.number, expiresAt, holdToken: input.holdToken } };
+});
+
+registerCommand("stayview.releaseRoomHold", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      holdToken: z.string().uuid(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("stayview", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+
+  const db = getDb();
+  if (db) {
+    const persisted = await releaseRoomHoldPersist({
+      propertyId: input.propertyId,
+      staffId: ctx.actor.staffId,
+      holdToken: input.holdToken,
+    });
+    if (!persisted.ok) return { ok: false, error: persisted.error, code: "PERSIST" };
+  }
+  const before = store.roomHolds.length;
+  store.roomHolds = store.roomHolds.filter(
+    (h) =>
+      !(
+        h.propertyId === input.propertyId &&
+        h.staffId === ctx.actor.staffId &&
+        h.holdToken === input.holdToken
+      ),
+  );
+  ctx.emit({
+    type: "room.released",
+    aggregateType: "room",
+    aggregateId: input.holdToken,
+    payload: { holdToken: input.holdToken },
+  });
+  return { ok: true, data: { released: before - store.roomHolds.length } };
+});
+
 registerCommand("stayview.assignRooms", async (raw, ctx) => {
   const input = z
     .object({
@@ -474,6 +628,16 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
         code: "CONFLICT",
       };
     }
+    const held = liveHolds(input.propertyId, input.roomId, stayDate).find(
+      (h) => h.staffId !== ctx.actor.staffId,
+    );
+    if (held) {
+      return {
+        ok: false,
+        error: `Room ${room.number} was just taken`,
+        code: "HELD",
+      };
+    }
   }
 
   const assignmentIds = dates.map(() => crypto.randomUUID());
@@ -485,9 +649,13 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       roomId: input.roomId,
       stayDates: dates,
       assignmentIds,
+      staffId: ctx.actor.staffId,
       ...(fromDate ? { fromDate } : {}),
     });
-    if (!persisted.ok) return { ok: false, error: persisted.error, code: "PERSIST" };
+    if (!persisted.ok) {
+      const taken = /just taken/i.test(persisted.error);
+      return { ok: false, error: taken ? `Room ${room.number} was just taken` : persisted.error, code: taken ? "CONFLICT" : "PERSIST" };
+    }
   }
 
   for (const a of store.assignments) {
@@ -510,6 +678,7 @@ registerCommand("stayview.assignRooms", async (raw, ctx) => {
       active: true,
     });
   });
+  dropHolds(input.propertyId, input.roomId, dates);
   line.roomId = currentRoomForLine(
     store.assignments.filter((a) => a.bookingLineId === input.bookingLineId && a.active),
     businessDate,

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { holdDeskRoom, releaseDeskHold } from "../lib/room-hold";
 import { Badge, Button } from "@hos-v2/ui";
 import { Sparkles, Wand2, X } from "lucide-react";
 import {
@@ -43,6 +44,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
   const stays = useFrontOfficeStore((s) => s.stays);
   const rooms = useFrontOfficeStore((s) => s.rooms);
   const assignRoom = useFrontOfficeStore((s) => s.assignRoom);
+  const roomHolds = useFrontOfficeStore((s) => s.roomHolds);
   const smartAutoAssign = useFrontOfficeStore((s) => s.smartAutoAssign);
   const [stayId, setStayId] = useState<string | null>(null);
   const [allowUpgrade, setAllowUpgrade] = useState(false);
@@ -51,6 +53,21 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
     roomNumber: string;
   } | null>(null);
   const [dirtyPin, setDirtyPin] = useState("");
+  const holdTokenRef = useRef<string | null>(null);
+
+  const closeSheet = () => {
+    const token = holdTokenRef.current;
+    holdTokenRef.current = null;
+    void releaseDeskHold(token);
+    onClose();
+  };
+
+  useEffect(() => {
+    if (open) return;
+    const token = holdTokenRef.current;
+    holdTokenRef.current = null;
+    void releaseDeskHold(token);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !mode) return;
@@ -86,11 +103,25 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
     const pref = ranked.find((s) => s.room.id === prefRoomId);
     if (!pref) return ranked;
     return [pref, ...ranked.filter((s) => s.room.id !== prefRoomId)];
-  }, [stay, stays, rooms, allowUpgrade, prefRoomId]);
+  }, [stay, stays, rooms, roomHolds, allowUpgrade, prefRoomId]);
 
   function apply(roomId: string) {
     if (!stay) return;
     void (async () => {
+      const held = await holdDeskRoom({
+        deskRoomId: roomId,
+        checkIn: stay.checkIn,
+        checkOut: stay.checkOut,
+        bookingLineId: stay.apiBookingLineId,
+        previousToken: holdTokenRef.current,
+      });
+      if (!held.ok) {
+        toast.error(`Room ${rooms.find((r) => r.id === roomId)?.number ?? ""} was just taken`, {
+          description: held.error,
+        });
+        return;
+      }
+      holdTokenRef.current = held.holdToken;
       const res = await assignRoom(stay.id, roomId, "Smart Assign", {
         allowUpgrade,
       });
@@ -111,7 +142,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
       toast.success(`Assigned · Rm ${room?.number ?? ""}`, {
         description: `${stay.guestName} · ${stay.typeCode}${allowUpgrade ? " · upgrade OK" : ""}`,
       });
-      onClose();
+      closeSheet();
     })();
   }
 
@@ -138,7 +169,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
       });
       setDirtyPinPrompt(null);
       setDirtyPin("");
-      onClose();
+      closeSheet();
     })();
   }
 
@@ -158,7 +189,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
             ? `${res.conflicts.length} still need a room`
             : "VIP floor · group cluster · gap fill",
       });
-      onClose();
+      closeSheet();
     })();
   }
 
@@ -170,7 +201,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
           initial={reduce ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={onClose}
+          onClick={closeSheet}
         >
           <motion.div
             role="dialog"
@@ -198,7 +229,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={closeSheet}
                 className="hos-btn-tactile inline-flex size-10 items-center justify-center rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]"
                 aria-label="Close"
               >

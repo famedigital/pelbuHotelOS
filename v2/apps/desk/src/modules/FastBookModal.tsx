@@ -11,11 +11,13 @@ import {
   addDays,
   formatNu,
   nightsBetween,
+  roomOpenForStay,
   taxBreakdown,
   useFrontOfficeStore,
   type BookingSource,
   type MealPlan,
   type RoomTypeCode,
+  type Stay,
   ymd,
 } from "../lib/front-office-store";
 import {
@@ -36,6 +38,7 @@ import {
   sellableTypeOptionsFromRooms,
 } from "../lib/rate-sheet-inventory";
 import { fastBookProfileFor, type FastBookProfileId } from "../lib/agent-picker";
+import { holdDeskRoom, releaseDeskHold } from "../lib/room-hold";
 import { AgentCombobox, type AgentComboboxHandle } from "../components/AgentCombobox";
 import { FastBookAgentPanel, type FastBookAgentDone } from "./fastbook/FastBookAgentPanel";
 
@@ -187,6 +190,9 @@ export function FastBookModal() {
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const rooms = useFrontOfficeStore((s) => s.rooms);
+  const stays = useFrontOfficeStore((s) => s.stays);
+  const roomHolds = useFrontOfficeStore((s) => s.roomHolds);
+  const holdTokens = useRef<Record<string, string>>({});
   const agents = useCommercialStore((s) => s.agents);
   const bookingAgents = useMemo(
     () => properAgentDirectory(agents.filter((a) => a.active)),
@@ -269,6 +275,20 @@ export function FastBookModal() {
 
   const source: BookingSource =
     PROFILES.find((p) => p.id === profile)?.source ?? "walk_in";
+
+  useEffect(() => {
+    if (open) return;
+    const tokens = Object.values(holdTokens.current);
+    holdTokens.current = {};
+    for (const token of tokens) void releaseDeskHold(token);
+  }, [open]);
+
+  const releaseHoldsForDateChange = () => {
+    const tokens = Object.values(holdTokens.current);
+    holdTokens.current = {};
+    for (const token of tokens) void releaseDeskHold(token);
+    setRoomLines((prev) => prev.map((line) => (line.roomId ? { ...line, roomId: "" } : line)));
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -495,12 +515,16 @@ export function FastBookModal() {
 
   const candidatesForType = (code: RoomTypeCode, keepRoomId?: string) => {
     const want = normalizeRoomTypeCode(code);
+    const probe = {
+      id: "__fast-book__",
+      checkIn,
+      checkOut,
+    } as Stay;
     return rooms
       .filter(
         (r) =>
           normalizeRoomTypeCode(r.typeCode) === want &&
-          r.hkStatus !== "ooo" &&
-          r.hkStatus !== "occupied" &&
+          (r.id === keepRoomId || roomOpenForStay(stays, r, probe)) &&
           (keepRoomId ? r.id === keepRoomId || !claimedRoomIds.has(r.id) : !claimedRoomIds.has(r.id)),
       )
       .sort((a, b) => {
@@ -845,6 +869,7 @@ export function FastBookModal() {
                     type="date"
                     value={checkIn}
                     onChange={(e) => {
+                      releaseHoldsForDateChange();
                       setCheckIn(e.target.value);
                       if (e.target.value >= checkOut) {
                         setCheckOut(addDays(e.target.value, 1));
@@ -860,7 +885,10 @@ export function FastBookModal() {
                   <input
                     type="date"
                     value={checkOut}
-                    onChange={(e) => setCheckOut(e.target.value)}
+                    onChange={(e) => {
+                      releaseHoldsForDateChange();
+                      setCheckOut(e.target.value);
+                    }}
                     className={`${fieldClass} !font-mono !tabular-nums`}
                   />
                 </label>
@@ -926,8 +954,11 @@ export function FastBookModal() {
                   const availableCount = rooms.filter(
                     (r) =>
                       normalizeRoomTypeCode(r.typeCode) === t.code &&
-                      r.hkStatus !== "ooo" &&
-                      r.hkStatus !== "occupied",
+                      roomOpenForStay(stays, r, {
+                        id: "__fast-book__",
+                        checkIn,
+                        checkOut,
+                      } as Stay),
                   ).length;
                   const nightRate = isSel ? cardNightly : t.nightlyNet;
                   return (
@@ -1056,11 +1087,34 @@ export function FastBookModal() {
                         onChange={(e) => {
                           const id = e.target.value;
                           setActiveLineIdx(idx);
-                          setRoomLines((prev) =>
-                            prev.map((l, i) =>
-                              i === idx ? { ...l, roomId: id } : l,
-                            ),
-                          );
+                          void (async () => {
+                            const lineKey = line.key;
+                            if (!id) {
+                              await releaseDeskHold(holdTokens.current[lineKey]);
+                              delete holdTokens.current[lineKey];
+                              setRoomLines((prev) =>
+                                prev.map((l, i) => (i === idx ? { ...l, roomId: "" } : l)),
+                              );
+                              return;
+                            }
+                            const held = await holdDeskRoom({
+                              deskRoomId: id,
+                              checkIn,
+                              checkOut,
+                              previousToken: holdTokens.current[lineKey],
+                            });
+                            if (!held.ok) {
+                              const room = rooms.find((r) => r.id === id);
+                              toast.error(`Room ${room?.number ?? ""} was just taken`, {
+                                description: held.error,
+                              });
+                              return;
+                            }
+                            holdTokens.current[lineKey] = held.holdToken;
+                            setRoomLines((prev) =>
+                              prev.map((l, i) => (i === idx ? { ...l, roomId: id } : l)),
+                            );
+                          })();
                         }}
                         className={fieldClass}
                       >

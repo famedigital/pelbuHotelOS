@@ -4,7 +4,7 @@
  * SOURCE-MAP: REINVENT — schema v2 bookings/folios/folio_lines/payments.
  */
 import { and, eq, gte, sql } from "drizzle-orm";
-import type { Db } from "./client.js";
+import { withSqlTransaction, type Db } from "./client.js";
 import {
   agents,
   bookingLines,
@@ -18,6 +18,7 @@ import {
   properties,
   roomAssignments,
   roomBlocks,
+  roomHolds,
   rooms,
   roomTypes,
 } from "./schema.js";
@@ -745,8 +746,178 @@ export function currentRoomForLine(
   return (ahead ?? sorted[sorted.length - 1]!).roomId;
 }
 
+const HOLD_TTL_MS = 3 * 60 * 1000;
+
+export type RoomHoldRow = {
+  id: string;
+  propertyId: string;
+  roomId: string;
+  stayDate: string;
+  staffId: string;
+  holdToken: string;
+  bookingLineId: string | null;
+  expiresAt: string;
+};
+
+async function lockRoomNight(
+  tx: (sqlText: string, params?: ReadonlyArray<unknown>) => Promise<unknown>,
+  propertyId: string,
+  roomId: string,
+): Promise<boolean> {
+  const rows = (await tx(
+    `SELECT id FROM v2.rooms WHERE id = $1::uuid AND property_id = $2::uuid FOR UPDATE`,
+    [roomId, propertyId],
+  )) as { id: string }[];
+  return rows.length > 0;
+}
+
+async function releaseExpiredHolds(
+  tx: (sqlText: string, params?: ReadonlyArray<unknown>) => Promise<unknown>,
+  propertyId: string,
+  roomId: string,
+  stayDates: string[],
+): Promise<void> {
+  await tx(
+    `UPDATE v2.room_holds
+        SET released_at = now()
+      WHERE property_id = $1::uuid
+        AND room_id = $2::uuid
+        AND stay_date = ANY($3::date[])
+        AND released_at IS NULL
+        AND expires_at <= now()`,
+    [propertyId, roomId, stayDates],
+  );
+}
+
+export async function holdRoomPersist(input: {
+  propertyId: string;
+  roomId: string;
+  stayDates: string[];
+  staffId: string;
+  holdToken: string;
+  bookingLineId?: string | null;
+  idempotencyKey: string;
+}): Promise<{ ok: true; expiresAt: string } | { ok: false; error: string; code: string }> {
+  if (input.stayDates.length === 0) {
+    return { ok: false, error: "No nights to hold", code: "VALIDATION" };
+  }
+  try {
+    return await withSqlTransaction(async (tx) => {
+      const locked = await lockRoomNight(tx, input.propertyId, input.roomId);
+      if (!locked) return { ok: false as const, error: "Room not found", code: "NOT_FOUND" };
+      await releaseExpiredHolds(tx, input.propertyId, input.roomId, input.stayDates);
+
+      const replay = await tx<{ expires_at: string }>(
+        `SELECT expires_at::text
+           FROM v2.room_holds
+          WHERE property_id = $1::uuid AND idempotency_key = $2::uuid AND released_at IS NULL
+          LIMIT 1`,
+        [input.propertyId, input.idempotencyKey],
+      );
+      if (replay[0]) {
+        return { ok: true as const, expiresAt: new Date(replay[0].expires_at).toISOString() };
+      }
+
+      for (const stayDate of input.stayDates) {
+        const assigned = await tx<{ booking_line_id: string }>(
+          `SELECT booking_line_id::text
+             FROM v2.room_assignments
+            WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date AND active
+            FOR UPDATE`,
+          [input.propertyId, input.roomId, stayDate],
+        );
+        if (assigned.some((a) => a.booking_line_id !== input.bookingLineId)) {
+          return { ok: false as const, error: "Room was just taken", code: "CONFLICT" };
+        }
+        const held = await tx<{ staff_id: string; hold_token: string }>(
+          `SELECT staff_id, hold_token::text
+             FROM v2.room_holds
+            WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date
+              AND released_at IS NULL
+            FOR UPDATE`,
+          [input.propertyId, input.roomId, stayDate],
+        );
+        const other = held.find((h) => h.staff_id !== input.staffId);
+        if (other) {
+          return { ok: false as const, error: "Room was just taken", code: "HELD" };
+        }
+      }
+
+      const expiresAt = new Date(Date.now() + HOLD_TTL_MS).toISOString();
+      for (const stayDate of input.stayDates) {
+        const mine = await tx<{ id: string }>(
+          `SELECT id::text
+             FROM v2.room_holds
+            WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date
+              AND released_at IS NULL AND staff_id = $4
+            FOR UPDATE`,
+          [input.propertyId, input.roomId, stayDate, input.staffId],
+        );
+        if (mine[0]) {
+          await tx(
+            `UPDATE v2.room_holds
+                SET hold_token = $2::uuid, expires_at = $3::timestamptz, booking_line_id = $4::uuid
+              WHERE id = $1::uuid`,
+            [mine[0].id, input.holdToken, expiresAt, input.bookingLineId ?? null],
+          );
+        } else {
+          await tx(
+            `INSERT INTO v2.room_holds
+               (property_id, room_id, stay_date, staff_id, hold_token, booking_line_id, expires_at, idempotency_key)
+             VALUES ($1::uuid, $2::uuid, $3::date, $4, $5::uuid, $6::uuid, $7::timestamptz, $8::uuid)`,
+            [
+              input.propertyId,
+              input.roomId,
+              stayDate,
+              input.staffId,
+              input.holdToken,
+              input.bookingLineId ?? null,
+              expiresAt,
+              input.idempotencyKey,
+            ],
+          );
+        }
+      }
+      return { ok: true as const, expiresAt };
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] holdRoomPersist failed", { err: msg });
+    if (/room_holds_one_open_night|duplicate key/i.test(msg)) {
+      return { ok: false, error: "Room was just taken", code: "HELD" };
+    }
+    return { ok: false, error: "FO_HOLD_PERSIST_FAILED", code: "PERSIST" };
+  }
+}
+
+export async function releaseRoomHoldPersist(input: {
+  propertyId: string;
+  staffId: string;
+  holdToken: string;
+}): Promise<{ ok: true; released: number } | { ok: false; error: string }> {
+  try {
+    const rows = await withSqlTransaction(async (tx) => {
+      return tx<{ id: string }>(
+        `UPDATE v2.room_holds
+            SET released_at = now()
+          WHERE property_id = $1::uuid
+            AND staff_id = $2
+            AND hold_token = $3::uuid
+            AND released_at IS NULL
+          RETURNING id::text`,
+        [input.propertyId, input.staffId, input.holdToken],
+      );
+    });
+    return { ok: true, released: rows.length };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[fo-persist] releaseRoomHoldPersist failed", { err: msg });
+    return { ok: false, error: "FO_HOLD_RELEASE_FAILED" };
+  }
+}
+
 export async function assignRoomsPersist(
-  db: Db,
+  _db: Db,
   input: {
     propertyId: string;
     bookingLineId: string;
@@ -755,37 +926,74 @@ export async function assignRoomsPersist(
     assignmentIds: string[];
     /** Move from this night only — earlier nights keep their room. */
     fromDate?: string;
+    staffId?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await db.transaction(async (tx) => {
-      await tx
-        .update(roomAssignments)
-        .set({ active: false, version: sql`${roomAssignments.version} + 1` })
-        .where(
-          and(
-            eq(roomAssignments.propertyId, input.propertyId),
-            eq(roomAssignments.bookingLineId, input.bookingLineId),
-            eq(roomAssignments.active, true),
-            ...(input.fromDate ? [gte(roomAssignments.stayDate, input.fromDate)] : []),
-          ),
+    await withSqlTransaction(async (tx) => {
+      const locked = await lockRoomNight(tx, input.propertyId, input.roomId);
+      if (!locked) throw new Error("ROOM_NOT_FOUND");
+      await releaseExpiredHolds(tx, input.propertyId, input.roomId, input.stayDates);
+
+      for (const stayDate of input.stayDates) {
+        const assigned = await tx<{ booking_line_id: string }>(
+          `SELECT booking_line_id::text
+             FROM v2.room_assignments
+            WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date AND active
+            FOR UPDATE`,
+          [input.propertyId, input.roomId, stayDate],
         );
+        if (assigned.some((a) => a.booking_line_id !== input.bookingLineId)) {
+          throw new Error("ROOM_TAKEN");
+        }
+        const held = await tx<{ staff_id: string }>(
+          `SELECT staff_id
+             FROM v2.room_holds
+            WHERE property_id = $1::uuid AND room_id = $2::uuid AND stay_date = $3::date
+              AND released_at IS NULL AND expires_at > now()
+            FOR UPDATE`,
+          [input.propertyId, input.roomId, stayDate],
+        );
+        if (held.some((h) => h.staff_id !== (input.staffId ?? ""))) {
+          throw new Error("ROOM_HELD");
+        }
+      }
+
+      await tx(
+        `UPDATE v2.room_assignments
+            SET active = false, version = version + 1
+          WHERE property_id = $1::uuid
+            AND booking_line_id = $2::uuid
+            AND active
+            AND ($3::date IS NULL OR stay_date >= $3::date)`,
+        [input.propertyId, input.bookingLineId, input.fromDate ?? null],
+      );
       for (let i = 0; i < input.stayDates.length; i++) {
         const stayDate = input.stayDates[i]!;
         const id = input.assignmentIds[i] ?? crypto.randomUUID();
-        await tx.insert(roomAssignments).values({
-          id,
-          propertyId: input.propertyId,
-          bookingLineId: input.bookingLineId,
-          roomId: input.roomId,
-          stayDate,
-          active: true,
-        });
+        await tx(
+          `INSERT INTO v2.room_assignments
+             (id, property_id, booking_line_id, room_id, stay_date, active)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, true)`,
+          [id, input.propertyId, input.bookingLineId, input.roomId, stayDate],
+        );
       }
+      await tx(
+        `UPDATE v2.room_holds
+            SET released_at = now()
+          WHERE property_id = $1::uuid
+            AND room_id = $2::uuid
+            AND stay_date = ANY($3::date[])
+            AND released_at IS NULL`,
+        [input.propertyId, input.roomId, input.stayDates],
+      );
     });
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (msg === "ROOM_TAKEN" || msg === "ROOM_HELD" || /room_assignments_one_active_night|duplicate key/i.test(msg)) {
+      return { ok: false, error: "Room was just taken" };
+    }
     console.error("[fo-persist] assignRoomsPersist failed", { err: msg });
     return { ok: false, error: "FO_ASSIGN_PERSIST_FAILED" };
   }
@@ -1433,6 +1641,7 @@ export type FoHydrateSnapshot = {
     reason: string;
     releasedAt: string | null;
   }[];
+  roomHolds: RoomHoldRow[];
   folios: {
     id: string;
     propertyId: string;
@@ -1478,6 +1687,7 @@ export async function loadFrontOfficeSnapshot(
     const lineRows = await db.select().from(bookingLines);
     const assignRows = await db.select().from(roomAssignments);
     const blockRows = await db.select().from(roomBlocks);
+    const holdRows = await db.select().from(roomHolds);
     const folioRows = await db.select().from(folios);
     const chargeRows = await db.select().from(folioLines);
 
@@ -1615,6 +1825,18 @@ export async function loadFrontOfficeSnapshot(
           reason: b.reason,
           releasedAt: b.releasedAt ? new Date(b.releasedAt).toISOString() : null,
         })),
+        roomHolds: holdRows
+          .filter((h) => !h.releasedAt && new Date(h.expiresAt).getTime() > Date.now())
+          .map((h) => ({
+            id: h.id,
+            propertyId: h.propertyId,
+            roomId: h.roomId,
+            stayDate: String(h.stayDate),
+            staffId: h.staffId,
+            holdToken: h.holdToken,
+            bookingLineId: h.bookingLineId,
+            expiresAt: new Date(h.expiresAt).toISOString(),
+          })),
         folios: folioRows.map((f) => ({
           id: f.id,
           propertyId: f.propertyId,

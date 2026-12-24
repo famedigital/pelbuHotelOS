@@ -479,6 +479,7 @@ type FrontOfficeState = UiState & {
     actor?: string,
   ) => { ok: true; folioNo: string } | { ok: false; error: string };
   roomBlocks: RoomBlock[];
+  roomHolds: DeskRoomHold[];
   assignRoom: (
     stayId: string,
     roomId: string,
@@ -1495,10 +1496,51 @@ function roomOccupiedOn(
 }
 
 /** Room is not OOO and no other live stay holds it on any night of `stay` (any category). */
+export type DeskRoomHold = {
+  roomId: string;
+  stayDate: string;
+  staffId: string;
+  holdToken: string;
+  expiresAt: string;
+};
+
+function holderStaffId(): string | null {
+  try {
+    const raw = sessionStorage.getItem("hos.v2.desk.staff");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: string };
+    return typeof parsed.id === "string" && parsed.id ? parsed.id : null;
+  } catch {
+    return null;
+  }
+}
+
 export function roomOpenForStay(stays: Stay[], room: Room, stay: Stay): boolean {
   if (room.hkStatus === "ooo") return false;
-  for (const d of datesBetween(stay.checkIn, stay.checkOut)) {
+  const nights = datesBetween(stay.checkIn, stay.checkOut);
+  for (const d of nights) {
     if (roomOccupiedOn(stays, room.id, d, stay.id)) return false;
+  }
+  const state = useFrontOfficeStore.getState();
+  if (
+    state.roomBlocks.some(
+      (b) => b.roomId === room.id && nights.some((d) => b.fromDate <= d && d < b.toDate),
+    )
+  ) {
+    return false;
+  }
+  const me = holderStaffId();
+  const now = Date.now();
+  if (
+    state.roomHolds.some(
+      (h) =>
+        h.roomId === room.id &&
+        nights.includes(h.stayDate) &&
+        Date.parse(h.expiresAt) > now &&
+        h.staffId !== me,
+    )
+  ) {
+    return false;
   }
   return true;
 }
@@ -1662,13 +1704,9 @@ export function rankRoomsForStay(
   const { groupFloorHint, groupNumbers } = groupHints(stays, rooms, stay);
   const typeAtHotel = rooms.some((r) => r.typeCode === stay.typeCode);
   const pool = rooms.filter((r) => {
-    if (r.hkStatus === "ooo") return false;
     if (r.id === stay.roomId) return true;
     if (!allowUpgrade && typeAtHotel && r.typeCode !== stay.typeCode) return false;
-    for (const d of datesBetween(stay.checkIn, stay.checkOut)) {
-      if (roomOccupiedOn(stays, r.id, d, stay.id)) return false;
-    }
-    return true;
+    return roomOpenForStay(stays, r, stay);
   });
 
   return pool
@@ -1909,6 +1947,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   rackAnchorDate: TODAY,
   apiOffline: false,
   roomBlocks: [],
+  roomHolds: [],
 
   bumpLiveRevision: () => set((s) => ({ liveRevision: s.liveRevision + 1 })),
 
@@ -1920,6 +1959,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       stays: [],
       groupMeta: {},
       roomBlocks: [],
+      roomHolds: [],
       selectedStayId: null,
       fastBookOpen: false,
       fastBookPrefill: null,
@@ -1960,6 +2000,19 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       groupsById: remote.groupsById,
     };
     const mapped = remote.bookings.map((b) => mapApiBookingToStay(b, rooms, mapOpts));
+    const deskHolds: DeskRoomHold[] = remote.roomHolds
+      .map((h) => {
+        const deskRoomId = apiIdToDeskRoomId(h.roomId, rooms, remote.apiRooms);
+        if (!deskRoomId) return null;
+        return {
+          roomId: deskRoomId,
+          stayDate: h.stayDate,
+          staffId: h.staffId,
+          holdToken: h.holdToken,
+          expiresAt: h.expiresAt,
+        };
+      })
+      .filter((h): h is DeskRoomHold => h !== null);
     const deskBlocks: RoomBlock[] = remote.roomBlocks
       .map((b) => {
         const deskRoomId = apiIdToDeskRoomId(b.roomId, rooms, remote.apiRooms);
@@ -2059,6 +2112,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         rooms,
         stays: merged,
         roomBlocks: deskBlocks,
+        roomHolds: deskHolds,
         selectedStayId,
         liveRevision: s.liveRevision + 1,
         apiOffline: false,
@@ -3017,6 +3071,17 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         };
       }
     }
+    const me = holderStaffId();
+    const heldByOther = state.roomHolds.find(
+      (h) =>
+        h.roomId === roomId &&
+        split.movedNights.includes(h.stayDate) &&
+        Date.parse(h.expiresAt) > Date.now() &&
+        h.staffId !== me,
+    );
+    if (heldByOther) {
+      return { ok: false, error: `Room ${room.number} was just taken`, code: "HELD" };
+    }
 
     if (!isApiUuid(stay.apiBookingLineId)) {
       const synced = await get().ensureStaySynced(stayId);
@@ -3031,6 +3096,18 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     const inv = await ensureInventoryRemote([room]);
     if (!inv.ok) {
       return { ok: false, error: inv.error };
+    }
+
+    const { holdDeskRoom } = await import("./room-hold");
+    const held = await holdDeskRoom({
+      deskRoomId: roomId,
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
+      fromDate: split.keptNights.length > 0 ? split.fromDate : undefined,
+      bookingLineId: lineId,
+    });
+    if (!held.ok) {
+      return { ok: false, error: `Room ${room.number} was just taken`, code: "HELD" };
     }
 
     const mode = opts?.moveReason
@@ -3055,6 +3132,10 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
     ) {
       await ensureInventoryRemote(get().rooms);
       remote = await syncAssignRoomRemote(remoteInput);
+    }
+    {
+      const { releaseDeskHold } = await import("./room-hold");
+      await releaseDeskHold(held.holdToken);
     }
     if (!remote.ok) return { ok: false, error: remote.error };
 

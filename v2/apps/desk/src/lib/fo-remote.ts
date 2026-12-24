@@ -589,6 +589,36 @@ export async function syncCheckoutGateRemote(
   return { ok: true, cleared: Boolean(res.data.cleared) };
 }
 
+export async function syncHoldRoomRemote(input: {
+  deskRoomId: string;
+  stayDates: string[];
+  holdToken: string;
+  bookingLineId?: string;
+}): Promise<{ ok: true; expiresAt: string; roomNumber: string } | { ok: false; error: string }> {
+  const roomId = await resolveApiRoomId(input.deskRoomId);
+  if (!roomId) return { ok: false, error: `Room not found for ${input.deskRoomId}` };
+  const res = await runCommand<{ expiresAt: string; roomNumber: string }>("stayview.holdRoom", {
+    roomId,
+    stayDates: input.stayDates,
+    holdToken: input.holdToken,
+    ...(input.bookingLineId ? { bookingLineId: input.bookingLineId } : {}),
+    idempotencyKey: crypto.randomUUID(),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, expiresAt: res.data.expiresAt, roomNumber: res.data.roomNumber };
+}
+
+export async function syncReleaseRoomHoldRemote(
+  holdToken: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const res = await runCommand<{ released: number }>("stayview.releaseRoomHold", {
+    holdToken,
+    idempotencyKey: crypto.randomUUID(),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true };
+}
+
 export async function syncAssignRoomRemote(input: {
   bookingLineId: string;
   deskRoomId: string;
@@ -1376,6 +1406,14 @@ export function mapApiBookingToStay(
   };
 }
 
+export type ApiRoomHold = {
+  roomId: string;
+  stayDate: string;
+  staffId: string;
+  holdToken: string;
+  expiresAt: string;
+};
+
 export type ApiRoomBlock = {
   id: string;
   roomId: string;
@@ -1391,6 +1429,7 @@ export type FoHydrateResult =
       businessDate: string;
       bookings: ApiBooking[];
       roomBlocks: ApiRoomBlock[];
+      roomHolds: ApiRoomHold[];
       rooms: Room[];
       apiRooms: { id: string; number: string }[];
       roomTypes: { id: string; code: string; name: string }[];
@@ -1481,12 +1520,15 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
       }
     }
     let roomBlocks: ApiRoomBlock[] = [];
+    let roomHolds: ApiRoomHold[] = [];
     try {
       const blocksRes = await apiGet<{
         ok: boolean;
         blocks: ApiRoomBlock[];
+        holds?: ApiRoomHold[];
       }>(`/v1/stayview/blocks?propertyId=${propertyId}`);
       roomBlocks = blocksRes.blocks ?? [];
+      roomHolds = blocksRes.holds ?? [];
     } catch (err) {
       console.error("[fo-remote] stayview/blocks hydrate failed", err);
     }
@@ -1521,6 +1563,7 @@ export async function hydrateFrontOfficeRemote(): Promise<FoHydrateResult> {
       businessDate: day.businessDate,
       bookings,
       roomBlocks,
+      roomHolds,
       rooms,
       apiRooms,
       roomTypes,

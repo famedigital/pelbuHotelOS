@@ -31,6 +31,7 @@ import {
   type GroupMeta,
   type MealPlan,
   type Room,
+  roomOpenForStay,
   type Stay,
 } from "../lib/front-office-store";
 import {
@@ -170,14 +171,11 @@ function pickAvailableRoom(
     hk === "inspected" ? 0 : hk === "clean" ? 1 : hk === "dirty" ? 2 : 3;
   const free = rooms.filter((r) => {
     if (claimedIds.has(r.id)) return false;
-    if (r.hkStatus === "ooo") return false;
-    return !stays.some(
-      (s) =>
-        s.id !== ignoreStayId &&
-        s.roomId === r.id &&
-        !["cancelled", "no_show", "checked_out"].includes(s.status) &&
-        datesOverlap(checkIn, checkOut, s.checkIn, s.checkOut),
-    );
+    return roomOpenForStay(stays, r, {
+      id: ignoreStayId ?? "__group-assign__",
+      checkIn,
+      checkOut,
+    } as Stay);
   });
   /* Same type only — a cross-type pick is an unbilled upgrade; leave it for the desk. */
   const exact = free
