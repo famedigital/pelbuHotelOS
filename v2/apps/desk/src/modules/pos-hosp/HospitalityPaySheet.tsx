@@ -8,6 +8,12 @@ import { motion, useReducedMotion } from "motion/react";
 import { Plus, Trash2, X } from "lucide-react";
 import { playMechanicalClick } from "../../lib/pos-hosp/mechanical-click";
 import type { HospitalityPartyDto } from "../../lib/pos-hosp/hospitality-client";
+import {
+  POS_BILL_PAPERS,
+  readLastPosBillPaper,
+  whatsappPhoneDigits,
+} from "../../lib/pos-bill-output";
+import type { PosBillPaper } from "../../lib/pos-thermal-print";
 
 export type HospitalityPayLegMop = "cash" | "qr" | "card" | "credit";
 export type HospitalityPayMop = HospitalityPayLegMop | "room" | "split";
@@ -33,6 +39,8 @@ export type HospitalityPayConfirmPayload = {
   managerPin?: string;
   stockOverridePin?: string;
   splits?: HospitalityPaySplitRow[];
+  paper: PosBillPaper;
+  whatsappPhone?: string;
 };
 
 type SplitDraftRow = {
@@ -122,6 +130,8 @@ export function HospitalityPaySheet({
   const [newPartyErr, setNewPartyErr] = useState("");
   const [splitRows, setSplitRows] = useState<SplitDraftRow[]>([]);
   const [nextRowId, setNextRowId] = useState(10);
+  const [paper, setPaper] = useState<PosBillPaper>("thermal");
+  const [whatsappPhone, setWhatsappPhone] = useState("");
 
   const hasTable = Boolean(tableLabel && tableLabel !== "Walk-in");
   const isOffFloor = channel === "takeaway" || channel === "delivery";
@@ -171,6 +181,7 @@ export function HospitalityPaySheet({
       parsedSplits.every((s) => s.mop !== "qr" || Boolean(s.journal)));
   const journalOk = mop !== "qr" || Boolean(singleJournal.trim());
   const roomOk = mop !== "room" || Boolean(bookingId);
+  const whatsappOk = paper !== "whatsapp" || whatsappPhoneDigits(whatsappPhone).length >= 8;
   const canConfirm =
     !busy &&
     payDueNu > 0 &&
@@ -179,6 +190,7 @@ export function HospitalityPaySheet({
     partyOk &&
     journalOk &&
     roomOk &&
+    whatsappOk &&
     (!stockShort || stockPin.trim().length >= 4) &&
     !cashShort;
 
@@ -212,8 +224,16 @@ export function HospitalityPaySheet({
       setNewPartyErr("");
       setSplitRows([]);
       setNextRowId(10);
+      setPaper(readLastPosBillPaper());
+      setWhatsappPhone("");
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || paper !== "whatsapp" || whatsappPhone.trim()) return;
+    const partyMobile = parties.find((p) => p.id === partyId)?.mobile?.trim() ?? "";
+    if (partyMobile) setWhatsappPhone(partyMobile);
+  }, [open, paper, partyId, parties, whatsappPhone]);
 
   function buildPayload(): HospitalityPayConfirmPayload {
     return {
@@ -225,6 +245,8 @@ export function HospitalityPaySheet({
       bookingId: mop === "room" ? bookingId || undefined : undefined,
       splits: mop === "split" ? parsedSplits : undefined,
       stockOverridePin: stockShort && stockPin.trim() ? stockPin.trim() : undefined,
+      paper,
+      whatsappPhone: paper === "whatsapp" ? whatsappPhone.trim() : undefined,
     };
   }
 
@@ -775,6 +797,52 @@ export function HospitalityPaySheet({
               ) : null}
             </div>
           ) : null}
+
+          <div data-testid="hospitality-pay-paper">
+            <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-slate-400">Paper</p>
+            <div className="grid grid-cols-3 gap-2">
+              {POS_BILL_PAPERS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`hospitality-pay-paper-${opt.id}`}
+                  className={`rounded-2xl px-1 py-3 text-[12px] font-semibold transition-colors cursor-pointer ${
+                    paper === opt.id
+                      ? "bg-[color:var(--jewel-pine)] text-white"
+                      : "bg-white text-slate-600 ring-1 ring-slate-900/8 dark:bg-slate-900 dark:text-slate-300 dark:ring-white/10"
+                  }`}
+                  onClick={() => {
+                    playMechanicalClick();
+                    setPaper(opt.id);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {paper === "whatsapp" ? (
+              <label className="mt-2 block rounded-[1.25rem] bg-white px-4 py-3 shadow-sm ring-1 ring-slate-900/5 dark:bg-slate-900 dark:ring-white/10">
+                <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">
+                  WhatsApp number
+                </span>
+                <input
+                  type="text"
+                  inputMode="tel"
+                  autoComplete="off"
+                  data-testid="hospitality-pay-whatsapp-phone"
+                  placeholder="17xxxxxx"
+                  value={whatsappPhone}
+                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  className="mt-1 w-full bg-transparent text-[15px] font-semibold tabular-nums text-slate-900 outline-none placeholder:text-slate-300 dark:text-white"
+                />
+                {!whatsappOk ? (
+                  <span className="mt-1 block text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    Enter the guest WhatsApp number before tender.
+                  </span>
+                ) : null}
+              </label>
+            ) : null}
+          </div>
 
           {error ? (
             <p className="rounded-2xl bg-rose-50 px-3 py-2.5 text-[12px] font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">

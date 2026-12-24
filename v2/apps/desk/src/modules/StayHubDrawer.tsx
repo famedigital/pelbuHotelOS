@@ -55,6 +55,11 @@ import {
   docsStatusLabel,
   type GuestDocsRowDraft,
 } from "./GuestDocsPanel";
+import {
+  guestDocsDraftFromStay,
+  guestDocsStayIdsKey,
+  mergeGuestDocsDrafts,
+} from "../lib/guest-docs-drafts";
 import { Sparkles } from "lucide-react";
 import {
   assertGuestIdDocument,
@@ -67,6 +72,7 @@ import {
 import { verifyDeskManagerPin } from "../lib/desk-pin";
 import { deskCan } from "../lib/desk-auth";
 import { fnbOrdersByFolioLine, useStayFnb } from "../lib/stay-logistics-remote";
+import { occupancyCodeFromAdults, withOccupancyLabel } from "../lib/stay-occupancy";
 import { StayTripPanel } from "./stayhub/StayTripPanel";
 import { canLeaveEarly, LeaveEarlyPanel } from "./stayhub/LeaveEarlyPanel";
 import { AddPartyRoomPanel } from "./stayhub/AddPartyRoomPanel";
@@ -181,6 +187,7 @@ export function StayHubDrawer() {
   const rooms = useFrontOfficeStore((s) => s.rooms);
   const groupMeta = useFrontOfficeStore((s) => s.groupMeta);
   const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const checkOut = useFrontOfficeStore((s) => s.checkOut);
   const cancelStay = useFrontOfficeStore((s) => s.cancelStay);
   const cancelGroup = useFrontOfficeStore((s) => s.cancelGroup);
@@ -465,35 +472,25 @@ export function StayHubDrawer() {
   const guestDocsRosterKey = useMemo(() => {
     if (!stay) return "";
     const rows = isGroupHub && peers.length > 0 ? peers : [stay];
-    return rows
-      .map(
-        (p) =>
-          `${p.id}:${p.guestName}:${p.passportOrCid}:${p.nationality}:${p.companions?.[0]?.name ?? ""}:${p.companions?.[0]?.passportOrCid ?? ""}`,
-      )
-      .join("|");
+    return guestDocsStayIdsKey(rows);
   }, [stay, isGroupHub, peers]);
+
+  const guestDocsLiveRef = useRef<GuestDocsRowDraft[]>([]);
 
   useEffect(() => {
     if (!stay || !guestDocsRosterKey) {
+      guestDocsLiveRef.current = [];
       setGuestDocsDrafts([]);
       return;
     }
     /* Don't clobber in-progress typing while a row save is in flight. */
     if (guestDocsBusyId || guestDocsSaveAllBusy) return;
     const rows = isGroupHub && peers.length > 0 ? peers : [stay];
-    setGuestDocsDrafts(
-      rows.map((p) => ({
-        stayId: p.id,
-        guestName: p.guestName,
-        passportOrCid: isDeferredPartyId(p.passportOrCid)
-          ? ""
-          : (p.passportOrCid ?? ""),
-        nationality: p.nationality ?? "",
-        companionName: p.companions?.[0]?.name ?? "",
-        companionPassportOrCid: p.companions?.[0]?.passportOrCid ?? "",
-        companionNationality: p.companions?.[0]?.nationality ?? "",
-      })),
+    const live = rows.map((p) => guestDocsDraftFromStay(p));
+    setGuestDocsDrafts((prev) =>
+      mergeGuestDocsDrafts(prev, rows, guestDocsLiveRef.current),
     );
+    guestDocsLiveRef.current = live;
   }, [
     stay,
     isGroupHub,
@@ -803,22 +800,7 @@ export function StayHubDrawer() {
 
   const runCheckIn = () => {
     if (!stay) return;
-    const idOk = assertGuestIdDocument(stay.passportOrCid);
-    if (!idOk.ok) {
-      setIdDraft(
-        stay.passportOrCid && !/^pending$/i.test(stay.passportOrCid)
-          ? stay.passportOrCid
-          : "",
-      );
-      setNatDraft(stay.nationality || "");
-      setDocCaptureOpen(true);
-      return;
-    }
-    /* Do not wrap lifecycle ACK in startTransition — remount/hydrate can cancel it. */
-    void checkIn(stay.id).then((res) => {
-      if (!res.ok) toast.error(res.error);
-      else toast.success(`Checked in · Room ${stay.roomNumber}`);
-    });
+    openCheckInCapture(stay.id);
   };
 
   /** After a move: bill the new room rate from the move night only (earlier nights untouched). */
@@ -967,6 +949,10 @@ export function StayHubDrawer() {
 
   const runPartyCheckIn = (dirtyOverridePin?: string) => {
     if (!stay?.groupId) return;
+    if (!dirtyOverridePin) {
+      openCheckInCapture(stay.id);
+      return;
+    }
     if (partyCiBusy) return;
     const needRooms = peers.filter(
       (p) => ["confirmed", "held"].includes(p.status) && !p.roomId,
@@ -1228,7 +1214,11 @@ export function StayHubDrawer() {
               ? `${stay.groupName ?? "Tour party"} · ${peers.length} rooms · ${
                   stay.agencyName ?? "Agency"
                 }`
-              : `${stay.confirmationNo} · ${stay.roomNumber ? `Rm ${stay.roomNumber}` : "No room"}`
+              : `${stay.confirmationNo} · ${stay.roomNumber ? `Rm ${stay.roomNumber}` : "No room"}${
+                  occupancyCodeFromAdults(stay.adults)
+                    ? ` · ${occupancyCodeFromAdults(stay.adults)}`
+                    : ""
+                }`
             : "Select a stay"
         }
         header={
@@ -1253,11 +1243,17 @@ export function StayHubDrawer() {
                       <>
                         <span className="mx-1 opacity-40">·</span>
                         Rm {stay.roomNumber}
+                        {occupancyCodeFromAdults(stay.adults)
+                          ? ` · ${occupancyCodeFromAdults(stay.adults)}`
+                          : ""}
                       </>
                     ) : (
                       <>
                         <span className="mx-1 opacity-40">·</span>
                         Unassigned
+                        {occupancyCodeFromAdults(stay.adults)
+                          ? ` · ${occupancyCodeFromAdults(stay.adults)}`
+                          : ""}
                       </>
                     )}
                     <span className="mx-1 opacity-40">·</span>
@@ -1291,6 +1287,9 @@ export function StayHubDrawer() {
                     <span className="truncate font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
                       {stay.confirmationNo}
                       {stay.roomNumber ? ` · Rm ${stay.roomNumber}` : ""}
+                      {occupancyCodeFromAdults(stay.adults)
+                        ? ` · ${occupancyCodeFromAdults(stay.adults)}`
+                        : ""}
                     </span>
                   </div>
                   <p className="m-0 mt-0.5 truncate text-[11px] text-[var(--hos-ink-3)]">
@@ -3127,8 +3126,14 @@ export function StayHubDrawer() {
                       </div>
                       <strong className="mt-1 block text-[var(--hos-ink)]">
                         {stay.roomNumber
-                          ? `Room ${stay.roomNumber} · ${stay.typeCode}`
-                          : `Unassigned · needs ${stay.typeCode}`}
+                          ? withOccupancyLabel(
+                              `Room ${stay.roomNumber} · ${stay.typeCode}`,
+                              stay.adults,
+                            )
+                          : withOccupancyLabel(
+                              `Unassigned · needs ${stay.typeCode}`,
+                              stay.adults,
+                            )}
                       </strong>
                     </div>
 

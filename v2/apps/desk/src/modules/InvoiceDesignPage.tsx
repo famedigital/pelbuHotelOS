@@ -194,7 +194,7 @@ export function InvoiceDesignPage() {
                 roomRows: [
                   {
                     name: "Preview guest",
-                    roomLabel: "C1-101 · Cottage",
+                    roomLabel: "C1-101 · Cottage · DBL",
                     checkIn: "2026-12-22",
                     checkOut: "2026-12-24",
                     nationality: "BT",
@@ -204,7 +204,7 @@ export function InvoiceDesignPage() {
                   },
                   {
                     name: "Preview guest 2",
-                    roomLabel: "C1-102 · Cottage",
+                    roomLabel: "C1-102 · Cottage · SGL",
                     checkIn: "2026-12-22",
                     checkOut: "2026-12-24",
                     nationality: "BT",

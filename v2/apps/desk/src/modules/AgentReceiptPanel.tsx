@@ -8,7 +8,7 @@ import {
   type SettlementChannel,
 } from "@hos-v2/domain";
 import { newIdempotencyKey } from "../lib/api";
-import { useCommercialStore } from "../lib/commercial-store";
+import { refreshAgentMoneyAfterReceipt } from "../lib/agent-money-refresh";
 import { formatNu } from "../lib/front-office-store";
 import {
   fetchPartyOpenItems,
@@ -25,7 +25,6 @@ const rawMoney = (v: string) => v.replace(/[^\d.]/g, "");
  * Posting is server-acked through `agents.recordPayment` — no local money.
  */
 export function AgentReceiptPanel({ agentId, agentCode }: { agentId: string; agentCode: string }) {
-  const hydrateAgentLedger = useCommercialStore((s) => s.hydrateAgentLedger);
   const [open, setOpen] = useState<PartyOpenItems | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -140,8 +139,10 @@ export function AgentReceiptPanel({ agentId, agentCode }: { agentId: string; age
     setTdsRaw("");
     setReference("");
     await load();
-    const ledger = await hydrateAgentLedger();
-    if (!ledger.ok) console.error("[agents] ledger refresh failed", ledger.error);
+    await refreshAgentMoneyAfterReceipt({
+      settlement: res.data.settlement,
+      auditMessage: `Agent receipt · ${channel}${reference.trim() ? ` · ${reference.trim()}` : ""} · Nu ${formatNu(amount)}`,
+    });
   };
 
   const inputCls =

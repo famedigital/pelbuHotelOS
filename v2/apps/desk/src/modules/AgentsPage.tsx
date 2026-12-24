@@ -28,6 +28,7 @@ import {
 } from "../lib/agent-list";
 import { escapePrintHtml, printHtmlDocument } from "../lib/print-html";
 import { PaidUnpaidBar } from "./PaidUnpaidBar";
+import { refreshAgentMoneyAfterReceipt } from "../lib/agent-money-refresh";
 import { AgentPrintPackOverlay } from "./AgentPrintPackOverlay";
 import { AgentReceiptPanel } from "./AgentReceiptPanel";
 
@@ -107,6 +108,10 @@ export function AgentsPage() {
       bd,
     ],
   );
+
+  useEffect(() => {
+    void refreshAgentMoneyAfterReceipt();
+  }, []);
 
   useEffect(() => {
     const f = params.get("filter");

@@ -5,6 +5,7 @@
 import type { FolioLine } from "./front-office-store";
 import type { StayFnbOrder } from "./stay-logistics-remote";
 import type { PaperDept } from "./paper-numbers";
+import { withOccupancyLabel } from "./stay-occupancy";
 
 export type BillDeptId =
   | "room"
@@ -86,6 +87,7 @@ export type StayBillContext = {
   nights: number;
   roomNumber?: string | null;
   roomCategory?: string | null;
+  adults?: number | null;
   pax?: number;
   mealRates?: MealPrintRates | null;
 };
@@ -367,7 +369,10 @@ export function buildStayBillSections(input: {
       const nights = Math.max(1, input.stay.nights || 1);
       roomRows.push({
         name: stripStayRoomIndexSuffix(input.stay.guestName) || input.stay.guestName,
-        roomLabel: roomNoWithCategory(input.stay.roomNumber, input.stay.roomCategory),
+        roomLabel: withOccupancyLabel(
+          roomNoWithCategory(input.stay.roomNumber, input.stay.roomCategory),
+          input.stay.adults,
+        ),
         checkIn: input.stay.checkIn,
         checkOut: input.stay.checkOut,
         nationality: input.stay.nationality || "—",

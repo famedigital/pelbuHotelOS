@@ -82,7 +82,7 @@ import {
   type FloorCheckDto,
   type FloorMenuDto,
 } from "../../lib/pos-hosp/hospitality-client";
-import { printGuestCheck } from "../../lib/pos-thermal-print";
+import { deliverPosBill } from "../../lib/pos-bill-output";
 import { useFnbStore } from "../../lib/fnb-store";
 import { useFrontOfficeStore } from "../../lib/front-office-store";
 import { newIdempotencyKey } from "../../lib/api";
@@ -151,6 +151,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
   const [pane, setPane] = useState<MobilePane>("floor");
   const [menuOpen, setMenuOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [waSendUrl, setWaSendUrl] = useState("");
   const [payParties, setPayParties] = useState<HospitalityPartyDto[]>([]);
   useEffect(() => {
     if (!payOpen || !orgId) return;
@@ -755,23 +756,39 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
         .join(" + ");
       const cashLeg = r.legs.find((l) => l.tender === "cash");
       window.setTimeout(() => {
-        printGuestCheck({
-          propertyName: r.shopName || shopName,
-          title: r.invNo ? "TAX INVOICE" : payload.mop === "room" ? "ROOM CHARGE" : "BILL",
-          billNo: r.invNo,
-          tableLabel: r.tableName || tableLabel || "Counter",
-          roomNumber: room?.roomNumber ?? null,
-          guestName: room?.guestName ?? (payload.partyName || null),
-          lines: r.lines.map((l) => ({ name: l.name, qty: l.qty, netUnit: l.priceNu })),
-          net: r.netNu,
-          sc: r.scNu,
-          bst: r.gstNu,
-          total: r.dueNu,
-          tender: tenderText,
-          paid: cashLeg ? (payload.cashGivenNu ?? cashLeg.amount) : r.dueNu,
-          changeGiven: r.changeNu > 0 ? r.changeNu : null,
-          statusLabel: "SETTLED",
-        });
+        try {
+          const delivered = deliverPosBill(
+            {
+              propertyName: r.shopName || shopName,
+              title: r.invNo ? "TAX INVOICE" : payload.mop === "room" ? "ROOM CHARGE" : "BILL",
+              billNo: r.invNo,
+              tableLabel: r.tableName || tableLabel || "Counter",
+              roomNumber: room?.roomNumber ?? null,
+              guestName: room?.guestName ?? (payload.partyName || null),
+              lines: r.lines.map((l) => ({ name: l.name, qty: l.qty, netUnit: l.priceNu })),
+              net: r.netNu,
+              sc: r.scNu,
+              bst: r.gstNu,
+              total: r.dueNu,
+              tender: tenderText,
+              paid: cashLeg ? (payload.cashGivenNu ?? cashLeg.amount) : r.dueNu,
+              changeGiven: r.changeNu > 0 ? r.changeNu : null,
+              statusLabel: "SETTLED",
+            },
+            payload.paper,
+            payload.whatsappPhone,
+          );
+          if (!delivered.ok) {
+            console.error("[pos-tender] bill output failed", delivered.error);
+            toast.error(delivered.error);
+            if (delivered.whatsappUrl) setWaSendUrl(delivered.whatsappUrl);
+          } else {
+            setWaSendUrl("");
+          }
+        } catch (err) {
+          console.error("[pos-tender] bill output failed", err);
+          toast.error(err instanceof Error ? err.message : "Could not print or send the bill");
+        }
       }, 120);
     }
     setPayOpen(false);
@@ -1069,6 +1086,30 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
 
   const overlays = (
     <>
+      {waSendUrl ? (
+        <div
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-[80] flex w-[min(92vw,24rem)] -translate-x-1/2 items-center gap-2 rounded-2xl bg-white px-3 py-2.5 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/10 dark:bg-slate-900 dark:ring-white/10"
+          data-testid="hospitality-whatsapp-send-bar"
+        >
+          <a
+            href={waSendUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="hospitality-whatsapp-send"
+            className="flex-1 rounded-xl bg-[color:var(--jewel-pine)] px-3 py-2.5 text-center text-[13px] font-semibold text-white"
+            onClick={() => setWaSendUrl("")}
+          >
+            Send WhatsApp
+          </a>
+          <button
+            type="button"
+            className="rounded-xl px-3 py-2.5 text-[12px] font-semibold text-slate-500"
+            onClick={() => setWaSendUrl("")}
+          >
+            Close
+          </button>
+        </div>
+      ) : null}
       {burstLive ? (
         <button
           type="button"

@@ -6,6 +6,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { unlockKarma } from "./helpers/unlock-staff";
 import { counterRoomCharge } from "./helpers/pos-counter";
+import { completeCheckInGrid, openStayFromFastBookConfirm } from "./helpers/fastbook-confirm";
 
 const API = process.env.VITE_API_URL || "http://127.0.0.1:4200";
 
@@ -41,6 +42,14 @@ async function dismissToasts(page: Page) {
 }
 
 async function completeDocGate(page: Page, docId: string) {
+  const grid = page.getByTestId("check-in-guest-grid");
+  try {
+    await expect(grid).toBeVisible({ timeout: 12_000 });
+    await completeCheckInGrid(page, docId);
+    return;
+  } catch {
+    /* Older StayHub scan panel, if the grid did not open. */
+  }
   const docPanel = page.getByTestId("stayhub-doc-capture");
   const legacyId = page.getByRole("textbox", { name: /Passport or CID/i });
   if (await docPanel.isVisible().catch(() => false)) {
@@ -173,6 +182,7 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     expect((await bookToast.innerText()).replace(/\s+/g, " ")).toMatch(
       /Booking confirmed|Hold reserved/i,
     );
+    await openStayFromFastBookConfirm(page);
 
     await expect(page.getByRole("dialog", { name: /Group StayHub|StayHub/i })).toBeVisible({
       timeout: 20_000,
@@ -234,6 +244,7 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     await expect(
       page.locator("[data-sonner-toast]").filter({ hasText: /Booking confirmed|Hold reserved/i }),
     ).toBeVisible({ timeout: 45_000 });
+    await openStayFromFastBookConfirm(page);
     await expect(page.getByRole("dialog", { name: /StayHub/i })).toBeVisible({
       timeout: 20_000,
     });
@@ -258,6 +269,7 @@ test.describe.serial("FO ops matrix · agent / walk-in / partner", () => {
     await expect(
       page.locator("[data-sonner-toast]").filter({ hasText: /Booking confirmed|Hold reserved/i }),
     ).toBeVisible({ timeout: 45_000 });
+    await openStayFromFastBookConfirm(page);
     await expect(page.getByRole("dialog", { name: /StayHub/i })).toBeVisible({
       timeout: 20_000,
     });

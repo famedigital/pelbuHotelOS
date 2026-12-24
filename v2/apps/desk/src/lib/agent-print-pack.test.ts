@@ -387,6 +387,46 @@ describe("buildAgentPrintPack", () => {
     assert.equal(pack.master!.creditBalance, 0);
   });
 
+  it("does not keep a matching tax invoice unpaid after the stay folio is settled", () => {
+    const settled = stay({
+      id: "p1",
+      guestName: "Paid Guest",
+      confirmationNo: "PS-p1",
+      taxInvoiceNo: "PSBN-2026-00021",
+      apiAgencyFolioId: "ag-folio-p1",
+      folioLines: paidStay.folioLines,
+    });
+    const pack = buildAgentPrintPack({
+      agent: agent(),
+      stays: [settled],
+      fiscalDocs: [
+        {
+          id: "fd-open",
+          kind: "PSBN",
+          docNo: "PSBN-2026-00021",
+          party: "Soul Trips",
+          partyType: "agent",
+          amount: 8_800,
+          status: "issued",
+          settlementStatus: "unpaid",
+          at: "2026-10-03T10:00:00.000Z",
+          guestName: "Paid Guest",
+          stayRef: "PS-p1",
+          stayId: "p1",
+          folioId: "ag-folio-p1",
+        },
+      ],
+      sections: sectionsForPreset("fullArchive"),
+      from: "2026-10-01",
+      to: "2026-10-31",
+      statementDate: "2026-11-13",
+    });
+    assert.equal(pack.counts.unpaid, 0);
+    assert.equal(pack.counts.soaLines, 1);
+    assert.equal(pack.master?.totalDue, 0);
+    assert.equal(pack.master?.totalPaid, 8_800);
+  });
+
   it("summary buckets nights by month and meal", () => {
     const pack = buildAgentPrintPack({
       agent: agent(),

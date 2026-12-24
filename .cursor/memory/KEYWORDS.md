@@ -2364,3 +2364,28 @@ deployed committed | 2026-12-24 | Ask: deployed?? / Did: Say if you want this co
 cannot filter invoices deployed chips split | 2026-12-24 | Ask: ok i see, but i cannot filter the invoices?? / Did: After the API is deployed, the same chips will split each invoice by Rooms, Cafe, Food, Bar, Conference, Laundry, and… | live
 punatshangchu-cottage load bottle drinks onto stock | 2026-12-24 | Ask: YES punatshangchu-cottage / Did: I will load 1 bottle of each of the 13 bar drinks onto Bar stock so the 3D bottles show. | live
 food cafe seperated local session cannot | 2026-12-24 | Ask: Food, bar, cafe sud be seperated, spa also / Did: This local session cannot load invoice Nu totals (`DATABASE_REQUIRED`), and production still serves the previous API,… | live
+while tendering paper size production desk | 2026-12-24 | Ask: while tendering ask for paper size / Did: Production desk is unchanged until you ask to deploy. | live
+group name rooms mention says room | 2026-12-24 | Ask: Group Name : 2 rooms so mention group name and says room no with category, remove… / Did: Say **deploy** when you want it on `https://desk.innorahotel.com`. | live
+abtt260586 coming room guest details mention | 2026-12-24 | Ask: ABTT260586, ABTT260586 · #2 its coming no of room in guest details just mention 1 only / Did: Say **deploy** when you want it on `https://desk.innorahotel.com`. | live
+food dinner rate nights breakfast deploy | 2026-12-24 | Ask: Food Dinner x no of pax X rate x no of nights breakfast x no of pax X rate X no of… / Did: Say **deploy** when you want it on `https://desk.innorahotel.com`. | live
+deploy last chat message looked like | 2026-12-24 | Ask: `deploy / Did: The last chat message looked like accidental keys, so I left it aside and finished this deploy. | live
+rate page scroll working checked locally | 2026-12-24 | Ask: rate page scroll is not working / Did: Checked locally: - Desktop 1280×640: New card + tax open, scroll reaches the suite row and the child-rate note - Tablet… | live
+stayhub guest detail passport name well | 2026-12-24 | Ask: stayhub Guest detail: passport or CID: name well, wen we have more than 1 room, its kinda… | live
+https appspace products visitor-management reply idea | 2026-12-24 | Ask: https://www.appspace.com/products/visitor-management / Did: Reply with idea numbers when you want a build plan, for example `8 + 1 + 2`. | live
+show mockup still preview nothing stayhub | 2026-12-24 | Ask: can u show me a mockup / Did: This is still a preview only; nothing in StayHub has been built yet. | live
+https magikhr features attendance-management-sof tware staff | 2026-12-24 | Ask: https://magikhr.com/features/attendance-management-software (use this also for our staff… / Did: What carries over from MagikHR: - Filter bar, Apply, Excel - Four KPI chips - Search - One table with status color… | live
+entered guide detail showing group guides | 2026-12-24 | Ask: i entered guide detail , its not showing in group's guides detail / Did: Say if you want it deployed to the live desk. | live
+reservation fastbook issue doubt walk rate | 2026-12-24 | Ask: ok now we do reservation from fastbook, 1 issue or doubt: if its walk in wat is the rate… | live
+file logo uploaded settings still overrides | 2026-12-24 | Ask: use this file's logo, / Did: A logo uploaded in Settings still overrides this stationery file. | live
+went train software punakha hotels learnt | 2026-12-24 | Ask: i went to train this software to punakha hotels, i learnt sth there we dont have any… / Did: If you want this turned into a printable Punakha trainer pack (class plans, scenario cards, exam sheets,… | live
+approve verified pnpm typecheck test 302 | 2026-12-24 | Ask: approve / Did: Verified: `pnpm typecheck:v2`, `pnpm --dir v2 test` (302 pass), desk unit tests (191 pass), and the four screens on… | live
+receivable payable money receipt able download | 2026-12-24 | Ask: i did receivable and payable, money receipt sud be able to download any time, and watever… / Did: Local Bills and Agents still need Postgres (`DATABASE_REQUIRED` on the memory API), and production is still on the… | live
+finish waves | 2026-12-24 | Ask: ok finish all the waves | live
+setting page logo still empty | 2026-12-24 | Ask: in setting page, iin logo its still empty | live
+wait doing improvement meantime find things | 2026-12-24 | Ask: oh , ok wait, i am doing some improvement, meantime can u find wat things r wrong in the… | live
+implement plan specified attached reference edit | 2026-12-24 | Ask: Implement the plan as specified, it is attached for your reference. Do NOT edit the plan… / Did: Proforma and the check-in grid were not exercised end to end. | live
+meaning | 2026-12-24 | Ask: wat is this meaning?? | live
+cont next turn numbered list order | 2026-12-24 | Ask: cont / Did: If you want, next I can turn this into a numbered fix list in the order a Punakha hotel will feel them, or wait until… | live
+cont check live punatshangchu rate next | 2026-12-24 | Ask: cont / Did: If you want, I can check the live Punatshangchu rate next and set it back to 10% after you confirm. | live
+cont settings preview local until ship | 2026-12-24 | Ask: cont / Did: This Settings preview is local only until you ask to ship it. | live
+cont live postgres still needs migration | 2026-12-24 | Ask: cont / Did: Live Postgres still needs migration `0040_guest_prereg` applied before droplet persist — say if you want that, a… | live

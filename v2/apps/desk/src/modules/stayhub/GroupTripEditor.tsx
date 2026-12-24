@@ -65,7 +65,12 @@ export function GroupTripEditor({ members, canEdit }: { members: Stay[]; canEdit
   const synced = targets.filter((m) => m.apiBookingId && UUID_RE.test(m.apiBookingId));
   const unsyncedCount = targets.length - synced.length;
 
-  const serverSig = targets.map((m) => `${m.id}:${m.logistics?.version ?? 0}`).join(",");
+  const serverSig = targets
+    .map(
+      (m) =>
+        `${m.id}:${m.logistics?.version ?? 0}:${m.logistics?.guideName ?? ""}:${m.logistics?.driverName ?? ""}:${m.logistics?.vehiclePlate ?? ""}`,
+    )
+    .join(",");
   const [draft, setDraft] = useState<Crew>(() => crewFrom(targets));
   const [dirty, setDirty] = useState(false);
   const [saveKey, setSaveKey] = useState(() => newIdempotencyKey());

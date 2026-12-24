@@ -29,6 +29,10 @@ import {
   exportSalarySheetCsv,
   type StaffRemark,
 } from "../lib/hr-payroll";
+import {
+  buildDayAttendanceRoster,
+  type DayAttendanceStatus,
+} from "../lib/hr-day-attendance";
 import { newIdempotencyKey, runCommandRaw, sessionPropertyId } from "../lib/api";
 import { setStaffPinRemote } from "../lib/staff-pin-remote";
 import type { HrStaffRow } from "../lib/enterprise-ops-store";
@@ -68,6 +72,23 @@ function punchDayKey(iso: string): string {
   return new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Thimphu" });
 }
 
+function attendanceLabel(status: DayAttendanceStatus): string {
+  if (status === "present") return "Present";
+  if (status === "late") return "Late";
+  if (status === "leave") return "Leave";
+  if (status === "off") return "Off";
+  return "Absent";
+}
+
+function attendanceTone(
+  status: DayAttendanceStatus,
+): "success" | "vip" | "danger" | "muted" {
+  if (status === "present") return "success";
+  if (status === "late") return "vip";
+  if (status === "absent") return "danger";
+  return "muted";
+}
+
 export function HrPage() {
   const reduce = useReducedMotion();
   const [, start] = useTransition();
@@ -105,6 +126,9 @@ export function HrPage() {
   const [periodYm, setPeriodYm] = useState(() =>
     new Date().toISOString().slice(0, 7),
   );
+  const [attDate, setAttDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Thimphu" }),
+  );
   const [attlogPaste, setAttlogPaste] = useState(
     "101\t2026-11-08 08:12:00\t0\t1\n102\t2026-11-08 08:18:00\t0\t1\n999\t2026-11-08 08:45:00\t0\t1",
   );
@@ -123,6 +147,7 @@ export function HrPage() {
   const [deviceLabel, setDeviceLabel] = useState("");
   const [noticeTitle, setNoticeTitle] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
+  const [leaveSelected, setLeaveSelected] = useState<string[]>([]);
 
   const loadHrRemote = useCallback(() => {
     const propertyId = sessionPropertyId();
@@ -231,6 +256,35 @@ export function HrPage() {
         periodYm,
       }),
     [selected, punches, periodYm],
+  );
+
+  const dayRoster = useMemo(
+    () =>
+      buildDayAttendanceRoster({
+        staff: filteredStaff,
+        punches,
+        date: attDate,
+        leave: leaveRows.map((r) => ({
+          staffName: r.staff_name,
+          startDate: r.start_date,
+          endDate: r.end_date,
+          status: r.status,
+        })),
+        rota: rotaSlots,
+      }),
+    [filteredStaff, punches, attDate, leaveRows, rotaSlots],
+  );
+
+  const dayKpis = useMemo(
+    () => ({
+      present: dayRoster.filter((r) => r.status === "present").length,
+      late: dayRoster.filter((r) => r.status === "late").length,
+      leave: dayRoster.filter((r) => r.status === "leave").length,
+      absent: dayRoster.filter(
+        (r) => r.status === "absent" || r.status === "off",
+      ).length,
+    }),
+    [dayRoster],
   );
 
   const staffRota = useMemo(
@@ -444,7 +498,7 @@ export function HrPage() {
               </ul>
               <div className="hidden overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] md:block">
                 <table className="w-full min-w-[980px] text-left text-xs">
-                  <thead>
+                  <thead className="sticky top-0 z-[1] bg-[var(--hos-cell)]">
                     <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
                       <th className="px-2 py-2">Code</th>
                       <th className="px-2 py-2">Name</th>
@@ -505,34 +559,92 @@ export function HrPage() {
         ) : null}
 
         {tab === "attendance" ? (
-          <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
-            <GlassPanel className="p-3">
-              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--hos-ink-3)]">
-                Staff
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <label className="grid gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
+                Attendance day
+                <input
+                  type="date"
+                  value={attDate}
+                  onChange={(e) => setAttDate(e.target.value)}
+                  className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-1.5 text-xs"
+                />
+              </label>
+              <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
+                Click a row to open that staff member’s month tiles.
               </p>
-              {filteredStaff.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSelectedId(s.id)}
-                  className={`mb-1.5 w-full rounded-xl border px-3 py-2 text-left text-xs ${
-                    s.id === selected.id
-                      ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
-                      : "border-[var(--hos-line)]"
-                  }`}
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  ["Present", dayKpis.present],
+                  ["Late", dayKpis.late],
+                  ["Leave", dayKpis.leave],
+                  ["Absent / off", dayKpis.absent],
+                ] as const
+              ).map(([label, count]) => (
+                <div
+                  key={label}
+                  className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-3 py-2"
                 >
-                  <div className="font-semibold">{s.name}</div>
-                  <div className="text-[10px] text-[var(--hos-ink-3)]">
-                    {s.dept} · {s.employeeCode}
+                  <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
+                    {label}
                   </div>
-                </button>
+                  <div className="mt-0.5 text-xl font-bold tabular-nums">{count}</div>
+                </div>
               ))}
-            </GlassPanel>
+            </div>
+            {dayRoster.length === 0 ? (
+              <EmptyState title="No staff" description="Add active staff or clear the dept filter." />
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+                <table className="w-full min-w-[720px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
+                      <th className="px-2 py-2">Staff</th>
+                      <th className="px-2 py-2">Code</th>
+                      <th className="px-2 py-2">Dept</th>
+                      <th className="px-2 py-2">In</th>
+                      <th className="px-2 py-2">Out</th>
+                      <th className="px-2 py-2 text-right">Hours</th>
+                      <th className="px-2 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--hos-line)]">
+                    {dayRoster.map((r) => (
+                      <tr
+                        key={r.staffId}
+                        className={`cursor-pointer ${
+                          r.staffId === selected.id
+                            ? "bg-[color-mix(in_srgb,var(--hos-primary)_8%,var(--hos-cell))]"
+                            : "bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_5%,var(--hos-cell))]"
+                        }`}
+                        onClick={() => setSelectedId(r.staffId)}
+                      >
+                        <td className="px-2 py-2 font-semibold">{r.name}</td>
+                        <td className="px-2 py-2 font-mono">{r.employeeCode}</td>
+                        <td className="px-2 py-2">{r.dept}</td>
+                        <td className="px-2 py-2 font-mono">{r.inTime ?? "—"}</td>
+                        <td className="px-2 py-2 font-mono">{r.outTime ?? "—"}</td>
+                        <td className="px-2 py-2 text-right tabular-nums">
+                          {r.hours == null ? "—" : r.hours.toFixed(1)}
+                        </td>
+                        <td className="px-2 py-2">
+                          <Badge tone={attendanceTone(r.status)}>
+                            {attendanceLabel(r.status)}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <GlassPanel className="p-3.5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="m-0 text-sm font-bold">
-                    Attendance · {selected.name}
+                    Month · {selected.name}
                   </h3>
                   <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
                     {attendance.filter((d) => d.present).length} present ·{" "}
@@ -1424,15 +1536,85 @@ export function HrPage() {
             </Button>
           </GlassPanel>
           <GlassPanel className="p-3.5">
-            <strong className="text-sm">Leave queue</strong>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-sm">Leave queue</strong>
+              {leaveSelected.length > 0 ? (
+                <span className="flex gap-1">
+                  <Button
+                    size="sm"
+                    data-testid="hr-leave-bulk-approve"
+                    onClick={() => {
+                      const propertyId = sessionPropertyId();
+                      if (!propertyId) return;
+                      start(async () => {
+                        const res = await runCommandRaw("hr.leave.decideBatch", {
+                          propertyId,
+                          leaveIds: leaveSelected,
+                          decision: "approved",
+                          idempotencyKey: crypto.randomUUID(),
+                        });
+                        if (!res.ok) toast.error(res.error);
+                        else {
+                          toast.success(`Approved ${leaveSelected.length} leave request${leaveSelected.length === 1 ? "" : "s"}`);
+                          setLeaveSelected([]);
+                          loadHrRemote();
+                        }
+                      });
+                    }}
+                  >
+                    Approve selected ({leaveSelected.length})
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      const propertyId = sessionPropertyId();
+                      if (!propertyId) return;
+                      start(async () => {
+                        const res = await runCommandRaw("hr.leave.decideBatch", {
+                          propertyId,
+                          leaveIds: leaveSelected,
+                          decision: "rejected",
+                          idempotencyKey: crypto.randomUUID(),
+                        });
+                        if (!res.ok) toast.error(res.error);
+                        else {
+                          toast.success("Selected leave rejected");
+                          setLeaveSelected([]);
+                          loadHrRemote();
+                        }
+                      });
+                    }}
+                  >
+                    Reject selected
+                  </Button>
+                </span>
+              ) : null}
+            </div>
             {leaveRows.length === 0 ? (
               <EmptyState title="No leave requests" description="Staff portal submissions appear here." />
             ) : (
               <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
                 {leaveRows.map((r) => (
                   <li key={r.id} className="hos-cell flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs">
-                    <span>
-                      <strong>{r.staff_name ?? "Staff"}</strong> · {r.leave_type} · {String(r.start_date).slice(0, 10)} → {String(r.end_date).slice(0, 10)} ({r.days}d) · {r.status}
+                    <span className="flex items-center gap-2">
+                      {r.status === "pending" || r.status === "supervisor_approved" ? (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select leave ${r.staff_name ?? r.id}`}
+                          checked={leaveSelected.includes(r.id)}
+                          onChange={(e) => {
+                            setLeaveSelected((prev) =>
+                              e.target.checked
+                                ? [...prev, r.id]
+                                : prev.filter((id) => id !== r.id),
+                            );
+                          }}
+                        />
+                      ) : null}
+                      <span>
+                        <strong>{r.staff_name ?? "Staff"}</strong> · {r.leave_type} · {String(r.start_date).slice(0, 10)} → {String(r.end_date).slice(0, 10)} ({r.days}d) · {r.status}
+                      </span>
                     </span>
                     {r.status === "pending" || r.status === "supervisor_approved" ? (
                       <span className="flex gap-1">

@@ -390,10 +390,8 @@ export async function executeDeskAction(
       };
     }
     case "check_in": {
-      const res = await fo.checkIn(intent.stayId);
-      return res.ok
-        ? { ok: true, message: intent.label }
-        : { ok: false, error: res.error };
+      fo.openCheckInCapture(intent.stayId);
+      return { ok: true, message: intent.label };
     }
     case "check_out": {
       const res = await fo.checkOut(intent.stayId);

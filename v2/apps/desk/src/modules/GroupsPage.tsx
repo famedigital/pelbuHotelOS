@@ -35,6 +35,7 @@ import {
   roomOpenForStay,
   type Stay,
 } from "../lib/front-office-store";
+import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 import {
   displayHotelDocNo,
   peekNextFolioNo,
@@ -236,7 +237,7 @@ export function GroupsPage() {
   const groupMeta = useFrontOfficeStore((s) => s.groupMeta);
   const hotelName = useSettingsStore((s) => s.hotelName);
   const openStay = useFrontOfficeStore((s) => s.openStay);
-  const checkInGroup = useFrontOfficeStore((s) => s.checkInGroup);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const applyGroupMealPlan = useFrontOfficeStore((s) => s.applyGroupMealPlan);
   const upsertGroupMeta = useFrontOfficeStore((s) => s.upsertGroupMeta);
   const ensureFolioNo = useFrontOfficeStore((s) => s.ensureFolioNo);
@@ -351,20 +352,14 @@ export function GroupsPage() {
 
   const handleGroupCheckIn = () => {
     if (!selectedGroup) return;
-    startTransition(() => {
-      void checkInGroup(selectedGroup.id).then((res) => {
-        if (!res.ok) {
-          toast.error(res.error);
-          return;
-        }
-        toast.success(`Checked in ${res.checkedIn} rooms`, {
-          description:
-            res.blocked.length > 0
-              ? res.blocked.slice(0, 2).join(" · ")
-              : `Guide ${selectedGroup.guideName} · master folio open`,
-        });
-      });
-    });
+    const lead = selectedGroup.members.find((m) =>
+      ["confirmed", "held"].includes(m.status),
+    );
+    if (!lead) {
+      toast.error("No confirmed rooms ready to check in");
+      return;
+    }
+    openCheckInCapture(lead.id);
   };
 
   const unassignedMembers = useMemo(
@@ -647,6 +642,11 @@ export function GroupsPage() {
                           {formatNu(grp.masterBalance)}
                         </span>
                       </div>
+                      <p className="m-0 mt-1 truncate text-[11px] text-[var(--hos-ink-2)]">
+                        {grp.guideName.trim()
+                          ? `Guide ${grp.guideName.trim()}`
+                          : "Guide not set"}
+                      </p>
                     </button>
                   );
                 })
@@ -674,6 +674,27 @@ export function GroupsPage() {
                     <span className="font-medium text-[var(--hos-brass)]">
                       {selectedGroup.mealPlan}
                     </span>
+                  </p>
+                  <p className="m-0 mt-1 text-[12px] text-[var(--hos-ink)]">
+                    {selectedGroup.guideName.trim() ? (
+                      <>
+                        Guide {selectedGroup.guideName.trim()}
+                        {selectedGroup.guideLicense.trim()
+                          ? ` · ${selectedGroup.guideLicense.trim()}`
+                          : ""}
+                        {selectedGroup.guidePhone.trim()
+                          ? ` · ${selectedGroup.guidePhone.trim()}`
+                          : ""}
+                      </>
+                    ) : (
+                      <span className="text-[var(--hos-ink-3)]">Guide not set</span>
+                    )}
+                    {selectedGroup.driverName.trim()
+                      ? ` · Driver ${selectedGroup.driverName.trim()}`
+                      : ""}
+                    {selectedGroup.vehicleNo.trim()
+                      ? ` · ${selectedGroup.vehicleNo.trim()}`
+                      : ""}
                   </p>
                   <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
                     <div>
@@ -820,6 +841,9 @@ export function GroupsPage() {
                                   </strong>
                                   <span className="mt-0.5 block font-mono text-[10px] text-[var(--hos-ink-3)]">
                                     {m.confirmationNo} · {m.typeCode}
+                                    {occupancyCodeFromAdults(m.adults)
+                                      ? ` · ${occupancyCodeFromAdults(m.adults)}`
+                                      : ""}
                                   </span>
                                 </td>
                                 <td className="px-3 py-2">

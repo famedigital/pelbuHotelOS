@@ -11,6 +11,7 @@ import {
   unlockAuditor,
   unlockKarma,
 } from "./helpers/unlock-staff";
+import { completeCheckInGrid, openStayFromFastBookConfirm } from "./helpers/fastbook-confirm";
 
 const API = process.env.VITE_API_URL || "http://127.0.0.1:4200";
 const PROPERTY_ID = E2E_DEMO_PROPERTY.id;
@@ -74,6 +75,7 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
     await expect(page.getByRole("dialog", { name: /Fast Book/i })).toBeHidden({
       timeout: 10_000,
     });
+    await openStayFromFastBookConfirm(page);
 
     /* Footer Assign opens Room tab; DOM click avoids StaySheet viewport clipping. */
     const assignCta = page.getByRole("button", { name: /^Assign room$/ });
@@ -105,16 +107,8 @@ test.describe("OPERATIONS-FLOW §5.2 FIT", () => {
     const checkInBtn = page.getByTestId("stayhub-check-in").first();
     await expect(checkInBtn).toBeEnabled({ timeout: 30_000 });
     await checkInBtn.evaluate((el: HTMLElement) => el.click());
-    /* FIT document scan gate — capture passport/CID then check in. */
-    const docPanel = page.getByTestId("stayhub-doc-capture");
-    await expect(docPanel).toBeVisible({ timeout: 15_000 });
     const docId = `P-E2E-${Date.now().toString(36)}`;
-    const docIdField = page.getByTestId("stayhub-doc-id");
-    await docIdField.click();
-    await docIdField.fill("");
-    await docIdField.pressSequentially(docId, { delay: 15 });
-    await page.getByTestId("stayhub-doc-nat").fill("International");
-    await page.getByTestId("stayhub-doc-confirm").click({ force: true });
+    await completeCheckInGrid(page, docId);
     await expect
       .poll(
         async () => {

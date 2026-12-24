@@ -29,6 +29,7 @@ import {
   cellBandNet,
   cellsForCard,
   rateCardCloneLabel,
+  agentsAssignedToCard,
   rateCardCloneSources,
   useCommercialStore,
   type MealPlan,
@@ -134,7 +135,7 @@ export function RatesMobileView() {
   const visible = selected
     ? cellsForCard(cells, selected.id, season, mealPlan)
     : [];
-  const assignedAgents = agents.filter((a) => a.rateCardId === selected?.id);
+  const assignedAgents = agentsAssignedToCard(agents, selected?.id);
 
   const avgNet = useMemo(
     () =>
@@ -219,7 +220,7 @@ export function RatesMobileView() {
     : undefined;
 
   return (
-    <div className="hos-mobile-page !gap-2.5">
+    <div className="hos-mobile-page !gap-2.5 !overflow-visible">
       {/* Hero */}
       <motion.div
         className="hos-mobile-hero"
@@ -248,7 +249,7 @@ export function RatesMobileView() {
             size="sm"
             className="hos-btn-ink hos-btn-spring !min-h-10 !rounded-xl !px-3 text-[12px] font-bold"
             onClick={() => {
-              const mouAgent = agents.find((a) => a.rateCardId === selected?.id);
+              const mouAgent = agentsAssignedToCard(agents, selected?.id)[0];
               if (selected?.kind === "mou" || mouAgent) {
                 setShareAudience("mou");
                 setShareAgentId(mouAgent?.id);
@@ -322,7 +323,7 @@ export function RatesMobileView() {
       {/* Card picker */}
       <div className="hos-mobile-segment-rail -mx-1 px-1">
         {activeCards.map((c) => {
-          const n = agents.filter((a) => a.rateCardId === c.id).length;
+          const n = agentsAssignedToCard(agents, c.id).length;
           const active = selected?.id === c.id;
           return (
             <motion.button
@@ -486,7 +487,9 @@ export function RatesMobileView() {
                 {" · "}
                 {assignedAgents.length
                   ? assignedAgents.map((a) => a.code).join(" · ")
-                  : "No agents"}
+                  : selected.kind === "personal" || selected.code.toUpperCase() === "WALKIN"
+                    ? "Walk-in book · FastBook default unless staff pick another"
+                    : "No agents"}
               </p>
             </div>
             <button
@@ -760,6 +763,7 @@ export function RatesMobileView() {
       ) : null}
       {addAgentOpen ? (
         <AgentAddModal
+          assignCardId={selected?.id ?? null}
           onClose={() => {
             setAddAgentOpen(false);
             if (selected) setAssignOpen(true);

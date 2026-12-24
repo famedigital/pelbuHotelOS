@@ -53,6 +53,7 @@ import { allocateFolioNo, allocateReceiptNo } from "./doc-numbers";
 import { initialExtraBedPlans, roomGetsExtraBed } from "./extra-bed-plans";
 import type { StayLogistics, UpdateStayLogisticsInput } from "./stay-logistics-remote";
 import { updateStayLogisticsRemote } from "./stay-logistics-remote";
+import { pickHydratedLogistics } from "./stay-logistics-hydrate";
 import { propertyTaxBreakdown } from "./property-tax-policy";
 import { deskCan } from "./desk-auth";
 import { stayMealNightNet } from "./commercial-store";
@@ -345,6 +346,11 @@ type UiState = {
   stayHubDismissGuardUntil: number;
   fastBookOpen: boolean;
   fastBookPrefill: Partial<FastBookInput> | null;
+  /** After FastBook save — confirmation / proforma / same-day check-in, not StayHub. */
+  fastBookConfirmStayId: string | null;
+  fastBookConfirmCardLabel: string | null;
+  /** Check-in guest grid stay (FIT or group lead). */
+  checkInCaptureStayId: string | null;
   moveModal: { stayId: string; toRoomId: string } | null;
   horizonDays: 7 | 14 | 30;
   rackAnchorDate: string;
@@ -417,6 +423,10 @@ type FrontOfficeState = UiState & {
   setRackAnchorDate: (ymd: string) => void;
   openFastBook: (prefill?: Partial<FastBookInput> | null) => void;
   closeFastBook: () => void;
+  openFastBookConfirm: (stayId: string, cardLabel?: string | null) => void;
+  closeFastBookConfirm: () => void;
+  openCheckInCapture: (stayId: string) => void;
+  closeCheckInCapture: () => void;
   createBooking: (
     input: FastBookInput,
   ) => Promise<
@@ -1933,6 +1943,9 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   stayHubDismissGuardUntil: 0,
   fastBookOpen: false,
   fastBookPrefill: null,
+  fastBookConfirmStayId: null,
+  fastBookConfirmCardLabel: null,
+  checkInCaptureStayId: null,
   moveModal: null,
   horizonDays: 14,
   rackAnchorDate: TODAY,
@@ -1954,6 +1967,9 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       selectedStayId: null,
       fastBookOpen: false,
       fastBookPrefill: null,
+      fastBookConfirmStayId: null,
+      fastBookConfirmCardLabel: null,
+      checkInCaptureStayId: null,
       moveModal: null,
       liveRevision: s.liveRevision + 1,
     })),
@@ -2068,6 +2084,7 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
                 apiGuestBalance:
                   apiStay.apiGuestBalance ?? prev.apiGuestBalance ?? null,
                 apiGuestId: apiStay.apiGuestId ?? prev.apiGuestId,
+                logistics: pickHydratedLogistics(apiStay.logistics, prev.logistics),
                 /* FOC / no_bill must survive live hydrate (API may lag one beat). */
                 billingMode:
                   apiStay.billingMode ?? prev.billingMode ?? "standard",
@@ -2144,6 +2161,11 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   setRackAnchorDate: (ymdStr) => set({ rackAnchorDate: ymdStr }),
   openFastBook: (prefill = null) => set({ fastBookOpen: true, fastBookPrefill: prefill }),
   closeFastBook: () => set({ fastBookOpen: false, fastBookPrefill: null }),
+  openFastBookConfirm: (stayId, cardLabel = null) =>
+    set({ fastBookConfirmStayId: stayId, fastBookConfirmCardLabel: cardLabel ?? null }),
+  closeFastBookConfirm: () => set({ fastBookConfirmStayId: null, fastBookConfirmCardLabel: null }),
+  openCheckInCapture: (stayId) => set({ checkInCaptureStayId: stayId, selectedStayId: null }),
+  closeCheckInCapture: () => set({ checkInCaptureStayId: null }),
   setMoveModal: (v) => set({ moveModal: v }),
 
   setRoomHkStatus: (roomId, hkStatus, actor = ACTOR_DEFAULT) => {
@@ -2684,6 +2706,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         groupId,
         agencyName: input.agencyName ?? null,
         agentId: input.agentId ?? null,
+        adults: input.adults ?? null,
+        children: input.children ?? null,
       });
       if (!remote.ok) {
         if (remote.error === "API_UNREACHABLE" || remote.error === "ROOM_TYPE_SYNC_FAILED") {
@@ -2774,6 +2798,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
         taxInvoiceKind: null,
         taxInvoiceAt: null,
         roomsCount: 1,
+        ...(input.adults != null ? { adults: input.adults } : {}),
+        ...(input.children != null ? { children: input.children } : {}),
         /* Deposit only after finance.postPayment ACK — never seed ghost payments. */
         folioLines: [],
         audit: [
@@ -2954,6 +2980,8 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
       asHold: stay.status === "held",
       groupId: stay.groupId,
       agencyName: stay.agencyName,
+      adults: stay.adults ?? null,
+      children: stay.children ?? null,
     });
     if (!remote.ok) {
       if (remote.error === "API_UNREACHABLE") set({ apiOffline: true });
@@ -4590,6 +4618,9 @@ export const useFrontOfficeStore = create<FrontOfficeState>((set, get) => ({
   },
 
   checkInGroup: async (groupId, actor = ACTOR_DEFAULT, opts) => {
+    if (get().apiOffline) {
+      return { ok: false, error: "API offline — cannot check in" };
+    }
     const members = groupMembers(get().stays, groupId).filter((s) =>
       ["confirmed", "held"].includes(s.status),
     );

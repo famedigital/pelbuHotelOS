@@ -11,6 +11,7 @@ import {
   readDeskBearer,
   unlockKarma,
 } from "./helpers/unlock-staff";
+import { completeCheckInGrid, openStayFromFastBookConfirm } from "./helpers/fastbook-confirm";
 
 const API = process.env.VITE_API_URL || "http://127.0.0.1:4200";
 
@@ -74,6 +75,7 @@ test.describe("Mid-stay changes", () => {
     await expect(
       page.locator("[data-sonner-toast]").filter({ hasText: /Booking confirmed/i }).first(),
     ).toBeVisible({ timeout: 60_000 });
+    await openStayFromFastBookConfirm(page);
 
     const assign = page.getByRole("button", { name: /^Assign room$/ });
     await expect(assign).toBeVisible({ timeout: 15_000 });
@@ -85,10 +87,7 @@ test.describe("Mid-stay changes", () => {
     const checkInBtn = page.getByTestId("stayhub-check-in").first();
     await expect(checkInBtn).toBeEnabled({ timeout: 30_000 });
     await checkInBtn.evaluate((el: HTMLElement) => el.click());
-    await expect(page.getByTestId("stayhub-doc-capture")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("stayhub-doc-id").fill(`P-MS-${Date.now().toString(36)}`);
-    await page.getByTestId("stayhub-doc-nat").fill("International");
-    await page.getByTestId("stayhub-doc-confirm").click({ force: true });
+    await completeCheckInGrid(page, `P-MS-${Date.now().toString(36)}`);
     await expect(page.getByTestId("stayhub-leave-early")).toBeVisible({ timeout: 60_000 });
 
     const hub = page.getByRole("dialog", { name: /StayHub/i });

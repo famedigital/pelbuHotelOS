@@ -95,6 +95,8 @@ export type Agent = {
   termsDays: number;
   /** Linked card; falls back to PUBLIC when the agent has no link. */
   rateCardId: string;
+  /** True only when `v2.agent_rate_card_links` has an open row. Unlinked agents still quote PUBLIC. */
+  rateCardLinked?: boolean;
   aging: { current: number; d30: number; d60: number; d90: number };
   active: boolean;
   creditHold?: boolean;
@@ -496,6 +498,7 @@ function mapAgents(
       onAccount: led?.onAccount ?? 0,
       termsDays: 30,
       rateCardId: links[row.id] ?? publicId,
+      rateCardLinked: Boolean(links[row.id]),
       aging: led?.aging ?? ZERO_AGING,
       active:
         row.status !== "rejected" &&
@@ -900,9 +903,40 @@ export function quoteFromCard(input: {
   return cellBandNet(cell, band);
 }
 
+function codeEq(card: RateCard, code: string): boolean {
+  return card.code.trim().toUpperCase() === code;
+}
+
+/** Agents with a live `agent_rate_card_links` row on this card. Unlinked agents quote PUBLIC and do not count here. */
+export function agentsAssignedToCard(agents: Agent[], cardId: string | null | undefined): Agent[] {
+  if (!cardId) return [];
+  return agents.filter((a) => a.active && a.rateCardLinked && a.rateCardId === cardId);
+}
+
+/** Desk default card for a FastBook / StayHub profile when staff have not picked one. */
+export function defaultRateCardIdForProfile(
+  rateCards: RateCard[],
+  profile?: "walk_in" | "corporate" | "agent" | null,
+): string {
+  const active = rateCards.filter((c) => c.active);
+  const publicId =
+    active.find((c) => c.kind === "public")?.id ?? active[0]?.id ?? "";
+  if (profile === "corporate") {
+    return active.find((c) => codeEq(c, "CORP"))?.id ?? publicId;
+  }
+  if (profile === "walk_in" || !profile) {
+    return (
+      active.find((c) => codeEq(c, "WALKIN"))?.id ??
+      active.find((c) => c.kind === "personal")?.id ??
+      publicId
+    );
+  }
+  return publicId;
+}
+
 /**
  * Resolve which rate card to use for desk / partner / stay quote pickup.
- * Priority: explicit → agent link → agency name match → walk-in PERSONAL → PUBLIC.
+ * Priority: explicit → agent link → agency name match → walk-in WALKIN / PERSONAL → PUBLIC.
  */
 export function resolveRateCardId(input: {
   agents: Agent[];
@@ -913,8 +947,6 @@ export function resolveRateCardId(input: {
   profile?: "walk_in" | "corporate" | "agent";
 }): string {
   const active = input.rateCards.filter((c) => c.active);
-  const publicId =
-    active.find((c) => c.kind === "public")?.id ?? active[0]?.id ?? "";
   if (input.explicitCardId) {
     const hit = active.find((c) => c.id === input.explicitCardId);
     if (hit) return hit.id;
@@ -940,11 +972,5 @@ export function resolveRateCardId(input: {
       if (card) return card.id;
     }
   }
-  if (input.profile === "corporate") {
-    return active.find((c) => c.code === "CORP")?.id ?? publicId;
-  }
-  if (input.profile === "walk_in" || !input.profile) {
-    return active.find((c) => c.kind === "personal")?.id ?? publicId;
-  }
-  return publicId;
+  return defaultRateCardIdForProfile(input.rateCards, input.profile);
 }

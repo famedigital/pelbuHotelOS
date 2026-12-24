@@ -45,7 +45,7 @@ export function DeskTabletView() {
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
-  const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const checkOut = useFrontOfficeStore((s) => s.checkOut);
   const tillBalance = useFiscalStore((s) => s.tillBalance);
 
@@ -273,9 +273,7 @@ export function DeskTabletView() {
                           disabled={!s.roomId}
                           onClick={() => {
                             void (async () => {
-                              const res = await checkIn(s.id);
-                              if (!res.ok) toast.error(res.error);
-                              else toast.success(`Checked in · Rm ${s.roomNumber}`);
+                              openCheckInCapture(s.id);
                             })();
                           }}
                         >

@@ -205,6 +205,8 @@ type ExtrasState = {
   >;
   /** @deprecated Prefer settleFiscalWithReceipt — naked paid flip is not RRCO-safe. */
   markFiscalPaid: (id: string) => { ok: true } | { ok: false; error: string };
+  /** Align agent tax-doc collection status with agency folio balances after a receipt. */
+  syncAgentFiscalFromStayFolios: (stays: import("./front-office-store").Stay[]) => void;
   settleFiscalWithReceipt: (input: {
     id: string;
     tender: "cash" | "card" | "mbob" | "bank" | "agent_credit" | "rma_qr";
@@ -464,6 +466,30 @@ export const useExtrasStore = create<ExtrasState>((set, get) => ({
       externalRef: "desk-mark-paid",
     });
     return res.ok ? { ok: true } : { ok: false, error: res.error };
+  },
+
+  syncAgentFiscalFromStayFolios: (stays) => {
+    set((s) => ({
+      fiscalDocs: s.fiscalDocs.map((d) => {
+        if (d.partyType !== "agent" || d.status !== "issued" || d.kind === "RCP") return d;
+        const stay = stays.find(
+          (st) =>
+            (d.stayId && d.stayId === st.id) ||
+            (d.folioId && (d.folioId === st.apiAgencyFolioId || d.folioId === st.apiFolioId)) ||
+            (d.stayRef && d.stayRef === st.confirmationNo),
+        );
+        if (!stay) return d;
+        const master = stay.folioLines.filter((l) => !l.voided && l.stream === "master");
+        const charged = master.filter((l) => l.kind !== "payment").reduce((n, l) => n + l.totalAmount, 0);
+        if (!(charged > 0.005)) return d;
+        const paid = master
+          .filter((l) => l.kind === "payment")
+          .reduce((n, l) => n + Math.abs(l.totalAmount), 0);
+        const balance = master.reduce((n, l) => n + l.totalAmount, 0);
+        const settlementStatus = balance <= 0.5 ? "paid" : paid > 0.5 ? "partial" : "unpaid";
+        return settlementStatus === d.settlementStatus ? d : { ...d, settlementStatus };
+      }),
+    }));
   },
 
   settleFiscalWithReceipt: ({ id, tender, externalRef, amount }) => {

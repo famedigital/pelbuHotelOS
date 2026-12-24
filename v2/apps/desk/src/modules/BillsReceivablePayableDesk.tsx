@@ -16,9 +16,10 @@ import {
 } from "@hos-v2/domain";
 import { Button, DeskSidebar } from "@hos-v2/ui";
 import { newIdempotencyKey } from "../lib/api";
-import { useCommercialStore } from "../lib/commercial-store";
+import { refreshAgentMoneyAfterReceipt } from "../lib/agent-money-refresh";
 import { useFrontOfficeStore } from "../lib/front-office-store";
 import {
+  downloadMoneyReceipt,
   moneyReceiptVoucherNo,
   openMoneyReceiptPrint,
   type MoneyReceiptHotel,
@@ -31,6 +32,7 @@ import {
   fetchBillsLedger,
   fetchBillsParties,
   fetchOpenItems,
+  fetchPartyVoucher,
   recordAgentReceiptRemote,
   recordSupplierPaymentRemote,
   type BillsSide,
@@ -148,10 +150,15 @@ function csvCell(v: string | number): string {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+function mopFromStoredMethod(side: BillsSide, method: string): string {
+  if (side === "receivable") {
+    return AGENT_CHANNEL_LABEL[method as SettlementChannel] ?? method;
+  }
+  return SUPPLIER_METHODS.find((m) => m.id === method)?.label ?? method;
+}
+
 export function BillsReceivablePayableDesk() {
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
-  const applyAgencyLineAcks = useFrontOfficeStore((s) => s.applyAgencyLineAcks);
-  const hydrateAgentLedger = useCommercialStore((s) => s.hydrateAgentLedger);
   const [side, setSide] = useState<BillsSide>("receivable");
   const [view, setView] = useState<"list" | "ledger">("list");
   const [asOf, setAsOf] = useState(businessDate);
@@ -403,12 +410,6 @@ export function BillsReceivablePayableDesk() {
         return;
       }
       pendingKey.current = null;
-      if (res.data.settlement) {
-        applyAgencyLineAcks(
-          res.data.settlement.folios,
-          `Agent receipt · ${mopLabel}${reference.trim() ? ` · ${reference.trim()}` : ""} · Nu ${fmtNu(gross)}`,
-        );
-      }
       setLastSlip({
         voucherId: res.data.voucherId,
         voucherNo: moneyReceiptVoucherNo(side, res.data.voucherId),
@@ -442,8 +443,9 @@ export function BillsReceivablePayableDesk() {
       }
       void loadLedger(selected);
       if (side === "receivable") {
-        void hydrateAgentLedger().then((ledgerRes) => {
-          if (!ledgerRes.ok) console.error("[bills-desk] agent ledger refresh failed", ledgerRes.error);
+        void refreshAgentMoneyAfterReceipt({
+          settlement: res.data.settlement,
+          auditMessage: `Agent receipt · ${mopLabel}${reference.trim() ? ` · ${reference.trim()}` : ""} · Nu ${fmtNu(gross)}`,
         });
       }
     });
@@ -456,16 +458,52 @@ export function BillsReceivablePayableDesk() {
     }
   };
 
-  const reprintLedgerRow = (row: {
+  const downloadSlip = (slip: Slip | null = lastSlip) => {
+    if (!slip) return;
+    try {
+      downloadMoneyReceipt(slipToPrint(side, slip));
+      toast.success(`${side === "payable" ? "Payment voucher" : "Money receipt"} downloaded`);
+    } catch (err) {
+      console.error("[bills-desk] receipt download failed", err);
+      toast.error("Could not download the money receipt", { description: errText(err) });
+    }
+  };
+
+  const slipFromLedgerRow = async (row: {
     date: string;
     amount: number;
     voucherType: string;
     vchNo: string;
     label: string;
     appliedTo?: { refNo: string; amount: number }[];
-  }) => {
-    if (!selected || !canReprintLedgerRow(row.voucherType)) return;
-    printSlip({
+    voucherId?: string | null;
+  }): Promise<Slip | null> => {
+    if (!selected || !canReprintLedgerRow(row.voucherType)) return null;
+    if (row.voucherId) {
+      try {
+        const snap = await fetchPartyVoucher(row.voucherId);
+        const v = snap.voucher;
+        return {
+          voucherId: v.voucherId,
+          voucherNo: v.voucherNo,
+          partyName: v.partyName,
+          partyPhone: v.partyPhone,
+          date: v.date,
+          paid: v.paid,
+          tds: v.tds,
+          mop: mopFromStoredMethod(side, v.method),
+          reference: v.reference,
+          notes: v.notes,
+          applied: v.applied,
+          onAccount: v.onAccount,
+        };
+      } catch (err) {
+        console.error("[bills-desk] voucher snapshot failed", { voucherId: row.voucherId, err: errText(err) });
+        toast.error("Could not load the saved voucher", { description: errText(err) });
+        return null;
+      }
+    }
+    return {
       voucherId: row.vchNo,
       voucherNo: row.vchNo,
       partyName: ledger?.party.name ?? selected.name,
@@ -478,6 +516,18 @@ export function BillsReceivablePayableDesk() {
       notes: row.voucherType === "On account" ? "On account" : null,
       applied: row.appliedTo ?? [],
       onAccount: row.voucherType === "On account" ? row.amount : 0,
+    };
+  };
+
+  const reprintLedgerRow = (row: Parameters<typeof slipFromLedgerRow>[0]) => {
+    void slipFromLedgerRow(row).then((slip) => {
+      if (slip) printSlip(slip);
+    });
+  };
+
+  const downloadLedgerRow = (row: Parameters<typeof slipFromLedgerRow>[0]) => {
+    void slipFromLedgerRow(row).then((slip) => {
+      if (slip) downloadSlip(slip);
     });
   };
 
@@ -798,14 +848,24 @@ export function BillsReceivablePayableDesk() {
                           <td className="hos-num px-3 py-1.5 text-right font-medium">{fmtNu(r.balance)}</td>
                           <td className="px-3 py-1.5">
                             {canReprintLedgerRow(r.voucherType) ? (
-                              <button
-                                type="button"
-                                className="text-[11px] font-semibold text-[var(--hos-primary)]"
-                                data-testid={`bills-reprint-${r.id}`}
-                                onClick={() => reprintLedgerRow(r)}
-                              >
-                                Print
-                              </button>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  className="text-[11px] font-semibold text-[var(--hos-primary)]"
+                                  data-testid={`bills-reprint-${r.id}`}
+                                  onClick={() => reprintLedgerRow(r)}
+                                >
+                                  Print
+                                </button>
+                                <button
+                                  type="button"
+                                  className="text-[11px] font-semibold text-[var(--hos-primary)]"
+                                  data-testid={`bills-download-${r.id}`}
+                                  onClick={() => downloadLedgerRow(r)}
+                                >
+                                  Download
+                                </button>
+                              </div>
                             ) : (
                               "—"
                             )}
@@ -915,9 +975,14 @@ export function BillsReceivablePayableDesk() {
               footer={
                 <>
                   {lastSlip ? (
-                    <Button size="sm" variant="secondary" className="mb-2 w-full" onClick={() => printSlip()} data-testid="bills-slip-print">
-                      <Printer className="size-3.5" /> {side === "payable" ? "Print voucher" : "Print receipt"} · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
-                    </Button>
+                    <div className="mb-2 flex flex-col gap-2">
+                      <Button size="sm" variant="secondary" className="w-full" onClick={() => downloadSlip()} data-testid="bills-slip-download">
+                        <Download className="size-3.5" /> Download {side === "payable" ? "voucher" : "receipt"} · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
+                      </Button>
+                      <Button size="sm" variant="secondary" className="w-full" onClick={() => printSlip()} data-testid="bills-slip-print">
+                        <Printer className="size-3.5" /> {side === "payable" ? "Print voucher" : "Print receipt"} · Nu {fmtNu(lastSlip.paid + lastSlip.tds)}
+                      </Button>
+                    </div>
                   ) : null}
                   <Button className="w-full" disabled={!canSave} onClick={submitVoucher} data-testid="bills-voucher-submit">
                     {isSaving ? "Saving…" : "Save voucher"}

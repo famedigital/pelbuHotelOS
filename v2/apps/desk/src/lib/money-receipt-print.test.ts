@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moneyReceiptVoucherNo, renderMoneyReceiptHtml, type MoneyReceiptInput } from "./money-receipt-print";
+import {
+  moneyReceiptFileName,
+  moneyReceiptVoucherNo,
+  renderMoneyReceiptHtml,
+  type MoneyReceiptInput,
+} from "./money-receipt-print";
 
 const base: MoneyReceiptInput = {
   hotel: {
@@ -97,4 +102,9 @@ test("Punatshangchu receipt uses hotel paper letterhead and seals", () => {
 test("voucher numbers follow ledger prefixes", () => {
   assert.equal(moneyReceiptVoucherNo("receivable", "ab12cd34-0000-4000-8000-000000000001"), "RCPT-AB12CD");
   assert.equal(moneyReceiptVoucherNo("payable", "99aa11xx-0000-4000-8000-000000000001"), "VCH-99AA11");
+});
+
+test("download file name stays stable for later reprint", () => {
+  assert.equal(moneyReceiptFileName("RCPT-AB12CD"), "RCPT-AB12CD.html");
+  assert.equal(moneyReceiptFileName("VCH 99/AA"), "VCH_99_AA.html");
 });

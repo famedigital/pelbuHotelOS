@@ -31,6 +31,20 @@ function accountLabel(bankName: string): string {
   return `${bankName.trim()} A/c#`;
 }
 
+/** Uploaded Settings logo, or the cottages stationery mark when the profile logo is empty. */
+export function resolveHotelLogoSrc(input: {
+  logoUrl?: string | null;
+  slug?: string | null;
+  name?: string | null;
+}): string {
+  const uploaded = (input.logoUrl ?? "").trim();
+  if (uploaded) return resolveLogoSrc(uploaded);
+  if (isPunatshangchuCottagesPaper({ slug: input.slug, name: input.name })) {
+    return PUNATSHANGCHU_STATIONERY.logoSrc;
+  }
+  return "";
+}
+
 export function hotelLetterheadFromStore(): HotelLetterheadModel {
   const s = useSettingsStore.getState();
   const desk = readDeskProperty();
@@ -48,11 +62,11 @@ export function hotelLetterheadFromStore(): HotelLetterheadModel {
   const bankAccount = s.bnbAccountNo.trim() || (puna ? PUNATSHANGCHU_STATIONERY.bobAccount : "");
   const bankName = s.bankName.trim() || (puna ? "Bank of Bhutan" : "");
   const email = s.email.trim() || (puna ? PUNATSHANGCHU_STATIONERY.email : "");
-  const logoSrc = s.logoUrl.trim()
-    ? resolveLogoSrc(s.logoUrl)
-    : puna
-      ? PUNATSHANGCHU_STATIONERY.logoSrc
-      : "";
+  const logoSrc = resolveHotelLogoSrc({
+    logoUrl: s.logoUrl,
+    slug: desk?.slug,
+    name: s.hotelName || desk?.name,
+  });
   const bankQrSrc = s.bankQrUrl.trim() ? resolveLogoSrc(s.bankQrUrl) : "";
   return {
     hotelName,

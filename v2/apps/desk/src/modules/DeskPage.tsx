@@ -58,6 +58,7 @@ import { useExtrasStore } from "../lib/extras-store";
 import { useEnterpriseOpsStore } from "../lib/enterprise-ops-store";
 import { playSfx } from "../lib/sfx";
 import { stayPax } from "../lib/stay-pax";
+import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 import { MealBoardMissionCard } from "./MealBoardMissionCard";
 import { DeskMobileView } from "./mobile/DeskMobileView";
 import { DeskTabletView } from "./mobile/DeskTabletView";
@@ -155,7 +156,7 @@ export function DeskPage() {
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
   const smartAutoAssign = useFrontOfficeStore((s) => s.smartAutoAssign);
-  const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const confirmHold = useFrontOfficeStore((s) => s.confirmHold);
   const revertCheckIn = useFrontOfficeStore((s) => s.revertCheckIn);
   const checkOut = useFrontOfficeStore((s) => s.checkOut);
@@ -328,31 +329,7 @@ export function DeskPage() {
   }, [rows.length, tab, query, vipOnly]);
 
   function runCheckIn(stay: Stay) {
-    void (async () => {
-      const res = await checkIn(stay.id);
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      playSfx("keycard");
-      lastUndoStayId.current = stay.id;
-      toast.success(`Checked in · Rm ${stay.roomNumber}`, {
-        description: "Keycard encode · ⌘Z to undo (5s)",
-        duration: 5000,
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void revertCheckIn(stay.id).then((undo) => {
-              if (!undo.ok) toast.error(undo.error);
-              else {
-                lastUndoStayId.current = null;
-                toast.message("Check-in undone");
-              }
-            });
-          },
-        },
-      });
-    })();
+    openCheckInCapture(stay.id);
   }
 
   useEffect(() => {
@@ -457,7 +434,6 @@ export function DeskPage() {
     rows,
     focusIdx,
     shortcutsOpen,
-    checkIn,
     checkOut,
     revertCheckIn,
     openStay,
@@ -876,6 +852,9 @@ export function DeskPage() {
                           {s.roomNumber ?? (
                             <span className="text-[var(--hos-ruby)]">—</span>
                           )}
+                          {occupancyCodeFromAdults(s.adults)
+                            ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                            : ""}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-[var(--hos-ink-2)]">
                           {nights}N · {s.checkIn.slice(5)}→{s.checkOut.slice(5)}
@@ -1005,12 +984,18 @@ export function DeskPage() {
                           {s.roomId ? (
                             <>
                               Rm {s.roomNumber}
+                              {occupancyCodeFromAdults(s.adults)
+                                ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                                : ""}
                               <span className="mx-1 opacity-40">·</span>
                               {roomTypeLabel}
                             </>
                           ) : (
                             <span className="font-semibold text-[var(--hos-ruby)]">
                               Unassigned
+                              {occupancyCodeFromAdults(s.adults)
+                                ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                                : ""}
                             </span>
                           )}
                           <span className="mx-1.5 opacity-40">·</span>

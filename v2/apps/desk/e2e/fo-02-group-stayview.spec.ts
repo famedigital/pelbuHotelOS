@@ -4,6 +4,7 @@
  */
 import { test, expect } from "@playwright/test";
 import { pickSellableRoomType, unlockKarma } from "./helpers/unlock-staff";
+import { openStayFromFastBookConfirm } from "./helpers/fastbook-confirm";
 
 const API = process.env.VITE_API_URL || "http://127.0.0.1:4200";
 
@@ -49,6 +50,7 @@ test.describe("StayView · Group StayHub smoke", () => {
     await expect(bookToast).toBeVisible({ timeout: 60_000 });
     const toastText = (await bookToast.innerText()).replace(/\s+/g, " ");
     expect(toastText).toMatch(/Booking confirmed|Hold reserved/i);
+    await openStayFromFastBookConfirm(page);
 
     await expect(page.getByRole("dialog", { name: /Group StayHub|StayHub/i })).toBeVisible({
       timeout: 20_000,

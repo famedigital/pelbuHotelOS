@@ -46,6 +46,8 @@ import {
   uploadPropertyBankQr,
   uploadPropertyLogo,
 } from "../lib/rate-share-remote";
+import { resolveHotelLogoSrc } from "../lib/hotel-letterhead";
+import { readDeskProperty } from "../lib/desk-session";
 type Tab = "property" | "rooms" | "fiscal" | "payments" | "pins" | "sop";
 
 const DZONGKHAGS: Dzongkhag[] = [
@@ -415,7 +417,13 @@ function PropertyLogoField({
   const [pending, startTransition] = useTransition();
   const [showLink, setShowLink] = useState(() => /^https?:\/\//i.test(logoUrl));
   const [broken, setBroken] = useState(false);
-  const src = resolveLogoSrc(logoUrl);
+  const desk = readDeskProperty();
+  const src = resolveHotelLogoSrc({
+    logoUrl,
+    slug: desk?.slug,
+    name: hotelName || desk?.name,
+  });
+  const stationeryFallback = !logoUrl.trim() && Boolean(src);
 
   const pick = (file: File | undefined) => {
     if (!file) return;
@@ -465,7 +473,11 @@ function PropertyLogoField({
         )}
         <div className="min-w-0 flex-1">
           <p className="m-0 text-[12px] text-[var(--hos-ink)]">
-            {src && !broken ? "Logo on bills, rate sheets and WhatsApp previews" : "No logo yet — initials are shown instead"}
+            {src && !broken
+              ? stationeryFallback
+                ? "Stationery logo on bills, rate sheets and WhatsApp previews"
+                : "Logo on bills, rate sheets and WhatsApp previews"
+              : "No logo yet — initials are shown instead"}
           </p>
           <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">PNG, JPEG or WebP · square works best · under 1 MB</p>
         </div>
@@ -478,7 +490,7 @@ function PropertyLogoField({
             onChange={(e) => pick(e.target.files?.[0])}
           />
           <Button size="sm" disabled={pending} onClick={() => fileRef.current?.click()}>
-            {pending ? "Saving…" : src ? "Replace" : "Upload logo"}
+            {pending ? "Saving…" : logoUrl.trim() ? "Replace" : "Upload logo"}
           </Button>
           {logoUrl.startsWith("/v1/brand/logo/") ? (
             <Button size="sm" variant="secondary" disabled={pending} onClick={remove}>

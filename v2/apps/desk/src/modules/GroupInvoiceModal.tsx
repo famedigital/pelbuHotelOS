@@ -257,6 +257,7 @@ export function GroupInvoiceModal({
           nights: nightsBetween(stay.checkIn, stay.checkOut),
           roomNumber: stay.roomNumber,
           roomCategory: roomTypeNameForStay(rooms, stay),
+          adults: stay.adults,
           pax: stayPax(stay),
           mealRates: stayMealPrintRates(stay),
         },

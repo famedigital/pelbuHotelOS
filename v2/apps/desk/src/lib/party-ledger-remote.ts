@@ -113,6 +113,30 @@ export function fetchBillsLedger(side: BillsSide, partyId: string, from?: string
   return apiGet<LedgerResponse>(`/v1/party-ledger/ledger?${qs({ side, partyId, from, to })}`, { retries: 1 });
 }
 
+export type PartyVoucherSlip = {
+  voucherId: string;
+  side: BillsSide;
+  voucherNo: string;
+  date: string;
+  partyName: string;
+  partyPhone: string | null;
+  paid: number;
+  tds: number;
+  allocated: number;
+  onAccount: number;
+  method: string;
+  reference: string | null;
+  notes: string | null;
+  applied: { refNo: string; amount: number }[];
+};
+
+export function fetchPartyVoucher(voucherId: string) {
+  return apiGet<{ ok: true; voucher: PartyVoucherSlip }>(
+    `/v1/party-ledger/voucher?${qs({ voucherId })}`,
+    { retries: 1 },
+  );
+}
+
 export function fetchOpenItems(side: BillsSide, partyId: string) {
   return apiGet<OpenItemsResponse>(
     `/v1/party-ledger/open-items?${qs({ partyType: side === "receivable" ? "agent" : "supplier", partyId })}`,

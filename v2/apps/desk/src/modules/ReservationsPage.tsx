@@ -27,6 +27,7 @@ import {
   type Stay,
 } from "../lib/front-office-store";
 import { runCommand } from "../lib/api";
+import { GuestRosterImportBar } from "../components/GuestRosterImportBar";
 import { buildPartneredAgentRows } from "../lib/b2b-portfolio";
 import { flagForNationality } from "../lib/nationalities";
 import { useCommercialStore } from "../lib/commercial-store";
@@ -49,6 +50,7 @@ import {
   type ResStatusTab,
 } from "../lib/reservations-list";
 import { PaidUnpaidBar } from "./PaidUnpaidBar";
+import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 
 const FILTERS: { id: ResStatusTab; label: string }[] = [
   { id: "all", label: "All" },
@@ -151,7 +153,8 @@ export function ReservationsPage() {
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
-  const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const updateStayGuestRoster = useFrontOfficeStore((s) => s.updateStayGuestRoster);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const checkOut = useFrontOfficeStore((s) => s.checkOut);
   const agents = useCommercialStore((s) => s.agents);
   const cells = useCommercialStore((s) => s.cells);
@@ -172,6 +175,9 @@ export function ReservationsPage() {
   const [moneyChip, setMoneyChip] = useState<ResMoneyChip>("none");
   const [sort, setSort] = useState<ResSortKey>("arrival");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [dayKpi, setDayKpi] = useState<
+    "none" | "arrivals" | "inhouse" | "dueout" | "unpaid"
+  >("none");
   const sheetMenu = useSheetContextMenu();
 
   const bd = businessDate || todayIso();
@@ -207,7 +213,7 @@ export function ReservationsPage() {
 
   const agencies = useMemo(() => agencyOptions(stays), [stays]);
 
-  const filtered = useMemo(
+  const sheetFiltered = useMemo(
     () =>
       filterReservations({
         stays,
@@ -234,6 +240,45 @@ export function ReservationsPage() {
       sort,
     ],
   );
+
+  const dayCounts = useMemo(() => {
+    const live = stays.filter(
+      (s) => s.status !== "cancelled" && s.status !== "no_show",
+    );
+    return {
+      arrivals: live.filter(
+        (s) => s.checkIn === bd && s.status !== "checked_out",
+      ).length,
+      inhouse: live.filter((s) => s.status === "checked_in").length,
+      dueout: live.filter((s) => s.status === "checked_in" && s.checkOut === bd)
+        .length,
+      unpaid: live.filter((s) => (balances[s.id] ?? 0) > 0.5).length,
+    };
+  }, [stays, balances, bd]);
+
+  const filtered = useMemo(() => {
+    if (dayKpi === "arrivals") {
+      return sheetFiltered.filter(
+        (s) =>
+          s.checkIn === bd &&
+          s.status !== "checked_out" &&
+          s.status !== "cancelled" &&
+          s.status !== "no_show",
+      );
+    }
+    if (dayKpi === "inhouse") {
+      return sheetFiltered.filter((s) => s.status === "checked_in");
+    }
+    if (dayKpi === "dueout") {
+      return sheetFiltered.filter(
+        (s) => s.status === "checked_in" && s.checkOut === bd,
+      );
+    }
+    if (dayKpi === "unpaid") {
+      return sheetFiltered.filter((s) => (balances[s.id] ?? 0) > 0.5);
+    }
+    return sheetFiltered;
+  }, [sheetFiltered, dayKpi, bd, balances]);
 
   const entries = useMemo(() => groupReservationEntries(filtered), [filtered]);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
@@ -288,6 +333,7 @@ export function ReservationsPage() {
     setToDate("");
     setMoneyChip("none");
     setSort("arrival");
+    setDayKpi("none");
   };
 
   const setDatePreset = (preset: "today" | "tomorrow" | "week") => {
@@ -338,6 +384,7 @@ export function ReservationsPage() {
             <td>${escapePrintHtml(s.status)}</td>
             <td>${escapePrintHtml(s.checkIn)} → ${escapePrintHtml(s.checkOut)}</td>
             <td>${escapePrintHtml(s.roomNumber ?? "—")}</td>
+            <td>${escapePrintHtml(occupancyCodeFromAdults(s.adults) ?? "—")}</td>
             <td>${escapePrintHtml(s.agencyName ?? s.source)}</td>
             <td style="text-align:right">${paid.toFixed(2)}</td>
             <td style="text-align:right">${bal.toFixed(2)}</td>
@@ -357,7 +404,7 @@ export function ReservationsPage() {
 <h1>Reservations</h1>
 <div class="meta">${escapePrintHtml(bd)} · ${filtered.length} row(s) · Unpaid in view Nu ${viewUnpaid.toFixed(2)}</div>
 <table>
-  <thead><tr><th>Conf</th><th>Guest</th><th>Status</th><th>Stay</th><th>Room</th><th>Agent</th><th>Paid</th><th>Balance</th></tr></thead>
+  <thead><tr><th>Conf</th><th>Guest</th><th>Status</th><th>Stay</th><th>Room</th><th>Occ</th><th>Agent</th><th>Paid</th><th>Balance</th></tr></thead>
   <tbody>${rows}</tbody>
 </table>
 </body></html>`,
@@ -482,6 +529,19 @@ export function ReservationsPage() {
       id: "sort",
       label: `Sorted by ${SORT_LABEL[sort].toLowerCase()}`,
       clear: () => setSort("arrival"),
+    });
+  }
+  if (dayKpi !== "none") {
+    const labels = {
+      arrivals: "Arrivals today",
+      inhouse: "In-house",
+      dueout: "Due out today",
+      unpaid: "Unpaid",
+    } as const;
+    activeFilters.push({
+      id: "day-kpi",
+      label: labels[dayKpi],
+      clear: () => setDayKpi("none"),
     });
   }
 
@@ -763,6 +823,9 @@ export function ReservationsPage() {
                               </div>
                               <div className="text-[10px] text-[var(--hos-ink-3)]">
                                 {s.roomNumber ? `Rm ${s.roomNumber}` : "Unassigned"}
+                                {occupancyCodeFromAdults(s.adults)
+                                  ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                                  : ""}
                               </div>
                             </div>
                             <Badge tone={statusTone(s.status, bal > 0.5)}>
@@ -775,6 +838,9 @@ export function ReservationsPage() {
                             </span>
                             <span>
                               {s.roomNumber ? `Rm ${s.roomNumber}` : "unassigned"}
+                              {occupancyCodeFromAdults(s.adults)
+                                ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                                : ""}
                               {s.agencyName ? ` · ${s.agencyName}` : ""}
                             </span>
                             <span
@@ -799,12 +865,7 @@ export function ReservationsPage() {
                               className="!min-h-11 flex-1"
                               onClick={() => {
                                 void (async () => {
-                                  const res = await checkIn(s.id);
-                                  if (!res.ok) toast.error(res.error);
-                                  else
-                                    toast.success(
-                                      `Checked in · Rm ${s.roomNumber}`,
-                                    );
+                                  openCheckInCapture(s.id);
                                 })();
                               }}
                             >
@@ -887,10 +948,7 @@ export function ReservationsPage() {
                                       id: "checkin",
                                       label: "Check-in",
                                       onSelect: () => {
-                                        void checkIn(s.id).then((res) => {
-                                          if (!res.ok) toast.error(res.error);
-                                          else toast.success(`Checked in · Rm ${s.roomNumber}`);
-                                        });
+                                        openCheckInCapture(s.id);
                                       },
                                     },
                                   ]
@@ -936,9 +994,14 @@ export function ReservationsPage() {
                             {s.roomNumber ? (
                               <span className="font-mono font-bold text-[var(--hos-primary)]">
                                 {s.roomNumber}
+                                {occupancyCodeFromAdults(s.adults)
+                                  ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                                  : ""}
                               </span>
                             ) : (
-                              <span className="text-[var(--hos-ruby)]">—</span>
+                              <span className="text-[var(--hos-ruby)]">
+                                {occupancyCodeFromAdults(s.adults) ?? "—"}
+                              </span>
                             )}
                           </td>
                           <td className="max-w-[160px] truncate text-[var(--hos-ink-2)]">
@@ -967,9 +1030,7 @@ export function ReservationsPage() {
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void (async () => {
-                                    const res = await checkIn(s.id);
-                                    if (!res.ok) toast.error(res.error);
-                                    else toast.success(`Checked in · Rm ${s.roomNumber}`);
+                                    openCheckInCapture(s.id);
                                   })();
                                 }}
                               >
@@ -1057,6 +1118,71 @@ export function ReservationsPage() {
       />
       <SheetGrid className="gap-2 p-0">
         <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(
+              [
+                ["arrivals", "Arrivals", dayCounts.arrivals],
+                ["inhouse", "In-house", dayCounts.inhouse],
+                ["dueout", "Due out", dayCounts.dueout],
+                ["unpaid", "Unpaid", dayCounts.unpaid],
+              ] as const
+            ).map(([id, label, count]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={dayKpi === id}
+                onClick={() =>
+                  setDayKpi((cur) => (cur === id ? "none" : id))
+                }
+                className={`rounded-xl border px-3 py-2 text-left ${
+                  dayKpi === id
+                    ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))]"
+                    : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
+                }`}
+              >
+                <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
+                  {label}
+                </div>
+                <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--hos-ink)]">
+                  {count}
+                </div>
+              </button>
+            ))}
+          </div>
+          <GuestRosterImportBar
+            stays={stays.map((s) => ({
+              stayId: s.id,
+              confirmationNo: s.confirmationNo,
+              roomNumber: s.roomNumber,
+              guestName: s.guestName,
+            }))}
+            applyLabel="Save matched IDs"
+            onApply={async (matches) => {
+              let ok = 0;
+              for (const match of matches) {
+                const res = await updateStayGuestRoster(match.stayId, {
+                  guestName: match.row.guestName || undefined,
+                  passportOrCid: match.row.passportOrCid || undefined,
+                  nationality: match.row.nationality || undefined,
+                  companions: match.row.companionName.trim()
+                    ? [
+                        {
+                          name: match.row.companionName.trim(),
+                          passportOrCid: match.row.companionPassportOrCid.trim() || undefined,
+                          nationality: match.row.companionNationality.trim() || undefined,
+                        },
+                      ]
+                    : undefined,
+                });
+                if (!res.ok) {
+                  toast.error(res.error, { description: `Saved ${ok}/${matches.length}` });
+                  return;
+                }
+                ok += 1;
+              }
+              toast.success(`Guest IDs saved · ${ok}`);
+            }}
+          />
 
           {filtersOpen ? (
             <div

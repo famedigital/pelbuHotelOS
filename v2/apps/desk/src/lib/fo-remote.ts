@@ -184,6 +184,8 @@ export async function syncCreateReservationRemote(input: {
   agencyName?: string | null;
   /** v2.agents id — wins over agencyName so same-name agencies cannot be mis-billed. */
   agentId?: string | null;
+  adults?: number | null;
+  children?: number | null;
 }): Promise<
   | {
       ok: true;
@@ -223,6 +225,12 @@ export async function syncCreateReservationRemote(input: {
     ...(input.groupId && isApiUuid(input.groupId) ? { groupId: input.groupId } : {}),
     ...(input.agencyName?.trim() ? { agencyName: input.agencyName.trim() } : {}),
     ...(input.agentId && isApiUuid(input.agentId) ? { agentId: input.agentId } : {}),
+    ...(input.adults != null && Number.isFinite(input.adults)
+      ? { adults: Math.max(0, Math.floor(input.adults)) }
+      : {}),
+    ...(input.children != null && Number.isFinite(input.children)
+      ? { children: Math.max(0, Math.floor(input.children)) }
+      : {}),
   });
   if (!created.ok) return { ok: false, error: created.error };
   return {
@@ -1241,7 +1249,10 @@ function mapApiFolioLines(lines: ApiFolioLine[] | undefined): Stay["folioLines"]
         bstAmount: 0,
         totalAmount: hasStored ? l.totalAmount! : net,
         voided: false,
-        stream: (l.stream ?? "personal") as "master" | "personal",
+        stream: (l.stream ??
+          (/^(Agent settlement|TDS withheld by agent)/i.test(l.description) ? "master" : "personal")) as
+          | "master"
+          | "personal",
       };
     }
 

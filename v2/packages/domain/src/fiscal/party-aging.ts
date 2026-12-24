@@ -135,6 +135,8 @@ export type PartyLedgerEntry = {
   label: string;
   targetId?: string | null;
   appliedTo?: { targetId: string; refNo: string; amount: number }[];
+  /** Stored party voucher id when this row is a receipt, payment, or on-account slip. */
+  voucherId?: string | null;
 };
 
 export type PartyLedgerRow = PartyLedgerEntry & {

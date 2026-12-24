@@ -333,6 +333,25 @@ ${printChrome(input.autoPrint !== false)}
 </body></html>`;
 }
 
+export function moneyReceiptFileName(voucherNo: string): string {
+  const safe = voucherNo.trim().replace(/[^\w.-]+/g, "_") || "money-receipt";
+  return `${safe}.html`;
+}
+
+export function downloadMoneyReceipt(input: MoneyReceiptInput): void {
+  const html = renderMoneyReceiptHtml({ ...input, autoPrint: false });
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = moneyReceiptFileName(input.voucherNo);
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 2_000);
+}
+
 export function openMoneyReceiptPrint(input: MoneyReceiptInput): boolean {
   const html = renderMoneyReceiptHtml(input);
   const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));

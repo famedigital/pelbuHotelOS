@@ -112,6 +112,7 @@ describe("reservations-list", () => {
       { "1": 800 },
     );
     assert.match(csv, /Conf,Guest,Status/);
+    assert.match(csv, /Room,Occ,Source/);
     assert.match(csv, /Soultrips/);
     assert.match(csv, /200\.00/);
   });

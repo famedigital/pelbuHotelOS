@@ -21,11 +21,12 @@ export function RateCardAssignModal({
 }) {
   const agents = useCommercialStore((s) => s.agents);
   const rateCards = useCommercialStore((s) => s.rateCards);
+  const agentLinks = useCommercialStore((s) => s.agentLinks);
   const assignAgentRateCard = useCommercialStore((s) => s.assignAgentRateCard);
   const active = useMemo(() => agents.filter((a) => a.active), [agents]);
   const initial = useMemo(
-    () => new Set(active.filter((a) => a.rateCardId === card.id).map((a) => a.id)),
-    [active, card.id],
+    () => new Set(active.filter((a) => agentLinks[a.id] === card.id).map((a) => a.id)),
+    [active, agentLinks, card.id],
   );
   const [picked, setPicked] = useState<Set<string>>(() => new Set(initial));
   const [q, setQ] = useState("");
@@ -159,7 +160,12 @@ export function RateCardAssignModal({
               ) : (
                 visible.map((a) => {
                   const on = picked.has(a.id);
-                  const elsewhere = a.rateCardId && a.rateCardId !== card.id ? cardCode(a.rateCardId) : null;
+                  const linkedId = agentLinks[a.id] ?? null;
+                  const elsewhere = !linkedId
+                    ? "Unlinked · PUBLIC rates"
+                    : linkedId !== card.id
+                      ? `now ${cardCode(linkedId)}`
+                      : null;
                   return (
                     <li key={a.id} className="border-b border-[var(--hos-line)] last:border-b-0">
                       <button
@@ -182,7 +188,7 @@ export function RateCardAssignModal({
                           <span className="block truncate text-sm font-semibold text-[var(--hos-ink)]">{a.name}</span>
                           <span className="block truncate font-mono text-[11px] text-[var(--hos-ink-3)]">{a.code}</span>
                         </span>
-                        {elsewhere ? <Badge tone="default">now {elsewhere}</Badge> : null}
+                        {elsewhere ? <Badge tone="default">{elsewhere}</Badge> : null}
                       </button>
                     </li>
                   );

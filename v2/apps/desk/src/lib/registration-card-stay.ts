@@ -1,4 +1,5 @@
 import { nightsBetween, type GroupMeta, type Stay } from "./front-office-store";
+import { withOccupancyLabel } from "./stay-occupancy";
 import { openRegistrationCardPrint, type RegCardHotel } from "./registration-card-print";
 import { useSettingsStore } from "./settings-store";
 
@@ -34,7 +35,7 @@ export function printRegistrationCardForStay(
     nationality: stay.nationality,
     passportOrCid: /^PARTY/i.test(stay.passportOrCid) ? "" : stay.passportOrCid,
     roomNumber: stay.roomNumber,
-    roomType: stay.typeCode,
+    roomType: withOccupancyLabel(stay.typeCode, stay.adults),
     checkIn: stay.checkIn,
     checkOut: stay.checkOut,
     nights: nightsBetween(stay.checkIn, stay.checkOut),

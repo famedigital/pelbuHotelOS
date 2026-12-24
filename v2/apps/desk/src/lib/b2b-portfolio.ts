@@ -9,7 +9,7 @@ import type { Stay } from "./front-office-store";
 import { folioBalance, folioTotals, nightsBetween } from "./front-office-store";
 import type { AllotmentBlock } from "./ecosystem-store";
 import type { MouLink, MouStatus } from "./mou-store";
-import { applyStatementOnAccount } from "./agent-statement-money";
+import { applyStatementOnAccount, fiscalDocCoveredByStay } from "./agent-statement-money";
 import { agentMasterMoney, stayMatchesAgent } from "./intelligence/agent-intelligence";
 
 export type ConnectedHotelRow = {
@@ -401,6 +401,8 @@ export function buildAgentStatement(input: {
     const day = d.at.slice(0, 10);
     if (day < from || day > to) continue;
     if (lines.some((l) => l.folioNo === d.docNo)) continue;
+    const listedStayIds = new Set(lines.filter((l) => l.id.startsWith("stay-")).map((l) => l.id.slice(5)));
+    if (fiscalDocCoveredByStay(d, input.stays, listedStayIds)) continue;
     lines.push({
       id: `doc-${d.id}`,
       invDate: day,

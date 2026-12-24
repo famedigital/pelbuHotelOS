@@ -235,7 +235,23 @@ async function receivableLedgerEntries(propertyId: string, agentId: string) {
     label: b.label,
     targetId: b.targetId,
   }));
+  const voucherCovered = new Set<string>();
   if (folioIds.length > 0) {
+    const covered = await queryParams<{ id: string }>(
+      `SELECT sl.payment_id::text AS id
+         FROM v2.ta_bulk_settlement_lines sl
+         JOIN v2.party_vouchers v ON v.settlement_id = sl.settlement_id AND v.property_id = sl.property_id
+        WHERE sl.property_id = $1::uuid AND v.party_type = 'agent' AND v.party_id = $2::uuid
+          AND sl.payment_id IS NOT NULL
+       UNION
+       SELECT sl.tds_payment_id::text AS id
+         FROM v2.ta_bulk_settlement_lines sl
+         JOIN v2.party_vouchers v ON v.settlement_id = sl.settlement_id AND v.property_id = sl.property_id
+        WHERE sl.property_id = $1::uuid AND v.party_type = 'agent' AND v.party_id = $2::uuid
+          AND sl.tds_payment_id IS NOT NULL`,
+      [propertyId, agentId],
+    );
+    for (const row of covered) voucherCovered.add(row.id);
     const lines = await queryParams<{
       id: string;
       folio_id: string;
@@ -255,6 +271,7 @@ async function receivableLedgerEntries(propertyId: string, agentId: string) {
     );
     const receipts = new Map<string, PartyLedgerEntry>();
     for (const l of lines) {
+      if (voucherCovered.has(l.id)) continue;
       const total = round2(Number(l.total));
       const refNo = refByFolio.get(l.folio_id) ?? "—";
       if (l.kind !== "payment") {
@@ -305,22 +322,50 @@ async function receivableLedgerEntries(propertyId: string, agentId: string) {
     }
     entries.push(...receipts.values());
   }
-  const advances = await queryParams<{ id: string; day: string; on_account: string; method: string; reference_no: string | null }>(
-    `SELECT id::text, voucher_date::text AS day, on_account_amount::text AS on_account, method, reference_no
-       FROM v2.party_vouchers
-      WHERE property_id = $1::uuid AND party_type = 'agent' AND party_id = $2::uuid AND on_account_amount > 0`,
+  const vouchers = await queryParams<{
+    id: string;
+    day: string;
+    allocated: string;
+    on_account: string;
+    method: string;
+    reference_no: string | null;
+    applied: { targetId: string; refNo: string; amount: number }[] | null;
+  }>(
+    `SELECT v.id::text, v.voucher_date::text AS day, v.allocated_amount::text AS allocated,
+            v.on_account_amount::text AS on_account, v.method, v.reference_no,
+            (SELECT json_agg(json_build_object(
+                      'targetId', a.target_id::text,
+                      'refNo', COALESCE(inv.doc_no, b.confirmation_no),
+                      'amount', a.amount::float8)
+                    ORDER BY b.check_out, b.confirmation_no)
+               FROM v2.party_allocations a
+               JOIN v2.folios f ON f.id = a.target_id AND f.property_id = a.property_id
+               JOIN v2.bookings b ON b.id = f.booking_id AND b.property_id = f.property_id
+               LEFT JOIN LATERAL (
+                 SELECT d.doc_no FROM v2.fiscal_docs d
+                  WHERE d.property_id = f.property_id AND d.folio_id = f.id AND d.kind = 'INV' AND d.status = 'issued'
+                  ORDER BY d.created_at DESC LIMIT 1
+               ) inv ON true
+              WHERE a.voucher_id = v.id AND a.property_id = v.property_id) AS applied
+       FROM v2.party_vouchers v
+      WHERE v.property_id = $1::uuid AND v.party_type = 'agent' AND v.party_id = $2::uuid`,
     [propertyId, agentId],
   );
-  for (const v of advances) {
+  for (const v of vouchers) {
+    const allocated = round2(Number(v.allocated));
+    const onAccount = round2(Number(v.on_account));
+    const amount = round2(allocated + onAccount);
+    if (!(amount > 0.005)) continue;
     entries.push({
-      id: `oa:${v.id}`,
+      id: `vch:${v.id}`,
       date: v.day,
       effect: "decrease",
-      amount: round2(Number(v.on_account)),
-      voucherType: "On account",
-      vchNo: `VCH-${v.id.slice(0, 6).toUpperCase()}`,
+      amount,
+      voucherType: allocated > 0.005 ? "Receipt" : "On account",
+      vchNo: `RCPT-${v.id.slice(0, 6).toUpperCase()}`,
       label: [v.method, v.reference_no].filter(Boolean).join(" · "),
-      appliedTo: [],
+      appliedTo: v.applied ?? [],
+      voucherId: v.id,
     });
   }
   return { entries, bills };
@@ -367,6 +412,7 @@ async function payableLedgerEntries(propertyId: string, supplierId: string) {
       vchNo: `VCH-${v.id.slice(0, 6).toUpperCase()}`,
       label: [v.method, v.reference_no].filter(Boolean).join(" · "),
       appliedTo: v.applied ?? [],
+      voucherId: v.id,
     });
   }
   return { entries, bills };
@@ -438,6 +484,94 @@ export async function registerPartyLedgerDeskRoutes(app: FastifyInstance) {
     } catch (err) {
       req.log.error({ err, side, partyId }, "[party-ledger] ledger failed");
       return reply.code(500).send({ ok: false, error: "LEDGER_FAILED" });
+    }
+  });
+
+  app.get("/v1/party-ledger/voucher", async (req, reply) => {
+    if (!requireDb().ok) return reply.code(503).send({ ok: false, error: "DATABASE_REQUIRED" });
+    const session = sessionFrom(req);
+    if (!session) return reply.code(401).send({ ok: false, error: "Sign in required" });
+    const q = z.object({ voucherId: z.string().uuid() }).safeParse(req.query);
+    if (!q.success) return reply.code(400).send({ ok: false, error: "voucherId required" });
+    try {
+      const rows = await queryParams<{
+        id: string;
+        party_type: "agent" | "supplier";
+        party_id: string;
+        amount: string;
+        tds_amount: string;
+        allocated_amount: string;
+        on_account_amount: string;
+        method: string;
+        reference_no: string | null;
+        voucher_date: string;
+        notes: string | null;
+      }>(
+        `SELECT id::text, party_type, party_id::text, amount::text, tds_amount::text,
+                allocated_amount::text, on_account_amount::text, method, reference_no,
+                voucher_date::text, notes
+           FROM v2.party_vouchers
+          WHERE id = $1::uuid AND property_id = $2::uuid`,
+        [q.data.voucherId, session.propertyId],
+      );
+      const voucher = rows[0];
+      if (!voucher) return reply.code(404).send({ ok: false, error: "Voucher not found for this property" });
+      const party = await queryParams<{ name: string; phone: string | null }>(
+        voucher.party_type === "agent"
+          ? `SELECT name, NULL::text AS phone FROM v2.agents WHERE id = $1::uuid AND property_id = $2::uuid`
+          : `SELECT name, phone FROM v2.suppliers WHERE id = $1::uuid AND property_id = $2::uuid`,
+        [voucher.party_id, session.propertyId],
+      );
+      if (!party[0]) return reply.code(404).send({ ok: false, error: "Party not found for this property" });
+      const applied =
+        voucher.party_type === "agent"
+          ? await queryParams<{ targetId: string; refNo: string; amount: number }>(
+              `SELECT a.target_id::text AS "targetId",
+                      COALESCE(inv.doc_no, b.confirmation_no) AS "refNo",
+                      a.amount::float8 AS amount
+                 FROM v2.party_allocations a
+                 JOIN v2.folios f ON f.id = a.target_id AND f.property_id = a.property_id
+                 JOIN v2.bookings b ON b.id = f.booking_id AND b.property_id = f.property_id
+                 LEFT JOIN LATERAL (
+                   SELECT d.doc_no FROM v2.fiscal_docs d
+                    WHERE d.property_id = f.property_id AND d.folio_id = f.id AND d.kind = 'INV' AND d.status = 'issued'
+                    ORDER BY d.created_at DESC LIMIT 1
+                 ) inv ON true
+                WHERE a.voucher_id = $1::uuid AND a.property_id = $2::uuid
+                ORDER BY b.check_out, b.confirmation_no`,
+              [voucher.id, session.propertyId],
+            )
+          : await queryParams<{ targetId: string; refNo: string; amount: number }>(
+              `SELECT a.target_id::text AS "targetId", pb.bill_no AS "refNo", a.amount::float8 AS amount
+                 FROM v2.party_allocations a
+                 JOIN v2.procurement_bills pb ON pb.id = a.target_id AND pb.property_id = a.property_id
+                WHERE a.voucher_id = $1::uuid AND a.property_id = $2::uuid
+                ORDER BY pb.bill_date, pb.bill_no`,
+              [voucher.id, session.propertyId],
+            );
+      const side = voucher.party_type === "agent" ? "receivable" : "payable";
+      return reply.send({
+        ok: true,
+        voucher: {
+          voucherId: voucher.id,
+          side,
+          voucherNo: `${side === "receivable" ? "RCPT" : "VCH"}-${voucher.id.slice(0, 6).toUpperCase()}`,
+          date: voucher.voucher_date,
+          partyName: party[0].name,
+          partyPhone: party[0].phone,
+          paid: round2(Number(voucher.amount)),
+          tds: round2(Number(voucher.tds_amount)),
+          allocated: round2(Number(voucher.allocated_amount)),
+          onAccount: round2(Number(voucher.on_account_amount)),
+          method: voucher.method,
+          reference: voucher.reference_no,
+          notes: voucher.notes,
+          applied: applied.map((a) => ({ refNo: a.refNo, amount: round2(Number(a.amount)) })),
+        },
+      });
+    } catch (err) {
+      req.log.error({ err, voucherId: q.data.voucherId }, "[party-ledger] voucher failed");
+      return reply.code(500).send({ ok: false, error: "VOUCHER_FAILED" });
     }
   });
 }

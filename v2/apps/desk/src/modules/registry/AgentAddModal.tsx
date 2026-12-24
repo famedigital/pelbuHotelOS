@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge, Button } from "@hos-v2/ui";
 import { hydratePartnersRemote } from "../../lib/partners-remote";
+import { useCommercialStore } from "../../lib/commercial-store";
 import {
   adoptRegistry,
   searchRegistry,
@@ -17,7 +18,14 @@ import { RegistryBadge } from "./RegistryParts";
 
 const PAGE = 40;
 
-export function AgentAddModal({ onClose }: { onClose: () => void }) {
+export function AgentAddModal({
+  onClose,
+  assignCardId,
+}: {
+  onClose: () => void;
+  /** When opened from Rates Assign, link the new hotel agent to this card. */
+  assignCardId?: string | null;
+}) {
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   const [rows, setRows] = useState<HotelRegistryProfile[]>([]);
@@ -84,6 +92,27 @@ export function AgentAddModal({ onClose }: { onClose: () => void }) {
     });
   };
 
+  const linkAddedAgent = async (hotelAgentId: string | null, displayName: string) => {
+    await hydratePartnersRemote();
+    if (!assignCardId) return;
+    const agents = useCommercialStore.getState().agents;
+    const match =
+      (hotelAgentId ? agents.find((a) => a.id === hotelAgentId) : undefined) ??
+      agents.find((a) => a.name.trim().toLowerCase() === displayName.trim().toLowerCase());
+    if (!match) {
+      toast.error("Agent added, but this desk has not loaded them yet", {
+        description: "Close and open Assign again, then tick the agent.",
+      });
+      return;
+    }
+    const linked = await useCommercialStore.getState().assignAgentRateCard(match.id, assignCardId);
+    if (!linked.ok) {
+      toast.error("Agent added, but the rate card was not linked", { description: linked.error });
+      return;
+    }
+    toast.success(`${match.name} assigned to this rate card`);
+  };
+
   const adopt = async (p: HotelRegistryProfile) => {
     setAdoptingId(p.id);
     const res = await adoptRegistry(p.id);
@@ -94,7 +123,7 @@ export function AgentAddModal({ onClose }: { onClose: () => void }) {
     }
     setRows((prev) => prev.map((r) => (r.id === p.id ? { ...r, hotelRowId: res.data.hotelRowId } : r)));
     toast.success(`${p.displayName} added to this hotel`);
-    void hydratePartnersRemote();
+    await linkAddedAgent(res.data.hotelRowId, p.displayName);
   };
 
   return (
@@ -215,10 +244,10 @@ export function AgentAddModal({ onClose }: { onClose: () => void }) {
             kind="agent"
             initialName={q}
             onClose={() => setCreating(false)}
-            onDone={() => {
+            onDone={(profile) => {
               setCreating(false);
               setReloadTick((n) => n + 1);
-              void hydratePartnersRemote();
+              void linkAddedAgent(null, profile.displayName);
             }}
           />
         ) : null}

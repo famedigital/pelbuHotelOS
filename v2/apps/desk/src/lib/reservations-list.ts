@@ -1,6 +1,7 @@
 /**
  * Pure helpers for Reservations workbench — filter / sort / money / export.
  */
+import { occupancyCodeFromAdults } from "./stay-occupancy";
 export type ResStayLike = {
   id: string;
   guestName: string;
@@ -18,6 +19,7 @@ export type ResStayLike = {
   nationality?: string;
   mealPlan?: string;
   typeCode?: string;
+  adults?: number;
 };
 
 export type ResStatusTab =
@@ -226,7 +228,7 @@ export function reservationsToCsv(
   paidById: Record<string, number>,
 ): string {
   const header =
-    "Conf,Guest,Status,CheckIn,CheckOut,Room,Source,Agent,Paid,Balance";
+    "Conf,Guest,Status,CheckIn,CheckOut,Room,Occ,Source,Agent,Paid,Balance";
   const rows = stays.map((s) => {
     const bal = Math.max(0, balances[s.id] ?? 0);
     const paid = Math.max(0, paidById[s.id] ?? 0);
@@ -237,6 +239,7 @@ export function reservationsToCsv(
       s.checkIn,
       s.checkOut,
       s.roomNumber ?? "",
+      occupancyCodeFromAdults(s.adults) ?? "",
       s.source,
       s.agencyName ?? "",
       paid.toFixed(2),

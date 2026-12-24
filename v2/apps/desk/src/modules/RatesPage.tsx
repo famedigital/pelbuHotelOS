@@ -24,6 +24,7 @@ import {
   cellBandNet,
   cellsForCard,
   rateCardCloneLabel,
+  agentsAssignedToCard,
   rateCardCloneSources,
   useCommercialStore,
   type MealPlan,
@@ -290,7 +291,7 @@ export function RatesPage() {
     Math.max(1, roomTypes.length);
   const sample = quoteDisplay(Math.round(avgNet || 0));
 
-  const assignedAgents = agents.filter((a) => a.rateCardId === selected?.id);
+  const assignedAgents = agentsAssignedToCard(agents, selected?.id);
 
   const printPack = composeRateSheetPack({
     cards: activeCards,
@@ -444,7 +445,7 @@ export function RatesPage() {
         }
       />
       <SheetGrid>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2">
+      <div className="hos-sheet-scroll hos-scrollbar-slim flex min-h-0 flex-1 flex-col gap-2 p-2">
       {cardsError ? (
         <GlassPanel className="p-3 text-[12px] text-[var(--hos-ruby,#EF4444)]">
           Rate cards could not load: {cardsError}
@@ -582,19 +583,19 @@ export function RatesPage() {
         </GlassPanel>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 lg:flex-row">
-        <GlassPanel className="flex min-h-0 w-full shrink-0 flex-col gap-2 p-2 lg:w-56">
+      <div className="flex min-w-0 flex-col gap-2 lg:flex-row">
+        <GlassPanel className="flex w-full shrink-0 flex-col gap-2 p-2 lg:sticky lg:top-0 lg:max-h-[min(100%,calc(100dvh-11rem))] lg:w-56">
           <div className="flex items-center justify-between px-1">
             <span className="text-[10px] font-black uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
               Cards · {activeCards.length}
             </span>
           </div>
-          <div className="hos-scrollbar-slim flex min-h-0 flex-1 gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
+          <div className="hos-scrollbar-slim flex min-h-0 gap-1.5 overflow-x-auto pb-1 lg:max-h-[min(28rem,calc(100dvh-14rem))] lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
           {filteredCards.length === 0 ? (
             <p className="m-0 px-2 py-3 text-[11px] text-[var(--hos-ink-3)]">No cards match</p>
           ) : null}
           {filteredCards.map((c) => {
-            const n = agents.filter((a) => a.rateCardId === c.id).length;
+            const n = agentsAssignedToCard(agents, c.id).length;
             const active = selected?.id === c.id;
             return (
               <button
@@ -720,7 +721,9 @@ export function RatesPage() {
                 <p className="m-0 mt-0.5 text-[11px] text-[var(--hos-ink-3)]">
                   {assignedAgents.length
                     ? `Assigned ${assignedAgents.map((a) => a.code).join(" · ")}`
-                    : "No agents on this card"}
+                    : selected.kind === "personal" || selected.code.toUpperCase() === "WALKIN"
+                      ? "Walk-in book · FastBook uses this card unless staff pick another. Agents are assigned separately."
+                      : "No agents on this card"}
                   {" · "}
                   Fields = {fieldModeLabel} · save on blur
                 </p>
@@ -764,7 +767,15 @@ export function RatesPage() {
               }}
             />
           ) : null}
-          {addAgentOpen ? <AgentAddModal onClose={() => setAddAgentOpen(false)} /> : null}
+          {addAgentOpen ? (
+            <AgentAddModal
+              assignCardId={selected?.id ?? null}
+              onClose={() => {
+                setAddAgentOpen(false);
+                if (selected) setAssignOpen(true);
+              }}
+            />
+          ) : null}
 
           {listMouAcceptances().length > 0 ? (
             <GlassPanel className="p-3">

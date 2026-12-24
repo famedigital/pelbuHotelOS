@@ -69,6 +69,7 @@ import { deskCan } from "../lib/desk-auth";
 import { isApiUuid } from "../lib/fo-remote";
 import { rateCardById, useCommercialStore } from "../lib/commercial-store";
 import { useSettingsStore } from "../lib/settings-store";
+import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 
 const GROUP_MEALS: MealPlan[] = ["EP", "CP", "MAP", "AP"];
 
@@ -388,6 +389,9 @@ function StayHoverDossier({
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <Badge tone="teal">{stay.mealPlan}</Badge>
+        {occupancyCodeFromAdults(stay.adults) ? (
+          <Badge tone="default">{occupancyCodeFromAdults(stay.adults)}</Badge>
+        ) : null}
         {stay.groupName ? (
           <Badge tone="default">{stay.groupName.split(" ")[0]}</Badge>
         ) : null}
@@ -570,10 +574,9 @@ export function StayViewPage() {
   const blockRoom = useFrontOfficeStore((s) => s.blockRoom);
   const releaseRoomBlock = useFrontOfficeStore((s) => s.releaseRoomBlock);
   const roomBlocks = useFrontOfficeStore((s) => s.roomBlocks);
-  const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const setStayNotes = useFrontOfficeStore((s) => s.setStayNotes);
   const applyGroupMealPlan = useFrontOfficeStore((s) => s.applyGroupMealPlan);
-  const checkInGroup = useFrontOfficeStore((s) => s.checkInGroup);
   const setRoomHkStatus = useFrontOfficeStore((s) => s.setRoomHkStatus);
   const moveModal = useFrontOfficeStore((s) => s.moveModal);
   const setMoveModal = useFrontOfficeStore((s) => s.setMoveModal);
@@ -1678,10 +1681,14 @@ export function StayViewPage() {
                     toast.error("No StayView write permission");
                     return;
                   }
-                  void checkInGroup(selectedTourGroup.id).then((res) => {
-                    if (!res.ok) toast.error(res.error);
-                    else toast.success(`Checked in ${res.checkedIn}`);
-                  });
+                  const lead = selectedTourGroup.members.find((m) =>
+                    ["confirmed", "held"].includes(m.status),
+                  );
+                  if (!lead) {
+                    toast.error("No confirmed rooms ready to check in");
+                    return;
+                  }
+                  openCheckInCapture(lead.id);
                 }}
               >
                 Check in all
@@ -2113,12 +2120,9 @@ export function StayViewPage() {
                 return;
               }
               const stayId = hoverStay.stay.id;
-              const roomNumber = hoverStay.stay.roomNumber;
               setHoverStay(null);
               void (async () => {
-                const res = await checkIn(stayId);
-                if (!res.ok) toast.error(res.error);
-                else toast.success(`Checked in · Rm ${roomNumber}`);
+                openCheckInCapture(stayId);
               })();
             }}
             onStayHub={() => {

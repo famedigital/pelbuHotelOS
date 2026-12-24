@@ -5,6 +5,7 @@
  */
 import { test, expect } from "@playwright/test";
 import { E2E_DEMO_PROPERTY, pickSellableRoomType, readDeskBearer, unlockKarma } from "./helpers/unlock-staff";
+import { openStayFromFastBookConfirm } from "./helpers/fastbook-confirm";
 
 const API = process.env.VITE_API_URL || "http://127.0.0.1:4200";
 const PROPERTY_ID = E2E_DEMO_PROPERTY.id;
@@ -42,6 +43,7 @@ test("StayHub Trip & Diet persists to the booking and F&B consumed loads", async
   await expect(
     page.locator("[data-sonner-toast]").filter({ hasText: /Booking confirmed|Hold reserved/i }).first(),
   ).toBeVisible({ timeout: 60_000 });
+  await openStayFromFastBookConfirm(page);
 
   const tripTab = page.getByTestId("stayhub-tab-trip");
   await expect(tripTab).toBeVisible({ timeout: 15_000 });

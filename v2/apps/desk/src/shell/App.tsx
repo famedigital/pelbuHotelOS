@@ -141,6 +141,8 @@ import { readHotelToken, readPortalMeta, readPortalToken } from "../lib/auth-ses
 import { DeskPage } from "../modules/DeskPage";
 import { StayViewPage } from "../modules/StayViewPage";
 import { FastBookModal } from "../modules/FastBookModal";
+import { FastBookConfirmSheet } from "../modules/FastBookConfirmSheet";
+import { CheckInGuestGrid } from "../modules/CheckInGuestGrid";
 import { StayHubDrawer } from "../modules/StayHubDrawer";
 import { DepartmentPrintModal } from "../modules/DepartmentPrintModal";
 import { ActionDispatcherModal } from "../modules/ActionDispatcherModal";
@@ -256,6 +258,11 @@ const DiningTablesPage = lazy(() =>
 const DiningStandeePage = lazy(() =>
   import("../modules/DiningStandeePage").then((m) => ({
     default: m.DiningStandeePage,
+  })),
+);
+const GuestPreregPage = lazy(() =>
+  import("../modules/GuestPreregPage").then((m) => ({
+    default: m.GuestPreregPage,
   })),
 );
 const GuestTableOrderPage = lazy(() =>
@@ -904,7 +911,9 @@ export function App() {
         t === LIVE_RESYNC_EVENT_TYPE ||
         t.includes("rate") ||
         t.includes("agent") ||
-        t.includes("partner")
+        t.includes("partner") ||
+        t.includes("folio") ||
+        t.includes("payment")
       ) {
         scheduleCommercialHydrate();
       }
@@ -1284,6 +1293,7 @@ export function App() {
     location.pathname.startsWith("/r/") ||
     location.pathname.startsWith("/trip-share/") ||
     location.pathname.startsWith("/t/") ||
+    location.pathname.startsWith("/prereg/") ||
     location.pathname === "/portals";
   const isFieldPortalRoute =
     location.pathname === "/partner" ||
@@ -1949,6 +1959,8 @@ export function App() {
           <MobileNav moreOpen={moreOpen} onMoreOpenChange={setMoreOpen} />
         )}
         <FastBookModal />
+        <FastBookConfirmSheet />
+        <CheckInGuestGrid />
         <StayHubDrawer />
         <DepartmentPrintModal open={printOpen} onClose={() => setPrintOpen(false)} />
         <HotelOnboardingWizard />
@@ -2035,6 +2047,7 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/r/:code" element={<RateShortLinkRedirect />} />
       <Route path="/trip-share/:token" element={<TripSharePage />} />
       <Route path="/t/:token" element={<GuestTableOrderPage />} />
+      <Route path="/prereg/:token" element={<GuestPreregPage />} />
       <Route path="/superadmin" element={<SuperAdminPage />} />
       <Route element={<RequireStaffSession />}>
       <Route path="/desk" element={<DeskPage />} />

@@ -65,6 +65,12 @@ export type AttendanceDay = {
   punchCount: number;
 };
 
+export {
+  buildDayAttendanceRoster,
+  type DayAttendanceRow,
+  type DayAttendanceStatus,
+} from "./hr-day-attendance";
+
 const SHIFT_TIMES: Record<
   RotaSlot["shiftCode"],
   { startTime: string; endTime: string }

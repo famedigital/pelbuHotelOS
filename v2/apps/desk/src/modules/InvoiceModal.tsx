@@ -35,6 +35,7 @@ import {
 import { readDeskProperty, readDeskStaff } from "../lib/desk-session";
 import { stayMealPrintRates, useCommercialStore } from "../lib/commercial-store";
 import { stayPax } from "../lib/stay-pax";
+import { withOccupancyLabel } from "../lib/stay-occupancy";
 import { isPunatshangchuCottagesPaper } from "../lib/punatshangchu-invoice";
 import { billGuestDetails, buildStayBillSections, stripStayRoomIndexSuffix } from "../lib/bill-sections";
 import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
@@ -70,6 +71,7 @@ export function InvoiceModal({
   stream = "master",
   onClose,
   autoPrint = false,
+  initialKind,
 }: {
   open: boolean;
   stay: Stay | null;
@@ -77,6 +79,8 @@ export function InvoiceModal({
   onClose: () => void;
   /** Fire window.print once after open (partner portal Print action). */
   autoPrint?: boolean;
+  /** FastBook confirmation opens Proforma, not the default folio. */
+  initialKind?: PaperKind;
 }) {
   const hotelName = useSettingsStore((s) => s.hotelName);
   const agents = useCommercialStore((s) => s.agents);
@@ -139,9 +143,10 @@ export function InvoiceModal({
   useEffect(() => {
     if (!open || !activeStay) return;
     if (taxIssued) setKind("tax");
+    else if (initialKind) setKind(initialKind);
     else if (billingMode !== "standard") setKind("folio");
     else setKind("folio");
-  }, [open, activeStay?.id, billingMode, taxIssued]);
+  }, [open, activeStay?.id, billingMode, taxIssued, initialKind]);
 
   useEffect(() => {
     if (!open) return;
@@ -220,7 +225,7 @@ export function InvoiceModal({
   const guestPrintName = stripStayRoomIndexSuffix(paper.guestName) || paper.guestName;
   const billTo =
     agentBill && paper.agencyName ? paper.agencyName : guestPrintName;
-  const roomLabel = paper.roomNumber ?? "—";
+  const roomLabel = withOccupancyLabel(paper.roomNumber ?? "—", paper.adults);
   const emailValue = email || paper.guestEmail || "";
   const whatsappValue = whatsapp || paper.guestPhone || "";
   const deskProperty = readDeskProperty();
@@ -260,6 +265,7 @@ export function InvoiceModal({
       nights,
       roomNumber: paper.roomNumber,
       roomCategory,
+      adults: paper.adults,
       pax: stayPax(paper),
       mealRates: stayMealPrintRates(paper),
     },

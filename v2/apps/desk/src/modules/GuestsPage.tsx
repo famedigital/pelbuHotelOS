@@ -1,4 +1,3 @@
-import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -24,10 +23,15 @@ import { readDeskProperty } from "../lib/desk-session";
 import {
   folioTotals,
   formatNu,
+  isDeferredPartyId,
   useFrontOfficeStore,
   type Stay,
 } from "../lib/front-office-store";
 import { escapePrintHtml, printHtmlDocument } from "../lib/print-html";
+import { occupancyCodeFromAdults, withOccupancyLabel } from "../lib/stay-occupancy";
+import { GuestRosterImportBar } from "../components/GuestRosterImportBar";
+import { guestPreregUrl, issueGuestPrereg } from "../lib/guest-prereg-remote";
+import { isApiUuid } from "../lib/fo-remote";
 
 type GuestDossier = {
   key: string;
@@ -67,10 +71,10 @@ function notesKey(propertySlug: string, dossierKey: string): string {
 
 export function GuestsPage() {
   const navigate = useNavigate();
-  const reduce = useReducedMotion();
   const stays = useFrontOfficeStore((s) => s.stays);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
+  const updateStayGuestRoster = useFrontOfficeStore((s) => s.updateStayGuestRoster);
   const propertySlug =
     readDeskProperty()?.slug?.trim() ||
     localStorage.getItem("hos.v2.propertySlug")?.trim() ||
@@ -79,6 +83,9 @@ export function GuestsPage() {
   const [q, setQ] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [kpi, setKpi] = useState<"all" | "inhouse" | "vip" | "unpaid" | "missing">(
+    "all",
+  );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [prefNote, setPrefNote] = useState("");
   const [prefTick, setPrefTick] = useState(0);
@@ -116,7 +123,7 @@ export function GuestsPage() {
     return [...map.values()].sort((a, b) => b.ltv - a.ltv);
   }, [stays]);
 
-  const filtered = useMemo(() => {
+  const searched = useMemo(() => {
     return dossiers.filter((d) => {
       const dateScoped = d.stays.filter((s) =>
         stayOverlapsRange(s, fromDate, toDate),
@@ -132,6 +139,33 @@ export function GuestsPage() {
       return guestCrmMatchesQuery(hay, q);
     });
   }, [dossiers, q, fromDate, toDate]);
+
+  const missingId = (d: GuestDossier) => {
+    const id = (d.passportOrCid ?? "").trim();
+    return !id || id.length < 4 || isDeferredPartyId(id);
+  };
+  const unpaidGuest = (d: GuestDossier) =>
+    d.stays.some((s) => folioTotals(s).balance > 0.5);
+  const inHouseGuest = (d: GuestDossier) =>
+    d.stays.some((s) => s.status === "checked_in");
+
+  const kpiCounts = useMemo(
+    () => ({
+      inhouse: searched.filter(inHouseGuest).length,
+      vip: searched.filter((d) => d.flag === "vip").length,
+      unpaid: searched.filter(unpaidGuest).length,
+      missing: searched.filter(missingId).length,
+    }),
+    [searched],
+  );
+
+  const filtered = useMemo(() => {
+    if (kpi === "inhouse") return searched.filter(inHouseGuest);
+    if (kpi === "vip") return searched.filter((d) => d.flag === "vip");
+    if (kpi === "unpaid") return searched.filter(unpaidGuest);
+    if (kpi === "missing") return searched.filter(missingId);
+    return searched;
+  }, [searched, kpi]);
 
   const selected = filtered.find((d) => d.key === selectedKey) ?? filtered[0] ?? null;
 
@@ -196,7 +230,7 @@ export function GuestsPage() {
           <td>${escapePrintHtml(s.confirmationNo)}</td>
           <td>${escapePrintHtml(s.guestName)}</td>
           <td>${escapePrintHtml(s.checkIn)} → ${escapePrintHtml(s.checkOut)}</td>
-          <td>${escapePrintHtml(s.roomNumber ?? "—")}</td>
+          <td>${escapePrintHtml(withOccupancyLabel(s.roomNumber ?? "—", s.adults))}</td>
           <td>${escapePrintHtml(s.status)}</td>
           <td style="text-align:right">${t.charged.toFixed(2)}</td>
           <td style="text-align:right">${t.paid.toFixed(2)}</td>
@@ -283,50 +317,150 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
         }
       />
       <SheetGrid>
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden p-2 lg:grid-cols-[300px_1fr]">
-          <GlassPanel className="flex min-h-0 flex-col overflow-hidden p-2">
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-auto">
-              {filtered.length === 0 ? (
-                <EmptyState title="No guests" description="Widen dates or clear search." />
-              ) : (
-                filtered.map((d) => (
-                  <motion.button
-                    key={d.key}
-                    type="button"
-                    whileTap={reduce ? undefined : { scale: 0.98 }}
-                    onClick={() => setSelectedKey(d.key)}
-                    className={`w-full rounded-xl border p-3 text-left ${
-                      selected?.key === d.key
-                        ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_8%,transparent)]"
-                        : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <strong className="text-xs text-[var(--hos-ink)]">{d.name}</strong>
-                      <Badge
-                        tone={
-                          d.flag === "vip"
-                            ? "vip"
-                            : d.flag === "spender"
-                              ? "teal"
-                              : d.flag === "frequent"
-                                ? "default"
-                                : "muted"
-                        }
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(
+              [
+                ["inhouse", "In-house", kpiCounts.inhouse],
+                ["vip", "VIP", kpiCounts.vip],
+                ["unpaid", "Unpaid", kpiCounts.unpaid],
+                ["missing", "Missing ID", kpiCounts.missing],
+              ] as const
+            ).map(([id, label, count]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={kpi === id}
+                onClick={() => setKpi((cur) => (cur === id ? "all" : id))}
+                className={`rounded-xl border px-3 py-2 text-left ${
+                  kpi === id
+                    ? "border-[var(--hos-primary)] bg-[color-mix(in_srgb,var(--hos-primary)_10%,var(--hos-cell))]"
+                    : "border-[var(--hos-line)] bg-[var(--hos-cell)]"
+                }`}
+              >
+                <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
+                  {label}
+                </div>
+                <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--hos-ink)]">
+                  {count}
+                </div>
+              </button>
+            ))}
+          </div>
+          <GuestRosterImportBar
+            stays={stays
+              .filter((s) => stayOverlapsRange(s, fromDate, toDate))
+              .map((s) => ({
+                stayId: s.id,
+                confirmationNo: s.confirmationNo,
+                roomNumber: s.roomNumber,
+                guestName: s.guestName,
+              }))}
+            applyLabel="Save matched IDs"
+            onApply={async (matches) => {
+              let ok = 0;
+              for (const match of matches) {
+                const res = await updateStayGuestRoster(match.stayId, {
+                  guestName: match.row.guestName || undefined,
+                  passportOrCid: match.row.passportOrCid || undefined,
+                  nationality: match.row.nationality || undefined,
+                  companions: match.row.companionName.trim()
+                    ? [
+                        {
+                          name: match.row.companionName.trim(),
+                          passportOrCid: match.row.companionPassportOrCid.trim() || undefined,
+                          nationality: match.row.companionNationality.trim() || undefined,
+                        },
+                      ]
+                    : undefined,
+                });
+                if (!res.ok) {
+                  toast.error(res.error, { description: `Saved ${ok}/${matches.length}` });
+                  return;
+                }
+                ok += 1;
+              }
+              toast.success(`Guest IDs saved · ${ok}`);
+            }}
+          />
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.9fr)]">
+          <GlassPanel className="flex min-h-0 flex-col overflow-hidden p-0">
+            {filtered.length === 0 ? (
+              <div className="p-3">
+                <EmptyState title="No guests" description="Widen dates, clear search, or reset the KPI filter." />
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_3%,var(--hos-cell))] text-[10px] uppercase tracking-wide text-[var(--hos-ink-3)]">
+                      <th className="px-3 py-2">Guest</th>
+                      <th className="px-3 py-2">Passport / CID</th>
+                      <th className="px-3 py-2">Nationality</th>
+                      <th className="px-3 py-2 text-right">Stays</th>
+                      <th className="px-3 py-2 text-right">LTV</th>
+                      <th className="px-3 py-2">Flag</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((d) => (
+                      <tr
+                        key={d.key}
+                        tabIndex={0}
+                        onClick={() => setSelectedKey(d.key)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelectedKey(d.key);
+                          }
+                        }}
+                        className={`cursor-pointer border-b border-[var(--hos-line)] ${
+                          selected?.key === d.key
+                            ? "bg-[color-mix(in_srgb,var(--hos-primary)_8%,var(--hos-cell))]"
+                            : "bg-[var(--hos-cell)] hover:bg-[color-mix(in_srgb,var(--hos-primary)_5%,var(--hos-cell))]"
+                        }`}
                       >
-                        {d.flag}
-                      </Badge>
-                    </div>
-                    <div className="mt-1 font-mono text-[10px] text-[var(--hos-ink-3)]">
-                      {d.passportOrCid || "—"} · {d.nationality || "—"}
-                    </div>
-                    <div className="mt-1 text-[11px] font-semibold tabular-nums">
-                      LTV {formatNu(d.ltv)} · {d.stays.length} stay(s)
-                    </div>
-                  </motion.button>
-                ))
-              )}
-            </div>
+                        <td className="px-3 py-2">
+                          <strong className="block text-[var(--hos-ink)]">{d.name}</strong>
+                          <span className="text-[10px] text-[var(--hos-ink-3)]">
+                            {d.phone || "no phone"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px]">
+                          {missingId(d) ? (
+                            <span className="text-[var(--hos-ruby)]">
+                              {d.passportOrCid || "Missing"}
+                            </span>
+                          ) : (
+                            d.passportOrCid
+                          )}
+                        </td>
+                        <td className="px-3 py-2">{d.nationality || "—"}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{d.stays.length}</td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums">
+                          {formatNu(d.ltv)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <Badge
+                            tone={
+                              d.flag === "vip"
+                                ? "vip"
+                                : d.flag === "spender"
+                                  ? "teal"
+                                  : d.flag === "frequent"
+                                    ? "default"
+                                    : "muted"
+                            }
+                          >
+                            {d.flag}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </GlassPanel>
 
           {selected ? (
@@ -369,6 +503,37 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
                   Stay history · {selectedStays.length}
                 </strong>
                 <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      void (async () => {
+                        const stay = selectedStays.find((s) => s.status !== "checked_out") ?? selectedStays[0];
+                        if (!stay) {
+                          toast.error("No stay to pre-register");
+                          return;
+                        }
+                        const bookingId = isApiUuid(stay.apiBookingId)
+                          ? stay.apiBookingId
+                          : isApiUuid(stay.id)
+                            ? stay.id
+                            : null;
+                        if (!bookingId) {
+                          toast.error("Save the booking first so a pre-reg link can be issued");
+                          return;
+                        }
+                        const res = await issueGuestPrereg(bookingId);
+                        if (!res.ok) {
+                          toast.error(res.error);
+                          return;
+                        }
+                        await navigator.clipboard.writeText(guestPreregUrl(res.data.token));
+                        toast.success("Pre-reg link copied");
+                      })();
+                    }}
+                  >
+                    Pre-reg link
+                  </Button>
                   <Button size="sm" variant="ghost" onClick={exportCsv}>
                     Export
                   </Button>
@@ -393,7 +558,11 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
                             {s.confirmationNo} · {s.guestName}
                           </div>
                           <div className="text-[var(--hos-ink-3)]">
-                            {s.checkIn} → {s.checkOut} · Rm {s.roomNumber ?? "—"} · {s.status}
+                            {s.checkIn} → {s.checkOut} · Rm {s.roomNumber ?? "—"}
+                            {occupancyCodeFromAdults(s.adults)
+                              ? ` · ${occupancyCodeFromAdults(s.adults)}`
+                              : ""}{" "}
+                            · {s.status}
                           </div>
                           <div className="mt-0.5 tabular-nums text-[10px] text-[var(--hos-ink-2)]">
                             Total {formatNu(t.charged)} · Paid {formatNu(t.paid)} · Bal{" "}
@@ -411,9 +580,10 @@ ${prefNote.trim() ? `<p><strong>Desk notes</strong><br/>${escapePrintHtml(prefNo
             </GlassPanel>
           ) : (
             <GlassPanel className="flex min-h-0 items-center justify-center p-4">
-              <EmptyState title="Pick a guest" description="Click a name on the left to see stays, LTV, and StayHub." />
+              <EmptyState title="Pick a guest" description="Click a row to see stays, LTV, and StayHub." />
             </GlassPanel>
           )}
+          </div>
         </div>
       </SheetGrid>
     </SheetFrame>

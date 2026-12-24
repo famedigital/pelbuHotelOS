@@ -15,9 +15,13 @@ export type GuestCheckLine = {
   category?: string | null;
 };
 
+export type PosBillPaper = "a4" | "thermal" | "whatsapp";
+
 export type GuestCheckSlipInput = {
   /** Property / outlet name printed at the top of the slip (never hardcoded). */
   propertyName?: string | null;
+  /** A4 hotel paper or 80mm thermal. WhatsApp uses the thermal text layout as the share body. */
+  paper?: Exclude<PosBillPaper, "whatsapp"> | null;
   /** OPEN CHECK after Fire; bill no after Settle */
   title: string;
   billNo?: string | null;
@@ -49,35 +53,36 @@ function formatBtn(n: number): string {
   return `Nu ${Math.round(n).toLocaleString("en-BT")}`;
 }
 
-function slipShell(body: string): string {
+function slipShell(body: string, paper: "a4" | "thermal"): string {
+  const a4 = paper === "a4";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>POS Slip</title>
+<title>POS ${a4 ? "A4 Bill" : "Slip"}</title>
 <style>
-  @page { size: 80mm auto; margin: 0; }
+  @page { size: ${a4 ? "A4" : "80mm auto"}; margin: ${a4 ? "12mm" : "0"}; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    width: 80mm;
-    max-width: 80mm;
+    width: ${a4 ? "186mm" : "80mm"};
+    max-width: ${a4 ? "186mm" : "80mm"};
     margin: 0 auto;
-    padding: 3mm 3mm 6mm;
-    font: 12px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    padding: ${a4 ? "8mm 6mm" : "3mm 3mm 6mm"};
+    font: ${a4 ? '14px/1.45 "Segoe UI", Arial, sans-serif' : '12px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace'};
     color: #111;
     background: #fff;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  h1 { font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
-  .muted { color: #444; font-size: 11px; }
-  .rule { border-top: 1px dashed #111; margin: 6px 0; }
+  h1 { font-size: ${a4 ? "22px" : "14px"}; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
+  .muted { color: #444; font-size: ${a4 ? "13px" : "11px"}; }
+  .rule { border-top: 1px ${a4 ? "solid" : "dashed"} #111; margin: ${a4 ? "12px 0" : "6px 0"}; }
   table { width: 100%; border-collapse: collapse; }
-  td { padding: 2px 0; vertical-align: top; }
+  td { padding: ${a4 ? "5px 0" : "2px 0"}; vertical-align: top; }
   td.amt, th.amt { text-align: right; white-space: nowrap; }
   td.qty { width: 2.2em; text-align: center; }
   .total td { font-weight: 800; padding-top: 4px; }
-  .foot { margin-top: 8px; font-size: 10px; color: #333; }
+  .foot { margin-top: 8px; font-size: ${a4 ? "12px" : "10px"}; color: #333; }
 </style>
 </head>
 <body>${body}</body>
@@ -181,7 +186,30 @@ export function buildGuestCheckHtml(raw: GuestCheckSlipInput): string {
   </table>
   <p class="foot">Guest check · Thank you</p>`;
 
-  return slipShell(body);
+  return slipShell(body, input.paper === "a4" ? "a4" : "thermal");
+}
+
+export function buildGuestCheckText(raw: GuestCheckSlipInput): string {
+  const input = withHotelLetterhead(raw);
+  const lines = input.lines.map((l) => `${l.qty} × ${l.name}  ${formatBtn(l.netUnit * l.qty)}`);
+  return [
+    input.propertyName?.trim() || "Hotel Restaurant",
+    input.statusLabel,
+    input.paperNo || input.billNo || "",
+    [input.tableLabel, input.roomNumber ? `Rm ${input.roomNumber}` : "", input.guestName ?? ""]
+      .filter(Boolean)
+      .join(" · "),
+    ...lines,
+    `Net ${formatBtn(input.net)}`,
+    `10% SC ${formatBtn(input.sc)}`,
+    input.bst > 0 ? `GST ${formatBtn(input.bst)}` : "",
+    `Total ${formatBtn(input.total)}`,
+    input.tender ? `Tender ${input.tender}` : "",
+    input.changeGiven != null && input.changeGiven > 0 ? `Change ${formatBtn(input.changeGiven)}` : "",
+    "Guest check · Thank you",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function printGuestCheck(input: GuestCheckSlipInput): void {

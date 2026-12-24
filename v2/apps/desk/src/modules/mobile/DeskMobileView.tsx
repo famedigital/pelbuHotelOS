@@ -52,7 +52,7 @@ export function DeskMobileView() {
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const openStay = useFrontOfficeStore((s) => s.openStay);
   const openFastBook = useFrontOfficeStore((s) => s.openFastBook);
-  const checkIn = useFrontOfficeStore((s) => s.checkIn);
+  const openCheckInCapture = useFrontOfficeStore((s) => s.openCheckInCapture);
   const confirmHold = useFrontOfficeStore((s) => s.confirmHold);
   const checkOut = useFrontOfficeStore((s) => s.checkOut);
   const smartAutoAssign = useFrontOfficeStore((s) => s.smartAutoAssign);
@@ -506,10 +506,7 @@ export function DeskMobileView() {
                             className="hos-btn-ink !min-h-8 !rounded-lg !px-2.5 text-[11px]"
                             onClick={() => {
                               void (async () => {
-                                const res = await checkIn(s.id);
-                                if (!res.ok) toast.error(res.error);
-                                else
-                                  toast.success(`Checked in · Rm ${s.roomNumber}`);
+                                openCheckInCapture(s.id);
                               })();
                             }}
                           >
@@ -612,12 +609,7 @@ export function DeskMobileView() {
                       className="hos-btn-ink col-span-2 !min-h-9 !rounded-xl text-[12px]"
                       onClick={() => {
                         void (async () => {
-                          const res = await checkIn(s.id);
-                          if (!res.ok) toast.error(res.error);
-                          else
-                            toast.success(`Checked in · Rm ${s.roomNumber}`, {
-                              description: "Keycard encode queued",
-                            });
+                          openCheckInCapture(s.id);
                         })();
                       }}
                     >
@@ -859,15 +851,7 @@ export function DeskMobileView() {
                               className="hos-btn-ink !min-h-9 !rounded-xl"
                               onClick={() => {
                                 start(() => {
-                                  void checkIn(s.id).then((res) => {
-                                    if (!res.ok) {
-                                      toast.error(res.error);
-                                      return;
-                                    }
-                                    toast.success(
-                                      `Checked in · Rm ${s.roomNumber}`,
-                                    );
-                                  });
+                                  openCheckInCapture(s.id);
                                 });
                               }}
                             >

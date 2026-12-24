@@ -21,6 +21,7 @@ import {
   ymd,
 } from "../lib/front-office-store";
 import {
+  defaultRateCardIdForProfile,
   quoteFromCard,
   rateCardById,
   resolveRateCardId,
@@ -38,6 +39,7 @@ import {
   sellableTypeOptionsFromRooms,
 } from "../lib/rate-sheet-inventory";
 import { fastBookProfileFor, type FastBookProfileId } from "../lib/agent-picker";
+import { occupancyCodeFromAdults } from "../lib/stay-occupancy";
 import { holdDeskRoom, releaseDeskHold } from "../lib/room-hold";
 import {
   predictNearbyPartySet,
@@ -191,7 +193,7 @@ export function FastBookModal() {
   const closeFastBook = useFrontOfficeStore((s) => s.closeFastBook);
   const createBooking = useFrontOfficeStore((s) => s.createBooking);
   const updateStayRate = useFrontOfficeStore((s) => s.updateStayRate);
-  const openStay = useFrontOfficeStore((s) => s.openStay);
+  const openFastBookConfirm = useFrontOfficeStore((s) => s.openFastBookConfirm);
   const businessDate = useFrontOfficeStore((s) => s.businessDate);
   const rooms = useFrontOfficeStore((s) => s.rooms);
   const stays = useFrontOfficeStore((s) => s.stays);
@@ -329,7 +331,9 @@ export function FastBookModal() {
     setAgentQuery("");
     setAgentPanelOpen(false);
     agentPanelOpenRef.current = false;
-    setRateCardId(useCommercialStore.getState().rateCards.find((c) => c.code === "PUBLIC")?.id ?? "");
+    setRateCardId(
+      defaultRateCardIdForProfile(useCommercialStore.getState().rateCards, nextProfile),
+    );
     setUniformRate(nextProfile === "agent");
     if (nextProfile !== "agent") setUniformNightlyNet(0);
   }, [open, prefill, businessDate]);
@@ -384,8 +388,8 @@ export function FastBookModal() {
   const pickupCardId = resolveRateCardId({
     agents,
     rateCards,
-    agentId: profile === "agent" ? selectedAgentId || rateCardId : null,
-    explicitCardId: profile === "agent" ? rateCardId || null : null,
+    agentId: profile === "agent" ? selectedAgentId || null : null,
+    explicitCardId: rateCardId || null,
     profile,
   });
 
@@ -703,7 +707,7 @@ export function FastBookModal() {
               toast.error(rateRes.error, {
                 description: "Booking created but card rate was not applied",
               });
-              /* Still open StayHub — do not abort Open Stay on rate patch failure. */
+              /* Still open confirmation — do not abort the booking on rate patch failure. */
             }
           }
         }
@@ -715,20 +719,25 @@ export function FastBookModal() {
               party.length > 1
                 ? `${guestName} · ${party.length} rooms (${mixSummary})${
                     useUniform ? ` · uniform ${formatNu(uniformNightlyNet)}/n` : ""
-                  } · ${nights}N · ${mealPlan} · ${formatNu(quote.totalDue)}`
+                  } · ${occupancyCodeFromAdults(adults) ?? ""} · ${nights}N · ${mealPlan} · ${formatNu(quote.totalDue)}`
                 : `${guestName} · 1 rm · ${typeCode}${
                     useUniform ? ` · uniform ${formatNu(uniformNightlyNet)}/n` : ""
-                  } · ${nights}N · ${mealPlan} · ${formatNu(quote.totalDue)} · Stay open`,
+                  } · ${occupancyCodeFromAdults(adults) ?? ""} · ${nights}N · ${mealPlan} · ${formatNu(quote.totalDue)} · Stay open`,
           },
         );
 
-        /* createBooking already closed Fast Book. Delay StayHub open past Radix/Vaul
-         * exit (~200ms). openStay also stamps stayHubDismissGuardUntil so focus-restore
-         * cannot clear the sheet. Do NOT clear this timer via a React effect — that
-         * cancelled openStay when pending state flipped null. */
+        /* createBooking already closed Fast Book. Delay confirmation past Radix/Vaul
+         * exit (~200ms). Do NOT auto-open StayHub — agent gets proforma, same-day
+         * walk-in can check in, future stays stay reserved. */
         const stayId = stay.id;
         window.setTimeout(() => {
-          openStay(stayId);
+          const card = useCommercialStore
+            .getState()
+            .rateCards.find((c) => c.id === pickupCardId);
+          openFastBookConfirm(
+            stayId,
+            card ? `${card.code} · ${card.name}` : null,
+          );
         }, 320);
       } catch (err) {
         console.error("[fast-book] submit failed", err);
@@ -819,6 +828,9 @@ export function FastBookModal() {
                     onClick={() => {
                       setProfile(p.id);
                       setUniformRate(p.id === "agent");
+                      if (p.id !== "agent") {
+                        setRateCardId(defaultRateCardIdForProfile(rateCards, p.id));
+                      }
                     }}
                     className="hos-mobile-segment !min-h-10 !rounded-full !px-3.5 !text-[13px] md:!min-h-9 md:!text-[12px]"
                   >
@@ -950,13 +962,21 @@ export function FastBookModal() {
                   max={8}
                   onChange={setRoomsCountSafe}
                 />
-                <Stepper
-                  label="Adults"
-                  value={adults}
-                  min={1}
-                  max={16}
-                  onChange={setAdults}
-                />
+                <div className="grid gap-1">
+                  <Stepper
+                    label="Adults"
+                    value={adults}
+                    min={1}
+                    max={16}
+                    onChange={setAdults}
+                  />
+                  <p
+                    className="m-0 text-center font-mono text-[11px] font-bold tracking-wide text-[var(--hos-ink)]"
+                    data-testid="fast-book-occupancy"
+                  >
+                    {occupancyCodeFromAdults(adults)}
+                  </p>
+                </div>
                 <Stepper
                   label="Children"
                   value={children}
@@ -1297,7 +1317,27 @@ export function FastBookModal() {
                 </div>
               ) : null}
 
-              <p className="m-0 flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
+              {profile !== "agent" ? (
+              <label className="grid gap-1.5">
+                <span className="text-[11px] font-semibold text-[var(--hos-ink-2)]">
+                  Rate card
+                </span>
+                <select
+                  value={pickupCardId}
+                  onChange={(e) => setRateCardId(e.target.value)}
+                  className={fieldClass}
+                  data-testid="fast-book-rate-card"
+                >
+                  {activeCards.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} · {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            <p className="m-0 flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[var(--hos-ink-3)]">
                 <Sparkles className="size-3 text-[var(--hos-brass)]" strokeWidth={2} />
                 Card {rateCode} · {formatNu(cardNightly)}/n net
               </p>
@@ -1328,22 +1368,25 @@ export function FastBookModal() {
                     className={fieldClass}
                   />
                 </label>
-                <label className="grid gap-1.5">
-                  <span className="text-[11px] font-semibold text-[var(--hos-ink-2)]">
-                    Rate card
-                  </span>
-                  <select
-                    value={pickupCardId}
-                    onChange={(e) => setRateCardId(e.target.value)}
-                    className={fieldClass}
-                  >
-                    {activeCards.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} · {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {profile === "agent" ? (
+                  <label className="grid gap-1.5">
+                    <span className="text-[11px] font-semibold text-[var(--hos-ink-2)]">
+                      Rate card
+                    </span>
+                    <select
+                      value={pickupCardId}
+                      onChange={(e) => setRateCardId(e.target.value)}
+                      className={fieldClass}
+                      data-testid="fast-book-rate-card"
+                    >
+                      {activeCards.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.code} · {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="grid gap-1.5">
                     <span className="text-[11px] font-semibold text-[var(--hos-ink-2)]">
@@ -1477,10 +1520,10 @@ export function FastBookModal() {
                 : isPhone && !guestName.trim()
                   ? "Enter guest name"
                   : asHold
-                  ? "Create hold → Stay"
+                  ? "Create hold"
                   : isPhone
                     ? "Confirm Booking"
-                    : "Create → Open Stay"}
+                    : "Create booking"}
             </Button>
           </div>
         </div>

@@ -37,6 +37,8 @@ import "./modules/wave-hr-ops.js";
 import "./modules/wave-reports.js";
 import "./modules/hermes/wave-hermes.js";
 import "./modules/guest-docs.js";
+import "./modules/guest-prereg.js";
+import { guestPreregOpen, guestPreregSubmit } from "./modules/guest-prereg.js";
 import {
   handleTelegramUpdate,
   type TelegramUpdate,
@@ -303,6 +305,7 @@ function isPublicV1Path(path: string, method = "GET"): boolean {
   if (path.startsWith("/v1/rate-share/")) return true;
   if (method === "GET" && /^\/v1\/brand\/logo\/[0-9a-f-]{36}$/i.test(path)) return true;
   if (path.startsWith("/v1/guest/table/")) return true;
+  if (path.startsWith("/v1/guest/prereg/")) return true;
   if (path.startsWith("/v1/agency/share/")) return true;
   if (path.startsWith("/v1/room-photos/file/")) return true;
   return false;
@@ -530,6 +533,42 @@ app.post<{ Params: { token: string }; Body: { kind?: string } }>(
     return result;
   },
 );
+
+/** Guest pre-registration — token is the capability; no session. */
+app.get<{ Params: { token: string } }>("/v1/guest/prereg/:token", async (req, reply) => {
+  try {
+    const result = await guestPreregOpen(req.params.token);
+    if (!result.ok) {
+      const code = result.code === "EXPIRED" ? 410 : 404;
+      return reply.code(code).send(result);
+    }
+    return result;
+  } catch (err) {
+    req.log.error({ err }, "guest prereg open failed");
+    return reply.code(400).send({
+      ok: false,
+      error: err instanceof Error ? err.message : "guest prereg error",
+    });
+  }
+});
+
+app.post<{ Params: { token: string } }>("/v1/guest/prereg/:token", async (req, reply) => {
+  try {
+    const result = await guestPreregSubmit(req.params.token, req.body ?? {});
+    if (!result.ok) {
+      const code =
+        result.code === "EXPIRED" ? 410 : result.code === "NOT_FOUND" ? 404 : 400;
+      return reply.code(code).send(result);
+    }
+    return result;
+  } catch (err) {
+    req.log.error({ err }, "guest prereg submit failed");
+    return reply.code(400).send({
+      ok: false,
+      error: err instanceof Error ? err.message : "guest prereg error",
+    });
+  }
+});
 
 /** M10 — public trip share open (token is the capability; no session). */
 app.get<{ Params: { token: string } }>("/v1/agency/share/:token", async (req, reply) => {

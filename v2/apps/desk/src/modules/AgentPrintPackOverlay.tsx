@@ -13,6 +13,7 @@ import {
   type Stay,
 } from "../lib/front-office-store";
 import { missingPrintProfileFields, useSettingsStore } from "../lib/settings-store";
+import { refreshAgentMoneyAfterReceipt } from "../lib/agent-money-refresh";
 import { useCommercialStore } from "../lib/commercial-store";
 import {
   AGENT_PRINT_PACK_SECTION_META,
@@ -55,7 +56,6 @@ export function AgentPrintPackOverlay({
   const cells = useCommercialStore((s) => s.cells);
   const rateCards = useCommercialStore((s) => s.rateCards);
   const season = useCommercialStore((s) => s.season);
-  const hydrateAgentLedger = useCommercialStore((s) => s.hydrateAgentLedger);
   const liveAgents = useCommercialStore((s) => s.agents);
   const liveAgent = agent ? (liveAgents.find((a) => a.id === agent.id) ?? agent) : null;
 
@@ -72,10 +72,8 @@ export function AgentPrintPackOverlay({
     if (!open || !agent) return;
     datesTouchedRef.current = false;
     setSections(sectionsForPreset("clientPack"));
-    void hydrateAgentLedger().then((res) => {
-      if (!res.ok) console.error("[agent-statement] ledger refresh failed", res.error);
-    });
-  }, [open, agent?.id, hydrateAgentLedger]);
+    void refreshAgentMoneyAfterReceipt();
+  }, [open, agent?.id]);
 
   /* Stays / docs hydrate after open — keep widening the default until staff edit a date. */
   useEffect(() => {

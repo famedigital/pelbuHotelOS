@@ -1,31 +1,33 @@
 /**
- * Guests & Docs — mobile camera-first cards, desktop upload-first.
+ * Guests & Docs — one roster line per room; photo/OCR expands on demand.
  * OCR fills name / passport / nationality; FO reviews thumbnail + Save.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, CloudUpload, ImagePlus, Loader2, UserRound } from "lucide-react";
 import { NationalityCombobox } from "../components/NationalityCombobox";
+import { GuestRosterImportBar } from "../components/GuestRosterImportBar";
 import { toast } from "sonner";
 import { Badge, Button, useIsPhone, useIsTablet } from "@hos-v2/ui";
 import type { Stay } from "../lib/front-office-store";
 import { newIdempotencyKey } from "../lib/api";
+import { isApiUuid } from "../lib/fo-remote";
 import {
   attachGuestDocPhoto,
   listGuestDocPhotos,
   type GuestDocPhoto,
 } from "../lib/guest-docs-remote";
+import { nextScanTargetStayId } from "../lib/guest-docs-scan-queue";
+import { applyRosterImportToDrafts } from "../lib/guest-roster-import";
+import {
+  guestPreregUrl,
+  issueGuestPrereg,
+  listGuestPreregStatus,
+} from "../lib/guest-prereg-remote";
 import { hermesOcrDocument } from "../lib/hermes-remote";
 import { compressImageFile, formatBytes, type CompressedImage } from "../lib/image-compress";
+import type { GuestDocsRowDraft } from "../lib/guest-docs-drafts";
 
-export type GuestDocsRowDraft = {
-  stayId: string;
-  guestName: string;
-  passportOrCid: string;
-  nationality: string;
-  companionName: string;
-  companionPassportOrCid: string;
-  companionNationality: string;
-};
+export type { GuestDocsRowDraft };
 
 export function docsStatusForStay(s: {
   passportOrCid?: string | null;
@@ -144,12 +146,27 @@ export function GuestDocsPanel({
   const [companionOpen, setCompanionOpen] = useState<Record<string, boolean>>(
     {},
   );
+  const [openStayId, setOpenStayId] = useState<string | null>(null);
   const [savedPhotos, setSavedPhotos] = useState<Record<string, GuestDocPhoto[]>>({});
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
   const stayIdsKey = useMemo(
     () => drafts.map((d) => d.stayId).sort().join(","),
     [drafts],
   );
+  const scanInputRef = useRef<HTMLInputElement>(null);
+  const [scanQueue, setScanQueue] = useState<
+    Array<{ name: string; stayId: string | null; status: "queued" | "done" | "unmatched" | "failed" }>
+  >([]);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [preregBusy, setPreregBusy] = useState(false);
+  const [preregNote, setPreregNote] = useState<string | null>(null);
+
+  const bookingIdForStay = (stay: Stay | null): string | null => {
+    if (!stay) return null;
+    if (isApiUuid(stay.apiBookingId)) return stay.apiBookingId;
+    if (isApiUuid(stay.id)) return stay.id;
+    return null;
+  };
 
   useEffect(() => {
     const ids = stayIdsKey ? stayIdsKey.split(",") : [];
@@ -286,6 +303,51 @@ export function GuestDocsPanel({
     }
   };
 
+  const saveRow = (row: GuestDocsRowDraft) => {
+    void (async () => {
+      setBusyId(row.stayId);
+      try {
+        const res = await onSaveRow(row);
+        if (!res.ok) toast.error(res.error);
+        else toast.success(`Saved · ${row.guestName || "guest"}`);
+      } finally {
+        setBusyId(null);
+      }
+    })();
+  };
+
+  const readyCount = drafts.filter((row) => {
+    const live =
+      stays.find((s) => s.id === row.stayId) ??
+      (focusStay?.id === row.stayId ? focusStay : null);
+    return (
+      docsStatusForStay({
+        passportOrCid: row.passportOrCid || live?.passportOrCid,
+        guestName: row.guestName || live?.guestName,
+        isDeferredPartyId: (id) => isDeferredPartyId(id),
+      }) === "ok"
+    );
+  }).length;
+
+  const openRow = drafts.find((d) => d.stayId === openStayId) ?? null;
+  const openLive = openRow
+    ? (stays.find((s) => s.id === openRow.stayId) ??
+      (focusStay?.id === openRow.stayId ? focusStay : null))
+    : null;
+  const openPhotos = openRow ? (savedPhotos[openRow.stayId] ?? []) : [];
+  const openPreview = openRow
+    ? (previews[openRow.stayId] ?? openPhotos[0]?.thumbUrl)
+    : undefined;
+  const openBusy = openRow
+    ? busyId === openRow.stayId || saveAllBusy
+    : false;
+  const openUploading = openRow ? uploading[openRow.stayId] === true : false;
+  const openCompanion = openRow
+    ? companionOpen[openRow.stayId] ||
+      Boolean(openRow.companionName.trim()) ||
+      Boolean(openRow.companionPassportOrCid.trim())
+    : false;
+
   return (
     <div className="grid gap-3" data-testid="stayhub-guests-docs">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -294,10 +356,8 @@ export function GuestDocsPanel({
             Guests &amp; Docs
           </strong>
           <p className="m-0 mt-0.5 text-[11px] leading-snug text-[var(--hos-ink-3)]">
-            {useCamera
-              ? "Tap Take photo — OCR fills ID fields. Review, then Save."
-              : "Upload passport / CID image — OCR fills ID fields. Review, then Save."}
-            {isGroupHub ? " One card per room." : ""}
+            One line per room. Type passport / CID down the column. Open photo only when OCR is needed.
+            {isGroupHub ? ` ${readyCount} of ${drafts.length} IDs ready.` : ""}
           </p>
         </div>
         {isGroupHub && drafts.length > 1 ? (
@@ -313,258 +373,461 @@ export function GuestDocsPanel({
         ) : null}
       </div>
 
-      <ul className="m-0 flex list-none flex-col gap-3 p-0">
-        {drafts.map((row) => {
+      <GuestRosterImportBar
+        stays={drafts.map((row) => {
           const live =
             stays.find((s) => s.id === row.stayId) ??
             (focusStay?.id === row.stayId ? focusStay : null);
-          const status = docsStatusForStay({
-            passportOrCid: row.passportOrCid || live?.passportOrCid,
-            guestName: row.guestName || live?.guestName,
-            isDeferredPartyId: (id) => isDeferredPartyId(id),
-          });
-          const busy = busyId === row.stayId || saveAllBusy;
-          const stayPhotos = savedPhotos[row.stayId] ?? [];
-          const preview = previews[row.stayId] ?? stayPhotos[0]?.thumbUrl;
-          const isUploading = uploading[row.stayId] === true;
-          const showCompanion =
-            companionOpen[row.stayId] ||
-            Boolean(row.companionName.trim()) ||
-            Boolean(row.companionPassportOrCid.trim());
+          return {
+            stayId: row.stayId,
+            confirmationNo: live?.confirmationNo ?? "",
+            roomNumber: live?.roomNumber ?? null,
+            guestName: row.guestName,
+          };
+        })}
+        disabled={saveAllBusy || busyId !== null || scanBusy}
+        applyLabel="Fill roster from file"
+        onApply={(matches) => {
+          onDraftsChange(applyRosterImportToDrafts(drafts, matches));
+          toast.success("Roster filled — review IDs, then Save");
+        }}
+      />
 
-          return (
-            <li
-              key={row.stayId}
-              data-testid={`stayhub-guest-row-${row.stayId}`}
-              className="rounded-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-            >
-              <div className="flex items-center justify-between gap-2 rounded-t-2xl border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-primary)_6%,var(--hos-cell))] px-3 py-2">
-                <div className="flex min-w-0 items-baseline gap-2">
-                  <span className="font-mono text-[13px] font-semibold tabular-nums text-[var(--hos-ink)]">
-                    Rm {live?.roomNumber ?? "—"}
-                  </span>
-                  <span className="truncate text-[11px] text-[var(--hos-ink-3)]">
-                    {live?.typeCode ?? ""}
-                  </span>
-                </div>
-                <Badge
-                  tone={
-                    status === "ok"
-                      ? "success"
-                      : status === "deferred"
-                        ? "vip"
-                        : "danger"
+      <div className="flex flex-wrap gap-1.5">
+        <Button
+          size="sm"
+          variant="secondary"
+          data-testid="stayhub-scan-queue"
+          disabled={saveAllBusy || busyId !== null || scanBusy}
+          onClick={() => scanInputRef.current?.click()}
+        >
+          {scanBusy ? "Scanning…" : "Scan queue"}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          data-testid="stayhub-prereg-links"
+          disabled={preregBusy}
+          onClick={() => {
+            void (async () => {
+              setPreregBusy(true);
+              setPreregNote(null);
+              try {
+                const urls: string[] = [];
+                for (const row of drafts) {
+                  const live =
+                    stays.find((s) => s.id === row.stayId) ??
+                    (focusStay?.id === row.stayId ? focusStay : null);
+                  const bookingId = bookingIdForStay(live);
+                  if (!bookingId) continue;
+                  const res = await issueGuestPrereg(bookingId);
+                  if (!res.ok) {
+                    toast.error(res.error);
+                    return;
                   }
+                  urls.push(
+                    `Rm ${live?.roomNumber ?? "—"} · ${guestPreregUrl(res.data.token)}`,
+                  );
+                }
+                if (urls.length === 0) {
+                  toast.error("Save the booking first so a pre-reg link can be issued");
+                  return;
+                }
+                await navigator.clipboard.writeText(urls.join("\n"));
+                const bookingIds = drafts
+                  .map((row) => {
+                    const live =
+                      stays.find((s) => s.id === row.stayId) ??
+                      (focusStay?.id === row.stayId ? focusStay : null);
+                    return bookingIdForStay(live);
+                  })
+                  .filter((id): id is string => Boolean(id));
+                const status = await listGuestPreregStatus(bookingIds);
+                const submitted = status.ok
+                  ? status.data.rows.filter((r) => r.submitted).length
+                  : 0;
+                setPreregNote(
+                  `${urls.length} pre-reg link${urls.length === 1 ? "" : "s"} copied · ${submitted} already submitted`,
+                );
+                toast.success("Pre-reg links copied");
+              } catch (err) {
+                console.error("[StayHub] pre-reg issue failed", err);
+                toast.error(err instanceof Error ? err.message : "Could not issue pre-reg links");
+              } finally {
+                setPreregBusy(false);
+              }
+            })();
+          }}
+        >
+          {preregBusy ? "Issuing…" : "Copy pre-reg links"}
+        </Button>
+        <input
+          ref={scanInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="sr-only"
+          data-testid="stayhub-scan-queue-input"
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            e.target.value = "";
+            if (files.length === 0) return;
+            void (async () => {
+              setScanBusy(true);
+              const filled = new Set<string>();
+              const nextQueue: typeof scanQueue = [];
+              let nextDrafts = drafts;
+              try {
+                for (const file of files) {
+                  const stayId = nextScanTargetStayId(
+                    nextDrafts,
+                    filled,
+                    isDeferredPartyId,
+                  );
+                  if (!stayId) {
+                    nextQueue.push({ name: file.name, stayId: null, status: "unmatched" });
+                    continue;
+                  }
+                  const row = nextDrafts.find((d) => d.stayId === stayId);
+                  if (!row) {
+                    nextQueue.push({ name: file.name, stayId: null, status: "unmatched" });
+                    continue;
+                  }
+                  setBusyId(stayId);
+                  setPreview(stayId, file);
+                  try {
+                    const img = await compressImageFile(file);
+                    const res = await hermesOcrDocument({
+                      mime: img.mime,
+                      dataBase64: img.dataBase64,
+                      hintKind: "passport",
+                      createDraft: false,
+                    });
+                    if (!res.ok) {
+                      nextQueue.push({ name: file.name, stayId, status: "failed" });
+                      toast.error(res.error);
+                      continue;
+                    }
+                    nextDrafts = nextDrafts.map((d) =>
+                      d.stayId === stayId
+                        ? {
+                            ...d,
+                            guestName: res.data.ocr.fullName || d.guestName,
+                            passportOrCid: res.data.ocr.passportOrCid || d.passportOrCid,
+                            nationality: res.data.ocr.nationality || d.nationality,
+                          }
+                        : d,
+                    );
+                    onDraftsChange(nextDrafts);
+                    filled.add(stayId);
+                    nextQueue.push({ name: file.name, stayId, status: "done" });
+                    void uploadPhoto(stayId, "passport", img, newIdempotencyKey());
+                  } catch (err) {
+                    console.error("[GuestDocs] scan queue", err);
+                    nextQueue.push({ name: file.name, stayId, status: "failed" });
+                    toast.error(err instanceof Error ? err.message : "OCR failed");
+                  }
+                }
+                setScanQueue(nextQueue);
+                toast.success("Scan queue finished — review IDs, then Save");
+              } finally {
+                setBusyId(null);
+                setScanBusy(false);
+              }
+            })();
+          }}
+        />
+      </div>
+      {preregNote ? (
+        <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">{preregNote}</p>
+      ) : null}
+      {scanQueue.length > 0 ? (
+        <ul className="m-0 list-none space-y-1 p-0 text-[11px]" data-testid="stayhub-scan-queue-list">
+          {scanQueue.map((item, i) => (
+            <li key={`${item.name}-${i}`} className="text-[var(--hos-ink-2)]">
+              {item.name} · {item.status}
+              {item.stayId
+                ? ` · Rm ${
+                    (stays.find((s) => s.id === item.stayId) ?? focusStay)?.roomNumber ?? "—"
+                  }`
+                : ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+        <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-[var(--hos-line)] bg-[color-mix(in_srgb,var(--hos-ink)_3%,var(--hos-cell))] text-[10px] uppercase tracking-wide text-[var(--hos-ink-3)]">
+              <th className="px-2 py-2">Room</th>
+              <th className="px-2 py-2">Guest name</th>
+              <th className="px-2 py-2">Passport / CID</th>
+              <th className="px-2 py-2">Nationality</th>
+              <th className="px-2 py-2">Status</th>
+              <th className="px-2 py-2">Photo</th>
+              <th className="px-2 py-2"> </th>
+            </tr>
+          </thead>
+          <tbody>
+            {drafts.map((row) => {
+              const live =
+                stays.find((s) => s.id === row.stayId) ??
+                (focusStay?.id === row.stayId ? focusStay : null);
+              const status = docsStatusForStay({
+                passportOrCid: row.passportOrCid || live?.passportOrCid,
+                guestName: row.guestName || live?.guestName,
+                isDeferredPartyId: (id) => isDeferredPartyId(id),
+              });
+              const busy = busyId === row.stayId || saveAllBusy;
+              const photos = savedPhotos[row.stayId] ?? [];
+              return (
+                <tr
+                  key={row.stayId}
+                  data-testid={`stayhub-guest-row-${row.stayId}`}
+                  className={`border-b border-[var(--hos-line)] ${
+                    openStayId === row.stayId
+                      ? "bg-[color-mix(in_srgb,var(--hos-primary)_7%,var(--hos-cell))]"
+                      : "bg-[var(--hos-cell)]"
+                  }`}
                 >
-                  {docsStatusLabel(status)}
-                </Badge>
-              </div>
-
-              <div className="grid gap-3 p-3 sm:grid-cols-[7.5rem_1fr]">
-                <div className="relative mx-auto aspect-[3/4] w-full max-w-[7.5rem] overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] sm:mx-0">
-                  {preview ? (
-                    <img
-                      src={preview}
-                      alt="ID document preview"
-                      className="size-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-[10px] text-[var(--hos-ink-3)]">
-                      <UserRound
-                        className="size-7 opacity-40"
-                        strokeWidth={1.5}
-                      />
-                      No photo yet
-                    </div>
-                  )}
-                  {busy ? (
-                    <div className="absolute inset-0 flex items-center justify-center bg-[rgba(15,23,42,0.45)]">
-                      <Loader2
-                        className="size-6 animate-spin text-white"
-                        strokeWidth={2}
-                      />
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="grid gap-2">
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <DocCaptureButton
-                      stayId={row.stayId}
-                      kind="passport"
-                      useCamera={useCamera}
-                      disabled={busy}
-                      onFile={(file) => void runOcr(row, file, "passport")}
-                    />
-                    <DocCaptureButton
-                      stayId={row.stayId}
-                      kind="sdf"
-                      useCamera={useCamera}
-                      disabled={busy}
-                      onFile={(file) => void runOcr(row, file, "sdf")}
-                    />
-                  </div>
-
-                  {isUploading || stayPhotos.length > 0 ? (
-                    <div
-                      className="flex flex-wrap items-center gap-1.5 text-[11px]"
-                      data-testid={`stayhub-doc-photos-${row.stayId}`}
-                    >
-                      {isUploading ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] px-2 py-0.5 text-[var(--hos-ink-3)]">
-                          <Loader2 className="size-3 animate-spin" strokeWidth={2} />
-                          Saving photo…
-                        </span>
-                      ) : null}
-                      {stayPhotos.slice(0, 4).map((p) => (
-                        <a
-                          key={p.id}
-                          href={p.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] px-2 py-0.5 font-medium text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
-                          title={`Saved ${new Date(p.createdAt).toLocaleString("en-GB")}${
-                            p.originalBytes ? ` · from ${formatBytes(p.originalBytes)}` : ""
-                          }`}
-                        >
-                          <CloudUpload className="size-3 text-[var(--hos-teal)]" strokeWidth={2} />
-                          {p.kind === "sdf" ? "SDF" : "ID"}
-                          {p.sdfRef ? ` ${p.sdfRef}` : ""} · {formatBytes(p.bytes)}
-                        </a>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
-                    Primary guest
+                  <td className="px-2 py-2 align-middle">
+                    <strong className="block font-mono text-[12px] text-[var(--hos-ink)]">
+                      Rm {live?.roomNumber ?? "—"}
+                    </strong>
+                    <span className="text-[10px] text-[var(--hos-ink-3)]">
+                      {live?.typeCode ?? ""}
+                    </span>
+                  </td>
+                  <td className="px-2 py-2 align-middle">
                     <input
                       value={row.guestName}
                       onChange={(e) =>
                         patchRow(row.stayId, { guestName: e.target.value })
                       }
                       data-testid={`stayhub-guest-name-${row.stayId}`}
-                      className="hos-input !min-h-11 !rounded-xl !text-[14px]"
+                      aria-label={`Guest name for room ${live?.roomNumber ?? row.stayId}`}
+                      className="hos-input !min-h-9 !rounded-lg !text-[13px]"
                       autoComplete="name"
                     />
-                  </label>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
-                      Passport / CID
-                      <input
-                        value={row.passportOrCid}
-                        onChange={(e) =>
-                          patchRow(row.stayId, {
-                            passportOrCid: e.target.value,
-                          })
+                  </td>
+                  <td className="px-2 py-2 align-middle">
+                    <input
+                      value={row.passportOrCid}
+                      onChange={(e) =>
+                        patchRow(row.stayId, {
+                          passportOrCid: e.target.value,
+                        })
+                      }
+                      placeholder="Passport / CID"
+                      data-testid={`stayhub-guest-cid-${row.stayId}`}
+                      aria-label={`Passport or CID for room ${live?.roomNumber ?? row.stayId}`}
+                      className="hos-input !min-h-9 !rounded-lg !font-mono !text-[13px]"
+                      autoComplete="off"
+                    />
+                  </td>
+                  <td className="px-2 py-2 align-middle">
+                    <NationalityCombobox
+                      data-testid={`stayhub-guest-nat-${row.stayId}`}
+                      aria-label="Nationality"
+                      value={row.nationality}
+                      onChange={(nationality) =>
+                        patchRow(row.stayId, { nationality })
+                      }
+                      className="hos-input !min-h-9 !rounded-lg !text-[16px] md:!text-[13px]"
+                    />
+                  </td>
+                  <td className="px-2 py-2 align-middle">
+                    <Badge
+                      tone={
+                        status === "ok"
+                          ? "success"
+                          : status === "deferred"
+                            ? "vip"
+                            : "danger"
+                      }
+                    >
+                      {docsStatusLabel(status)}
+                    </Badge>
+                  </td>
+                  <td className="px-2 py-2 align-middle">
+                    <div className="flex flex-wrap gap-1">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="!h-8 !rounded-full !px-2.5 text-[10px]"
+                        onClick={() =>
+                          setOpenStayId((cur) =>
+                            cur === row.stayId ? null : row.stayId,
+                          )
                         }
-                        placeholder="P-… / CID"
-                        data-testid={`stayhub-guest-cid-${row.stayId}`}
-                        className="hos-input !min-h-11 !rounded-xl !font-mono !text-[14px]"
-                        autoComplete="off"
-                      />
-                    </label>
-                    <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
-                      Nationality
-                      <NationalityCombobox
-                        data-testid={`stayhub-guest-nat-${row.stayId}`}
-                        aria-label="Nationality"
-                        value={row.nationality}
-                        onChange={(nationality) => patchRow(row.stayId, { nationality })}
-                        className="hos-input !min-h-11 !rounded-xl !text-[16px] md:!text-[14px]"
-                      />
-                    </label>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="justify-self-start text-[12px] font-semibold text-[var(--hos-primary)] underline-offset-2 hover:underline"
-                    onClick={() =>
-                      setCompanionOpen((p) => ({
-                        ...p,
-                        [row.stayId]: !showCompanion,
-                      }))
-                    }
-                  >
-                    {showCompanion
-                      ? "Hide companion"
-                      : "Add sharing companion"}
-                  </button>
-
-                  {showCompanion ? (
-                    <div className="grid gap-2 rounded-xl border border-dashed border-[var(--hos-line)] bg-[var(--hos-canvas-2)] p-2.5">
-                      <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
-                        Companion name
-                        <input
-                          value={row.companionName}
-                          onChange={(e) =>
-                            patchRow(row.stayId, {
-                              companionName: e.target.value,
-                            })
-                          }
-                          placeholder="Optional"
-                          data-testid={`stayhub-companion-name-${row.stayId}`}
-                          className="hos-input !min-h-10 !rounded-xl !text-[13px]"
-                        />
-                      </label>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
-                          Companion ID
-                          <input
-                            value={row.companionPassportOrCid}
-                            onChange={(e) =>
-                              patchRow(row.stayId, {
-                                companionPassportOrCid: e.target.value,
-                              })
-                            }
-                            placeholder="Optional"
-                            className="hos-input !min-h-10 !rounded-xl !font-mono !text-[13px]"
-                          />
-                        </label>
-                        <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
-                          Nat.
-                          <NationalityCombobox
-                            data-testid={`stayhub-companion-nat-${row.stayId}`}
-                            aria-label="Companion nationality"
-                            value={row.companionNationality}
-                            onChange={(companionNationality) =>
-                              patchRow(row.stayId, { companionNationality })
-                            }
-                            placeholder="Click to pick · type to search"
-                            className="hos-input !min-h-10 !rounded-xl !text-[16px] md:!text-[13px]"
-                          />
-                        </label>
-                      </div>
+                      >
+                        {photos.length > 0 || previews[row.stayId]
+                          ? "View photo"
+                          : "Add photo"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="!h-8 !rounded-full !px-2.5 text-[10px]"
+                        onClick={() => {
+                          setOpenStayId(row.stayId);
+                          setCompanionOpen((p) => ({ ...p, [row.stayId]: true }));
+                        }}
+                      >
+                        Companion
+                      </Button>
                     </div>
-                  ) : null}
+                  </td>
+                  <td className="px-2 py-2 align-middle">
+                    <Button
+                      size="sm"
+                      className="hos-btn-ink !h-8 !rounded-full !px-2.5 text-[10px]"
+                      data-testid={`stayhub-guest-save-${row.stayId}`}
+                      disabled={busy}
+                      onClick={() => saveRow(row)}
+                    >
+                      {busyId === row.stayId ? "Saving…" : "Save"}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
 
-                  <Button
-                    className="hos-btn-ink !min-h-11 w-full !rounded-xl text-[14px] font-semibold"
-                    data-testid={`stayhub-guest-save-${row.stayId}`}
-                    disabled={busy}
-                    onClick={() => {
-                      void (async () => {
-                        setBusyId(row.stayId);
-                        try {
-                          const res = await onSaveRow(row);
-                          if (!res.ok) toast.error(res.error);
-                          else
-                            toast.success(
-                              `Saved · ${row.guestName || "guest"}`,
-                            );
-                        } finally {
-                          setBusyId(null);
-                        }
-                      })();
-                    }}
+      {openRow ? (
+        <div className="grid gap-3 rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3 sm:grid-cols-[7.5rem_1fr]">
+          <div className="relative mx-auto aspect-[3/4] w-full max-w-[7.5rem] overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] sm:mx-0">
+            {openPreview ? (
+              <img
+                src={openPreview}
+                alt="ID document preview"
+                className="size-full object-cover"
+              />
+            ) : (
+              <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-[10px] text-[var(--hos-ink-3)]">
+                <UserRound className="size-7 opacity-40" strokeWidth={1.5} />
+                No photo yet
+              </div>
+            )}
+            {openBusy ? (
+              <div className="absolute inset-0 flex items-center justify-center bg-[rgba(15,23,42,0.45)]">
+                <Loader2 className="size-6 animate-spin text-white" strokeWidth={2} />
+              </div>
+            ) : null}
+          </div>
+          <div className="grid gap-2">
+            <strong className="text-[13px] text-[var(--hos-ink)]">
+              Rm {openLive?.roomNumber ?? "—"} · {openRow.guestName || "guest"}
+            </strong>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <DocCaptureButton
+                stayId={openRow.stayId}
+                kind="passport"
+                useCamera={useCamera}
+                disabled={openBusy}
+                onFile={(file) => void runOcr(openRow, file, "passport")}
+              />
+              <DocCaptureButton
+                stayId={openRow.stayId}
+                kind="sdf"
+                useCamera={useCamera}
+                disabled={openBusy}
+                onFile={(file) => void runOcr(openRow, file, "sdf")}
+              />
+            </div>
+            {openUploading || openPhotos.length > 0 ? (
+              <div
+                className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                data-testid={`stayhub-doc-photos-${openRow.stayId}`}
+              >
+                {openUploading ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] px-2 py-0.5 text-[var(--hos-ink-3)]">
+                    <Loader2 className="size-3 animate-spin" strokeWidth={2} />
+                    Saving photo…
+                  </span>
+                ) : null}
+                {openPhotos.slice(0, 4).map((p) => (
+                  <a
+                    key={p.id}
+                    href={p.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--hos-line)] bg-[var(--hos-canvas-2)] px-2 py-0.5 font-medium text-[var(--hos-ink-2)] hover:text-[var(--hos-ink)]"
+                    title={`Saved ${new Date(p.createdAt).toLocaleString("en-GB")}${
+                      p.originalBytes ? ` · from ${formatBytes(p.originalBytes)}` : ""
+                    }`}
                   >
-                    {busyId === row.stayId ? "Saving…" : "Save guest"}
-                  </Button>
+                    <CloudUpload className="size-3 text-[var(--hos-teal)]" strokeWidth={2} />
+                    {p.kind === "sdf" ? "SDF" : "ID"}
+                    {p.sdfRef ? ` ${p.sdfRef}` : ""} · {formatBytes(p.bytes)}
+                  </a>
+                ))}
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="justify-self-start text-[12px] font-semibold text-[var(--hos-primary)] underline-offset-2 hover:underline"
+              onClick={() =>
+                setCompanionOpen((p) => ({
+                  ...p,
+                  [openRow.stayId]: !openCompanion,
+                }))
+              }
+            >
+              {openCompanion ? "Hide companion" : "Add sharing companion"}
+            </button>
+            {openCompanion ? (
+              <div className="grid gap-2 rounded-xl border border-dashed border-[var(--hos-line)] bg-[var(--hos-canvas-2)] p-2.5">
+                <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
+                  Companion name
+                  <input
+                    value={openRow.companionName}
+                    onChange={(e) =>
+                      patchRow(openRow.stayId, {
+                        companionName: e.target.value,
+                      })
+                    }
+                    placeholder="Optional"
+                    data-testid={`stayhub-companion-name-${openRow.stayId}`}
+                    className="hos-input !min-h-10 !rounded-xl !text-[13px]"
+                  />
+                </label>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
+                    Companion ID
+                    <input
+                      value={openRow.companionPassportOrCid}
+                      onChange={(e) =>
+                        patchRow(openRow.stayId, {
+                          companionPassportOrCid: e.target.value,
+                        })
+                      }
+                      placeholder="Optional"
+                      className="hos-input !min-h-10 !rounded-xl !font-mono !text-[13px]"
+                    />
+                  </label>
+                  <label className="grid gap-0.5 text-[11px] font-medium text-[var(--hos-ink-2)]">
+                    Nat.
+                    <NationalityCombobox
+                      data-testid={`stayhub-companion-nat-${openRow.stayId}`}
+                      aria-label="Companion nationality"
+                      value={openRow.companionNationality}
+                      onChange={(companionNationality) =>
+                        patchRow(openRow.stayId, { companionNationality })
+                      }
+                      placeholder="Click to pick · type to search"
+                      className="hos-input !min-h-10 !rounded-xl !text-[16px] md:!text-[13px]"
+                    />
+                  </label>
                 </div>
               </div>
-            </li>
-          );
-        })}
-      </ul>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

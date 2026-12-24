@@ -43,6 +43,10 @@ export async function counterFire(page: Page) {
 export async function counterOpenPay(page: Page) {
   await page.getByTestId("hospitality-tender").click();
   await expect(page.getByTestId("hospitality-pay-sheet")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("hospitality-pay-paper-a4")).toBeVisible();
+  await expect(page.getByTestId("hospitality-pay-paper-thermal")).toBeVisible();
+  await expect(page.getByTestId("hospitality-pay-paper-whatsapp")).toBeVisible();
+  await page.getByTestId("hospitality-pay-paper-thermal").click();
 }
 
 /** Room charge to an in-house guest; posts to the guest folio (no INV serial). */

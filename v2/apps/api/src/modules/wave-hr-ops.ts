@@ -548,6 +548,76 @@ registerCommand("hr.leave.decide", async (raw, ctx) => {
   return result;
 });
 
+registerCommand("hr.leave.decideBatch", async (raw, ctx) => {
+  const input = z
+    .object({
+      propertyId: z.string().uuid(),
+      leaveIds: z.array(z.string().uuid()).min(1).max(40),
+      decision: z.enum(["approved", "rejected"]),
+      reviewNote: z.string().max(300).optional(),
+      idempotencyKey: idempotencyKeySchema,
+    })
+    .parse(raw);
+  const denied =
+    assertPermission(ctx.actor, permission("hr", "write")) ??
+    assertProperty(ctx.actor, input.propertyId);
+  if (denied) return denied;
+  if (!requireDb().ok) return dbRequiredError();
+  const uniqueIds = [...new Set(input.leaveIds)];
+  const result = await withSqlTransaction(async (tx) => {
+    const decided: Array<{ id: string; status: string }> = [];
+    for (const leaveId of uniqueIds) {
+      const rows = await tx<{
+        id: string;
+        staff_id: string;
+        leave_type: string;
+        days: string | number;
+        status: string;
+      }>(
+        `SELECT id, staff_id, leave_type, days, status
+         FROM v2.staff_leave
+         WHERE id = $1::uuid AND property_id = $2::uuid
+         FOR UPDATE`,
+        [leaveId, input.propertyId],
+      );
+      const leave = rows[0];
+      if (!leave) {
+        return { ok: false as const, error: "Leave request not found", code: "NOT_FOUND" };
+      }
+      if (leave.status !== "pending" && leave.status !== "supervisor_approved") {
+        return {
+          ok: false as const,
+          error: `Leave already ${leave.status}`,
+          code: "CONFLICT",
+        };
+      }
+      await tx(
+        `UPDATE v2.staff_leave
+         SET status = $3, reviewed_by_staff_id = $4::uuid, reviewed_at = now(), review_note = $5
+         WHERE id = $1::uuid AND property_id = $2::uuid`,
+        [leaveId, input.propertyId, input.decision, staffUuid(ctx.actor.staffId), input.reviewNote ?? null],
+      );
+      if (input.decision === "approved") {
+        await tx(
+          `INSERT INTO v2.hr_leave_ledger (property_id, staff_id, leave_type, delta_days, ref_type, ref_id, note)
+           VALUES ($1::uuid, $2::uuid, $3, $4, 'staff_leave', $5::uuid, $6)`,
+          [
+            input.propertyId,
+            leave.staff_id,
+            leave.leave_type,
+            -Number(leave.days),
+            leave.id,
+            `${input.idempotencyKey}:${leave.id}`,
+          ],
+        );
+      }
+      decided.push({ id: leave.id, status: input.decision });
+    }
+    return { ok: true as const, data: { decided, count: decided.length } };
+  });
+  return result;
+});
+
 registerCommand("hr.announcements.create", async (raw, ctx) => {
   const input = z
     .object({

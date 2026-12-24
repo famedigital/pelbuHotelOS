@@ -58,6 +58,27 @@ describe("bill sections", () => {
     }
   });
 
+  it("prints SGL for 1 adult and DBL for 2 adults on the room row", () => {
+    const single = buildStayBillSections({
+      stay: { ...stay, roomNumber: "201", roomCategory: "Deluxe", adults: 1 },
+      lines: [line({ id: "r1", kind: "room", description: "Deluxe · 2 nights" })],
+    });
+    const dbl = buildStayBillSections({
+      stay: { ...stay, roomNumber: "202", roomCategory: "Deluxe", adults: 2 },
+      lines: [line({ id: "r2", kind: "room", description: "Deluxe · 2 nights" })],
+    });
+    const sglRoom = single[0];
+    const dblRoom = dbl[0];
+    assert.equal(sglRoom?.id, "room");
+    assert.equal(dblRoom?.id, "room");
+    if (sglRoom?.id === "room") {
+      assert.equal(sglRoom.roomRows[0]?.roomLabel, "201 · Deluxe · SGL");
+    }
+    if (dblRoom?.id === "room") {
+      assert.equal(dblRoom.roomRows[0]?.roomLabel, "202 · Deluxe · DBL");
+    }
+  });
+
   it("prints the party name once and drops Fast Book room indexes", () => {
     assert.equal(stripStayRoomIndexSuffix("ABTT260586 · #2"), "ABTT260586");
     assert.equal(
