@@ -218,7 +218,7 @@ export function AgentSettlementSheet({
         if (e.target === e.currentTarget && !isSaving) onClose();
       }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-[760px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[var(--hos-elevated-shadow)] sm:rounded-2xl">
+      <div className="flex max-h-[94dvh] w-full max-w-[760px] flex-col overflow-hidden rounded-t-2xl border border-[var(--hos-line)] bg-[var(--hos-cell)] pb-[env(safe-area-inset-bottom)] shadow-[var(--hos-elevated-shadow)] sm:rounded-2xl sm:pb-0">
         <header className="flex items-start justify-between gap-3 border-b border-[var(--hos-line)] px-4 py-3">
           <div className="min-w-0">
             <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--hos-brass-ink)]">

@@ -1015,7 +1015,7 @@ export function GroupsPage() {
 
         {isNewGroupOpen ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--hos-ink)_45%,transparent)] p-4">
-            <GlassElevated className="flex max-h-[90vh] w-full max-w-xl flex-col gap-3 overflow-y-auto border border-[var(--hos-line)] p-4 shadow-[var(--hos-elevated-shadow)]">
+            <GlassElevated className="flex max-h-[90dvh] w-full max-w-xl flex-col gap-3 overflow-y-auto border border-[var(--hos-line)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[var(--hos-elevated-shadow)]">
               <div className="flex items-center justify-between border-b border-[var(--hos-line)] pb-2">
                 <h3 className="m-0 text-[15px] font-medium text-[var(--hos-ink)]">
                   New tour group · quick room block

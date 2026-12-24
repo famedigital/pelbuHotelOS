@@ -100,6 +100,7 @@ export function sellQtyInBaseUnit(opts: {
   qty: number;
   pourMl?: number;
   bottleSizeMl?: number | null;
+  bottlesPerCase?: number | null;
 }): { ok: true; baseQty: number } | { ok: false; error: string } {
   const qty = Number(opts.qty);
   if (!Number.isInteger(qty) || qty < 1) {
@@ -109,7 +110,19 @@ export function sellQtyInBaseUnit(opts: {
     const pour = opts.pourMl ?? DEFAULT_PEK_ML;
     return { ok: true, baseQty: Math.round(qty * pour * 1000) / 1000 };
   }
-  if (opts.sellSize === "bottle" || opts.sellSize === "case") {
+  if (opts.sellSize === "case") {
+    const perCase = opts.bottlesPerCase;
+    if (!Number.isInteger(perCase) || (perCase ?? 0) < 1) {
+      return { ok: false, error: "Case sale needs bottlesPerCase ≥ 1 on the stock item" };
+    }
+    const bottles = bottlesFromCases(qty, perCase!);
+    const size = opts.bottleSizeMl;
+    if (size != null && size > 0) {
+      return { ok: true, baseQty: mlFromBottles(bottles, size) };
+    }
+    return { ok: true, baseQty: bottles };
+  }
+  if (opts.sellSize === "bottle") {
     const size = opts.bottleSizeMl;
     if (size != null && size > 0) {
       return { ok: true, baseQty: mlFromBottles(qty, size) };
@@ -170,6 +183,173 @@ export function formatMenuStockLabel(opts: {
     return `${servingsLeft(opts.qtyOnHand, bottleMl)} btl`;
   }
   return `${Math.floor(opts.qtyOnHand)} left`;
+}
+
+/* ── Bar stock control: issues, blind counts, variance ──────────────────── */
+
+export const BAR_ISSUE_REASONS = [
+  "staff_drink",
+  "spillage",
+  "breakage",
+  "comp_guest",
+  "kitchen_use",
+  "transfer_out",
+  "expired",
+] as const;
+export type BarIssueReason = (typeof BAR_ISSUE_REASONS)[number];
+
+export const BAR_GROUPS = ["whisky", "rum", "vodka", "gin", "beer", "wine", "local_ara", "other"] as const;
+export type BarGroup = (typeof BAR_GROUPS)[number];
+
+/** Reasons that give drink away (not lost by accident) need a manager PIN. */
+export function barIssueNeedsManagerPin(reason: BarIssueReason): boolean {
+  return reason === "staff_drink" || reason === "comp_guest";
+}
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Physical count → base qty. Spirits (bottleMl > 0) count in ml, with each open bottle
+ * eyeballed in tenths (0–9). Beer / ea SKUs count whole units only.
+ */
+export function countedMl(opts: {
+  sealedCartons: number;
+  fullBottles: number;
+  openTenths: readonly number[];
+  caseSize?: number | null;
+  bottleMl?: number | null;
+}): { ok: true; baseQty: number } | { ok: false; error: string } {
+  const cartons = Number(opts.sealedCartons);
+  const bottles = Number(opts.fullBottles);
+  if (!Number.isInteger(cartons) || cartons < 0) return { ok: false, error: "Cartons must be a whole number ≥ 0" };
+  if (!Number.isInteger(bottles) || bottles < 0) return { ok: false, error: "Bottles must be a whole number ≥ 0" };
+  if (opts.openTenths.length > 12) return { ok: false, error: "At most 12 open bottles per item" };
+  for (const t of opts.openTenths) {
+    if (!Number.isInteger(t) || t < 0 || t > 9) return { ok: false, error: "Open bottle level must be 0–9 tenths" };
+  }
+  const perCase = opts.caseSize != null && opts.caseSize > 0 ? Math.round(opts.caseSize) : 0;
+  if (cartons > 0 && perCase < 1) return { ok: false, error: "Set bottles per carton on this item before counting cartons" };
+  const wholeBottles = cartons * perCase + bottles;
+  const bottleMl = opts.bottleMl != null && opts.bottleMl > 0 ? opts.bottleMl : null;
+  if (bottleMl == null) {
+    if (opts.openTenths.some((t) => t > 0)) {
+      return { ok: false, error: "Open-bottle tenths need a bottle size (ml) on this item" };
+    }
+    return { ok: true, baseQty: wholeBottles };
+  }
+  const openMl = opts.openTenths.reduce((s, t) => s + (t / 10) * bottleMl, 0);
+  return { ok: true, baseQty: r3(wholeBottles * bottleMl + openMl) };
+}
+
+export type BarLedgerMove = { kind: string; qtyDelta: number };
+
+/**
+ * Expected = Opening + Received − Sold − Issued ± other journals.
+ * `onHandNow` is the locked ledger balance; opening is derived from the window moves.
+ */
+export function expectedMlForWindow(opts: { onHandNow: number; moves: readonly BarLedgerMove[] }): {
+  opening: number;
+  received: number;
+  sold: number;
+  issued: number;
+  adjusted: number;
+  expected: number;
+} {
+  let received = 0;
+  let sold = 0;
+  let issued = 0;
+  let adjusted = 0;
+  for (const m of opts.moves) {
+    const d = Number(m.qtyDelta) || 0;
+    if (m.kind === "receive" || m.kind === "opening") received += d;
+    else if (m.kind === "sale") sold -= d;
+    else if (m.kind === "issue") issued -= d;
+    else adjusted += d;
+  }
+  const net = received - sold - issued + adjusted;
+  return {
+    opening: r3(opts.onHandNow - net),
+    received: r3(received),
+    sold: r3(sold),
+    issued: r3(issued),
+    adjusted: r3(adjusted),
+    expected: r3(opts.onHandNow),
+  };
+}
+
+/** Variance = Counted − Expected (negative = missing), in base qty, pegs and Nu. */
+export function varianceFor(opts: {
+  countedMl: number;
+  expectedMl: number;
+  pourMl?: number | null;
+  pegPriceNu?: number | null;
+  costPerBase?: number | null;
+  bottleMl?: number | null;
+  bottlePriceNu?: number | null;
+}): { varianceMl: number; variancePegs: number | null; varianceNu: number; varianceCostNu: number } {
+  const varianceMl = r3(opts.countedMl - opts.expectedMl);
+  const pour = opts.pourMl != null && opts.pourMl > 0 ? opts.pourMl : null;
+  const isMl = opts.bottleMl != null && opts.bottleMl > 0;
+  const variancePegs = isMl && pour ? Math.round((varianceMl / pour) * 10) / 10 : null;
+  const cost = opts.costPerBase != null && opts.costPerBase > 0 ? opts.costPerBase : 0;
+  const varianceCostNu = r2(varianceMl * cost);
+  let varianceNu = varianceCostNu;
+  if (variancePegs != null && opts.pegPriceNu != null && opts.pegPriceNu > 0) {
+    varianceNu = r2((varianceMl / pour!) * opts.pegPriceNu);
+  } else if (!isMl && opts.bottlePriceNu != null && opts.bottlePriceNu > 0) {
+    varianceNu = r2(varianceMl * opts.bottlePriceNu);
+  }
+  return { varianceMl, variancePegs, varianceNu, varianceCostNu };
+}
+
+/** Loss alert: a shortage worse than either threshold. Overages never alert. */
+export function barVarianceAlert(opts: {
+  varianceMl: number;
+  variancePegs: number | null;
+  varianceNu: number;
+  thresholdPegs?: number;
+  thresholdNu?: number;
+}): boolean {
+  if (opts.varianceMl >= 0) return false;
+  const pegs = opts.thresholdPegs ?? 2;
+  const nu = opts.thresholdNu ?? 500;
+  if (opts.variancePegs != null && -opts.variancePegs >= pegs) return true;
+  return -opts.varianceNu >= nu;
+}
+
+/** Shelf view of a base-qty on-hand: cartons, loose bottles, the open bottle in pegs. */
+export function stockDisplay(opts: {
+  onHand: number;
+  bottleMl?: number | null;
+  caseSize?: number | null;
+  pourMl?: number | null;
+}): {
+  cartons: number;
+  bottles: number;
+  openMl: number;
+  openPegs: number;
+  totalPegs: number | null;
+  fullBottles: number;
+  negative: boolean;
+} {
+  const negative = opts.onHand < -1e-9;
+  const onHand = Math.max(0, opts.onHand);
+  const perCase = opts.caseSize != null && opts.caseSize > 0 ? Math.round(opts.caseSize) : 0;
+  const bottleMl = opts.bottleMl != null && opts.bottleMl > 0 ? opts.bottleMl : null;
+  const pour = opts.pourMl != null && opts.pourMl > 0 ? opts.pourMl : DEFAULT_PEK_ML;
+  const fullBottles = bottleMl ? Math.floor((onHand + 1e-9) / bottleMl) : Math.floor(onHand + 1e-9);
+  const openMl = bottleMl ? r3(Math.max(0, onHand - fullBottles * bottleMl)) : 0;
+  const cartons = perCase > 0 ? Math.floor(fullBottles / perCase) : 0;
+  return {
+    cartons,
+    bottles: fullBottles - cartons * perCase,
+    openMl,
+    openPegs: bottleMl ? Math.floor((openMl + 1e-9) / pour) : 0,
+    totalPegs: bottleMl ? Math.floor((onHand + 1e-9) / pour) : null,
+    fullBottles,
+    negative,
+  };
 }
 
 /**

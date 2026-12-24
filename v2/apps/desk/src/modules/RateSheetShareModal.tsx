@@ -215,7 +215,7 @@ export function RateSheetShareModal({
       aria-modal="true"
       aria-labelledby="rate-share-title"
     >
-      <GlassPanel className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-t-2xl p-4 sm:rounded-2xl">
+      <GlassPanel className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-4">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 id="rate-share-title" className="text-lg font-semibold text-[var(--hos-ink)]">

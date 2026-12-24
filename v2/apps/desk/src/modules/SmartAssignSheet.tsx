@@ -207,7 +207,7 @@ export function SmartAssignSheet({ open, mode, queue, onClose }: Props) {
             role="dialog"
             aria-modal
             aria-label="Smart room assignment"
-            className="hos-pin-vault relative flex max-h-[min(92vh,720px)] w-full max-w-lg flex-col overflow-hidden rounded-t-[24px] sm:rounded-[24px]"
+            className="hos-pin-vault relative flex max-h-[min(92dvh,720px)] w-full max-w-lg flex-col overflow-hidden rounded-t-[24px] pb-[env(safe-area-inset-bottom)] sm:rounded-[24px] sm:pb-0"
             initial={reduce ? false : { y: 28, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={reduce ? undefined : { y: 20, opacity: 0 }}

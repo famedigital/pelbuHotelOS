@@ -28,20 +28,19 @@ import { useSettingsStore } from "../lib/settings-store";
 import { useFiscalStore } from "../lib/fiscal-store";
 import { useEnterpriseOpsStore } from "../lib/enterprise-ops-store";
 import {
-  agentArTotal,
-  buildBalanceSheet,
   buildBankReconSummary,
-  buildChartOfAccounts,
   buildExpenseGlance,
   buildExpenseRows,
   buildIncomeGlance,
   buildIncomeRows,
-  buildProfitAndLoss,
-  buildTrialBalance,
   defaultPeriod,
   exportCsv,
   type MoneyFilter,
 } from "../lib/finance-reports";
+import { fetchBooks } from "../lib/finance-books-api";
+import type { HotelBooks } from "@hos-v2/domain";
+import { BalanceSheetTab, ProfitLossTab, TrialBalanceTab } from "./finance/BooksTabs";
+import { BitFilingTab } from "./finance/BitFilingTab";
 import { PaidUnpaidBar } from "./PaidUnpaidBar";
 import { BillsReceivablePayableDesk } from "./BillsReceivablePayableDesk";
 
@@ -53,6 +52,7 @@ type FinTab =
   | "pl"
   | "bs"
   | "tb"
+  | "bit"
   | "fiscal"
   | "bills"
   | "till";
@@ -65,6 +65,7 @@ const FIN_TABS: readonly FinTab[] = [
   "pl",
   "bs",
   "tb",
+  "bit",
   "fiscal",
   "bills",
   "till",
@@ -146,24 +147,34 @@ export function FinancePage() {
   const guestAr = stays
     .filter((s) => s.status === "checked_in")
     .reduce((sum, s) => sum + Math.max(0, folioTotals(s).balance), 0);
-  const agentAr = agentArTotal(agents);
+  const agentAr = useMemo(
+    () => agents.reduce((sum, a) => sum + Math.max(0, Number((a as { balance?: number }).balance ?? 0)), 0),
+    [agents],
+  );
   const recon = buildBankReconSummary(bankLines);
 
-  const accounts = useMemo(
-    () =>
-      buildChartOfAccounts({
-        income,
-        expenses,
-        guestAr,
-        agentAr,
-        tillBalance,
-        bankOpenIn: recon.openIn,
-      }),
-    [income, expenses, guestAr, agentAr, tillBalance, recon.openIn],
-  );
-  const pl = useMemo(() => buildProfitAndLoss(accounts), [accounts]);
-  const bs = useMemo(() => buildBalanceSheet(accounts), [accounts]);
-  const tb = useMemo(() => buildTrialBalance(accounts), [accounts]);
+  const [books, setBooks] = useState<HotelBooks | null>(null);
+  const [booksErr, setBooksErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setBooksErr(null);
+    void fetchBooks(from, to)
+      .then((res) => {
+        if (!alive) return;
+        setBooks(res.books);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setBooks(null);
+        setBooksErr(e instanceof Error ? e.message : "Could not load live books");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [from, to]);
+
+  const netProfitDisplay = books ? books.net : income.reduce((s, r) => s + r.amount, 0) - expenses.reduce((s, r) => s + r.amount, 0);
 
   const incomeTotal = income.reduce((s, r) => s + r.amount, 0);
   const incomePaid = income.reduce((s, r) => s + r.paid, 0);
@@ -226,40 +237,18 @@ export function FinancePage() {
   }
 
   function exportStatement(kind: "pl" | "bs" | "tb") {
-    if (kind === "pl") {
-      const res = exportCsv(
-        `profit-loss-${from}_${to}.csv`,
-        ["Code", "Account", "Side", "Amount"],
-        pl.lines.map((l) => [l.code, l.label, l.side, String(l.amount)]),
-      );
-      toast.success(`P&L exported · ${res.rows} lines`);
+    if (!books) {
+      toast.error("Live books not loaded yet");
       return;
     }
-    if (kind === "bs") {
-      const rows = [
-        ...bs.assets.map((a) => ["asset", a.code, a.name, String(a.balance)]),
-        ...bs.liabilities.map((a) => [
-          "liability",
-          a.code,
-          a.name,
-          String(a.balance),
-        ]),
-        ...bs.equity.map((a) => ["equity", a.code, a.name, String(a.balance)]),
-      ];
-      const res = exportCsv(
-        `balance-sheet-${from}_${to}.csv`,
-        ["Type", "Code", "Account", "Balance"],
-        rows,
-      );
-      toast.success(`Balance sheet exported · ${res.rows} lines`);
-      return;
-    }
+    const rows =
+      kind === "pl" ? books.pnlRows : kind === "bs" ? books.balanceRows : books.trialRows;
     const res = exportCsv(
-      `trial-balance-${from}_${to}.csv`,
-      ["Code", "Account", "Debit", "Credit"],
-      tb.map((l) => [l.code, l.account, String(l.debit), String(l.credit)]),
+      `${kind}-${from}_${to}.csv`,
+      ["Ledger", "Debit", "Credit"],
+      rows.map((r) => [r.ledger, String(r.debit), String(r.credit)]),
     );
-    toast.success(`Trial balance exported · ${res.rows} lines`);
+    toast.success(`Exported ${res.rows} lines`, { description: res.filename });
   }
 
   return (
@@ -367,7 +356,7 @@ export function FinancePage() {
           </GlassTiltCard>
           <GlassTiltCard className="p-3.5" glowColor="emerald">
             <div className="text-[10px] uppercase text-[var(--hos-ink-3)]">Net (P&L)</div>
-            <div className="mt-1 text-lg font-bold tabular-nums">{formatNu(pl.netProfit)}</div>
+            <div className="mt-1 text-lg font-bold tabular-nums">{formatNu(netProfitDisplay)}</div>
           </GlassTiltCard>
           <GlassTiltCard className="p-3.5" glowColor="brand">
             <div className="text-[10px] uppercase text-[var(--hos-ink-3)]">Bank open</div>
@@ -392,6 +381,7 @@ export function FinancePage() {
             { id: "pl", label: "P&L" },
             { id: "bs", label: "Balance sheet" },
             { id: "tb", label: "Trial balance" },
+            { id: "bit", label: "BIT Filing" },
             { id: "fiscal", label: "Fiscal", count: docs.length },
             { id: "bills", label: "Bills R / P" },
             { id: "till", label: "Till" },
@@ -789,163 +779,46 @@ export function FinancePage() {
 
         {tab === "pl" ? (
           <GlassPanel className="p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="m-0 text-sm font-bold">Profit &amp; loss</h3>
-              <Button size="sm" variant="secondary" onClick={() => exportStatement("pl")}>
-                <Download className="mr-1 size-3.5" /> CSV
-              </Button>
-            </div>
-            <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
-                    <th className="px-3 py-2">Code</th>
-                    <th className="px-3 py-2">Account</th>
-                    <th className="px-3 py-2 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--hos-line)]">
-                  {pl.income.map((a) => (
-                    <tr key={a.code}>
-                      <td className="px-3 py-2 font-mono">{a.code}</td>
-                      <td className="px-3 py-2">{a.name}</td>
-                      <td className="px-3 py-2 text-right font-mono text-[var(--hos-emerald)]">
-                        {formatNu(a.balance)}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="bg-[rgba(16,185,129,0.08)] font-semibold">
-                    <td className="px-3 py-2" colSpan={2}>
-                      Total income
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono">{formatNu(pl.totalIncome)}</td>
-                  </tr>
-                  {pl.expense.map((a) => (
-                    <tr key={a.code}>
-                      <td className="px-3 py-2 font-mono">{a.code}</td>
-                      <td className="px-3 py-2">{a.name}</td>
-                      <td className="px-3 py-2 text-right font-mono text-[var(--hos-ruby)]">
-                        {formatNu(a.balance)}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="bg-[rgba(239,68,68,0.08)] font-semibold">
-                    <td className="px-3 py-2" colSpan={2}>
-                      Total expense
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono">{formatNu(pl.totalExpense)}</td>
-                  </tr>
-                  <tr className="bg-[var(--hos-ink)] text-white font-bold">
-                    <td className="px-3 py-2.5" colSpan={2}>
-                      Net profit / (loss)
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {formatNu(pl.netProfit)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            {books ? (
+              <ProfitLossTab books={books} />
+            ) : (
+              <EmptyState
+                title={booksErr ? "Could not load live P&L" : "Loading live P&L…"}
+                description={booksErr ?? "Fetching server-backed Profit & Loss from Postgres."}
+              />
+            )}
           </GlassPanel>
         ) : null}
 
         {tab === "bs" ? (
           <GlassPanel className="p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="m-0 text-sm font-bold">Balance sheet</h3>
-                <p className="m-0 text-[11px] text-[var(--hos-ink-3)]">
-                  {bs.balanced ? "Assets = liabilities + equity" : "Out of balance — review AR / bank open"}
-                </p>
-              </div>
-              <Button size="sm" variant="secondary" onClick={() => exportStatement("bs")}>
-                <Download className="mr-1 size-3.5" /> CSV
-              </Button>
-            </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
-                <h4 className="m-0 mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
-                  Assets
-                </h4>
-                {bs.assets.map((a) => (
-                  <div key={a.code} className="flex justify-between gap-2 border-b border-[var(--hos-line)] py-1.5 text-xs">
-                    <span>
-                      <span className="font-mono text-[var(--hos-ink-3)]">{a.code}</span> {a.name}
-                    </span>
-                    <span className="font-mono font-semibold">{formatNu(a.balance)}</span>
-                  </div>
-                ))}
-                <div className="mt-2 flex justify-between text-xs font-bold">
-                  <span>Total assets</span>
-                  <span className="font-mono">{formatNu(bs.totalAssets)}</span>
-                </div>
-              </div>
-              <div className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-3">
-                <h4 className="m-0 mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
-                  Liabilities &amp; equity
-                </h4>
-                {[...bs.liabilities, ...bs.equity].map((a) => (
-                  <div key={a.code} className="flex justify-between gap-2 border-b border-[var(--hos-line)] py-1.5 text-xs">
-                    <span>
-                      <span className="font-mono text-[var(--hos-ink-3)]">{a.code}</span> {a.name}
-                    </span>
-                    <span className="font-mono font-semibold">{formatNu(a.balance)}</span>
-                  </div>
-                ))}
-                <div className="mt-2 flex justify-between text-xs font-bold">
-                  <span>Total L+E</span>
-                  <span className="font-mono">{formatNu(bs.totalLiabEq)}</span>
-                </div>
-              </div>
-            </div>
+            {books ? (
+              <BalanceSheetTab books={books} />
+            ) : (
+              <EmptyState
+                title={booksErr ? "Could not load Balance Sheet" : "Loading Balance Sheet…"}
+                description={booksErr ?? "Fetching server-backed Balance Sheet from Postgres."}
+              />
+            )}
           </GlassPanel>
         ) : null}
 
         {tab === "tb" ? (
           <GlassPanel className="p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="m-0 text-sm font-bold">Trial balance</h3>
-              <Button size="sm" variant="secondary" onClick={() => exportStatement("tb")}>
-                <Download className="mr-1 size-3.5" /> CSV
-              </Button>
-            </div>
-            <div className="overflow-x-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)]">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--hos-line)] text-[10px] uppercase text-[var(--hos-ink-3)]">
-                    <th className="px-3 py-2">Code</th>
-                    <th className="px-3 py-2">Account</th>
-                    <th className="px-3 py-2 text-right">Debit</th>
-                    <th className="px-3 py-2 text-right">Credit</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--hos-line)]">
-                  {tb.map((l) => (
-                    <tr key={l.code}>
-                      <td className="px-3 py-2 font-mono">{l.code}</td>
-                      <td className="px-3 py-2">{l.account}</td>
-                      <td className="px-3 py-2 text-right font-mono">
-                        {l.debit ? formatNu(l.debit) : "—"}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono">
-                        {l.credit ? formatNu(l.credit) : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="font-bold">
-                    <td className="px-3 py-2.5" colSpan={2}>
-                      Totals
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {formatNu(tb.reduce((s, l) => s + l.debit, 0))}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {formatNu(tb.reduce((s, l) => s + l.credit, 0))}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            {books ? (
+              <TrialBalanceTab books={books} />
+            ) : (
+              <EmptyState
+                title={booksErr ? "Could not load Trial Balance" : "Loading Trial Balance…"}
+                description={booksErr ?? "Fetching server-backed Trial Balance from Postgres."}
+              />
+            )}
+          </GlassPanel>
+        ) : null}
+
+        {tab === "bit" ? (
+          <GlassPanel className="p-4">
+            <BitFilingTab books={books} from={from} to={to} />
           </GlassPanel>
         ) : null}
 

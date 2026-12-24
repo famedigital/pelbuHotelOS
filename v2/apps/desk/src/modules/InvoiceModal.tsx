@@ -425,7 +425,7 @@ export function InvoiceModal({
             ? `hos-liquid-shell max-w-none border-0 ${
                 inSheet ? "h-full max-h-full rounded-t-[20px]" : "h-dvh max-h-dvh rounded-none"
               }`
-            : "hos-surface-glass h-[min(96vh,920px)] max-h-[96vh] max-w-[1180px] rounded-xl border border-[color-mix(in_srgb,var(--hos-ink)_10%,transparent)] shadow-[0_40px_100px_-40px_rgba(15,23,42,0.55)]"
+            : "hos-surface-glass h-[min(96dvh,920px)] max-h-[96dvh] max-w-[1180px] rounded-xl border border-[color-mix(in_srgb,var(--hos-ink)_10%,transparent)] shadow-[0_40px_100px_-40px_rgba(15,23,42,0.55)]"
         }`}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}

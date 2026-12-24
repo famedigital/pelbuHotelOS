@@ -10,6 +10,7 @@ export * from "./crm/index.js";
 export * from "./agency/index.js";
 export * from "./fiscal/index.js";
 export * from "./gst/index.js";
+export * from "./finance/index.js";
 export * from "./dot/index.js";
 export * from "./hr/index.js";
 export * from "./catalog/index.js";

@@ -54,7 +54,8 @@ export type HermesAlertKind =
   | "meal_board"
   | "invoice_issued"
   | "hk_dirty"
-  | "night_audit";
+  | "night_audit"
+  | "bar_variance";
 
 export type HermesAlertPref = {
   kind: HermesAlertKind;

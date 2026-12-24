@@ -314,10 +314,11 @@ export async function tenderCheckApi(
     partyName?: string;
     bookingId?: string;
     managerPin?: string;
+    stockOverridePin?: string;
     splits?: Array<{ mop: HospTenderLegMop; amountNu: number; journal?: string }>;
     idempotencyKey: string;
   },
-): Promise<TenderCheckResult | Fail> {
+): Promise<TenderCheckResult | (Fail & { code?: string })> {
   const payload: Record<string, unknown> = {
     checkId,
     mop: input.mop,
@@ -328,6 +329,7 @@ export async function tenderCheckApi(
   if (input.partyName) payload.partyName = input.partyName;
   if (input.bookingId) payload.bookingId = input.bookingId;
   if (input.managerPin) payload.managerPin = input.managerPin;
+  if (input.stockOverridePin) payload.stockOverridePin = input.stockOverridePin;
   if (input.splits?.length) payload.splits = input.splits;
   const r = await runCommandRaw<Omit<TenderCheckResult, "ok">>(
     "hosp.tender",

@@ -1418,7 +1418,7 @@ export function DeskPage() {
           onClick={() => setQueueModal(null)}
         >
           <div
-            className="hos-surface-glass flex max-h-[min(80vh,560px)] w-full max-w-lg flex-col rounded-2xl border border-[var(--hos-glass-border)] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.55)]"
+            className="hos-surface-glass flex max-h-[min(80dvh,560px)] w-full max-w-lg flex-col rounded-2xl border border-[var(--hos-glass-border)] pb-[env(safe-area-inset-bottom)] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.55)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--hos-line)] px-4 py-3">

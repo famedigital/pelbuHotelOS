@@ -205,6 +205,8 @@ registerCommand("procurement.postCashBill", async (raw, ctx) => {
             unitCostBtn: z.number().nonnegative(),
             lineTotalBtn: z.number().positive(),
             stallNo: z.string().optional(),
+            skuId: z.string().uuid().optional(),
+            receiveUnit: z.enum(["carton", "bottle", "ea", "ml"]).optional(),
           }),
         )
         .optional(),

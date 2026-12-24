@@ -39,7 +39,7 @@ export type StockMovement = {
   id: string;
   skuId: string;
   delta: number;
-  reason: "purchase" | "adjust" | "waste" | "count" | "pos_sale";
+  reason: "purchase" | "adjust" | "waste" | "count" | "pos_sale" | "issue";
   note: string;
   at: string;
   ref?: string;

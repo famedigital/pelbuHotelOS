@@ -28,7 +28,7 @@ import { store, type MenuItemRow } from "../platform/memory-store.js";
 import { hydratePosMenuFromPublicDb } from "../platform/pos-menu-hydrate.js";
 import { verifyManagerPinForProperty } from "./auth-pin.js";
 import { commandHandlers, registerCommand } from "./registry.js";
-import { depleteStockForSoldLines } from "./wave-pos-ops.js";
+import { drainSoldStockTx, StockShortError } from "./wave-pos-ops.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -153,6 +153,7 @@ function gateWrite(ctx: CommandContext, propertyId: string): CommandResult<never
 
 function failure(e: unknown, scope: string): CommandResult<never> {
   if (e instanceof HospError) return { ok: false, error: e.message, code: e.code };
+  if (e instanceof StockShortError) return { ok: false, error: e.message, code: e.code };
   const msg = e instanceof Error ? e.message : String(e);
   console.error(`[hosp-counter] ${scope}`, msg);
   return { ok: false, error: `${scope} failed: ${msg}`, code: "HOSP_PERSIST" };
@@ -1172,6 +1173,7 @@ registerCommand("hosp.tender", async (raw, ctx) => {
       partyName: z.string().max(120).optional(),
       bookingId: z.string().uuid().optional(),
       managerPin: z.string().max(8).optional(),
+      stockOverridePin: z.string().max(8).optional(),
       splits: z
         .array(
           z.object({
@@ -1197,6 +1199,12 @@ registerCommand("hosp.tender", async (raw, ctx) => {
     }
     const pin = await verifyManagerPinForProperty(input.propertyId, input.managerPin ?? "");
     if (!pin.ok) return { ok: false, error: "Manager PIN required for credit", code: "PIN" };
+  }
+  let allowOversold = false;
+  if (input.stockOverridePin) {
+    const pin = await verifyManagerPinForProperty(input.propertyId, input.stockOverridePin);
+    if (!pin.ok) return { ok: false, error: "Manager PIN not accepted for stock override", code: "PIN" };
+    allowOversold = true;
   }
 
   try {
@@ -1249,6 +1257,15 @@ registerCommand("hosp.tender", async (raw, ctx) => {
         splits: input.splits,
       });
       if (!resolved.ok) throw new HospError(resolved.error, "TENDER");
+      await drainSoldStockTx(q, {
+        propertyId: input.propertyId,
+        orderId: order.id,
+        lines: billable
+          .filter((l) => l.menu_item_id && n(l.qty) > 0)
+          .map((l) => ({ lineId: l.id, menuItemId: l.menu_item_id!, qty: n(l.qty) })),
+        staffId: staffUuid(ctx),
+        allowOversold,
+      });
       const legs: HospTenderLeg[] = resolved.legs.map((l) =>
         l.tender === "city_ledger" ? { ...l, externalRef: input.partyName!.trim() } : l,
       );
@@ -1383,12 +1400,6 @@ registerCommand("hosp.tender", async (raw, ctx) => {
         aggregateId: out.checkId,
         payload: { lines: out.sold },
       });
-      void depleteStockForSoldLines({
-        propertyId: input.propertyId,
-        orderId: out.checkId,
-        lines: out.sold.map((s) => ({ lineId: s.menuItemId, menuItemId: s.menuItemId, qty: s.qty })),
-        staffId: ctx.actor.staffId,
-      }).catch((err) => console.error("[hosp.tender] pos.items_sold deplete failed", err));
       ctx.audit({
         action: "hosp.tender",
         entityType: "pos_order",

@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { runCommandRaw, sessionPropertyId } from "./api";
 import {
   useInventoryStore,
@@ -63,6 +64,8 @@ function mapMove(row: MoveDbRow): StockMovement {
         ? "pos_sale"
         : kind === "waste"
           ? "waste"
+          : kind === "issue"
+            ? "issue"
           : kind === "count"
             ? "count"
             : "adjust";
@@ -94,6 +97,56 @@ export async function hydrateInventoryFromApi(): Promise<
     moveRes.ok ? (moveRes.data.movements ?? []).map(mapMove) : [],
   );
   return { ok: true, count: skuRes.data.skus?.length ?? 0 };
+}
+
+/**
+ * Purchase receive on the server ledger (carton → bottles → ml). One idempotency key per bill
+ * so a retry never lands the same cartons twice; the local store refreshes from the server.
+ */
+export async function receivePurchaseRemote(input: {
+  billRef: string;
+  supplierName?: string;
+  lines: Array<{
+    skuId: string;
+    qty: number;
+    unitCost: number;
+    receiveUnit?: "carton" | "bottle" | "ea" | "ml";
+  }>;
+  idempotencyKey: string;
+}): Promise<{ ok: true; received: number } | { ok: false; error: string }> {
+  const propertyId = sessionPropertyId();
+  if (!propertyId) return { ok: false, error: "No active property" };
+  const lines = input.lines.filter((l) => /^[0-9a-f-]{36}$/i.test(l.skuId) && l.qty > 0);
+  if (lines.length === 0) return { ok: false, error: "No saved stock items on this bill" };
+  const res = await runCommandRaw<{ lines: Array<{ skuId: string }> }>("inventory.receivePurchase", {
+    propertyId,
+    billRef: input.billRef.trim().slice(0, 80) || "Purchase",
+    ...(input.supplierName?.trim() ? { supplierName: input.supplierName.trim().slice(0, 120) } : {}),
+    lines: lines.map((l) => ({
+      skuId: l.skuId,
+      unit: l.receiveUnit ?? "ea",
+      qty: l.qty,
+      ...(l.unitCost > 0 ? { unitCostBtn: l.unitCost } : {}),
+    })),
+    idempotencyKey: input.idempotencyKey,
+  });
+  if (!res.ok) return res;
+  const hydrated = await hydrateInventoryFromApi();
+  if (!hydrated.ok) {
+    console.error("[inventory] refresh after receive failed", hydrated.error);
+  }
+  return { ok: true, received: res.data.lines.length };
+}
+
+/** Purchase bill → server stock; staff see a toast either way (bill saves even if stock fails). */
+export async function landPurchaseStock(input: Parameters<typeof receivePurchaseRemote>[0]): Promise<void> {
+  const res = await receivePurchaseRemote(input);
+  if (res.ok) {
+    toast.success(`Stock received · ${res.received} line${res.received === 1 ? "" : "s"} on ${input.billRef}`);
+    return;
+  }
+  console.error("[inventory] purchase receive failed", { billRef: input.billRef, error: res.error });
+  toast.error(`Bill ${input.billRef} saved, but stock was NOT received: ${res.error}`);
 }
 
 export async function persistInventoryMove(input: {

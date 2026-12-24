@@ -101,14 +101,20 @@ export async function registerOwnerDashboardRoutes(app: FastifyInstance) {
     );
 
     const barVariances = await queryParams(
-      `SELECT a.property_id::text, p.name AS property_name, a.audit_date::text,
-              a.item_name, a.expected_ml, a.physical_ml, a.variance_ml
-       FROM v2.bar_bottle_audits a
-       JOIN v2.properties p ON p.id = a.property_id
+      `SELECT l.property_id::text, p.name AS property_name,
+              (c.accepted_at AT TIME ZONE 'Asia/Thimphu')::date::text AS audit_date,
+              s.name AS item_name, l.expected_ml, l.counted_ml AS physical_ml, l.variance_ml,
+              l.variance_nu, so.display_name AS outgoing_staff
+       FROM v2.bar_count_lines l
+       JOIN v2.bar_counts c ON c.id = l.count_id AND c.property_id = l.property_id
+       JOIN v2.inventory_skus s ON s.id = l.sku_id AND s.property_id = l.property_id
+       JOIN v2.properties p ON p.id = l.property_id
+       LEFT JOIN v2.staff so ON so.id = c.outgoing_staff_id
        WHERE p.organization_id = $1::uuid
          AND ($2::uuid IS NULL OR p.id = $2::uuid)
-         AND a.variance_ml < -50
-       ORDER BY a.audit_date DESC
+         AND c.status = 'accepted' AND c.kind = 'shift'
+         AND ((s.base_uom = 'ml' AND l.variance_ml < -50) OR (s.base_uom <> 'ml' AND l.variance_ml <= -1))
+       ORDER BY c.accepted_at DESC, l.variance_nu ASC
        LIMIT 10`,
       [auth.orgId, pid],
     );

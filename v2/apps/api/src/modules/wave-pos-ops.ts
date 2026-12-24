@@ -10,7 +10,7 @@
  *
  * All queries are parameterized ($1, $2, ...) and strictly scoped by property_id.
  */
-import { queryParams, requireDb } from "@hos-v2/db";
+import { queryParams, requireDb, withSqlTransaction, type TxQueryFn } from "@hos-v2/db";
 import { permission, sellQtyInBaseUnit, type BarSellSize } from "@hos-v2/domain";
 import { z } from "zod";
 import { assertPermission, assertProperty, idempotencyKeySchema } from "../platform/command.js";
@@ -342,91 +342,164 @@ export type SoldLineInput = {
   qty: number;
 };
 
-/**
- * Shared idempotent stock depletion helper for settled POS items (`pos.items_sold`).
- * Resolves `v2.menu_items.inventory_sku_code` + `sell_size` and posts `sale` movements
- * keyed by `pos_sale:<orderId>:<lineId>` so replays never double-deplete.
- */
-export async function depleteStockForSoldLines(input: {
-  propertyId: string;
-  orderId: string;
-  lines: SoldLineInput[];
-  staffId?: string | null;
-}): Promise<Array<{ lineId: string; skuCode: string; qtyDelta: number; idempotent: boolean }>> {
-  if (!requireDb().ok || input.lines.length === 0) return [];
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  const menuIds = [...new Set(input.lines.map((l) => l.menuItemId).filter((id) => uuidRegex.test(id)))];
-  if (menuIds.length === 0) return [];
+export type DrainedLine = {
+  lineId: string;
+  skuCode: string;
+  qtyDelta: number;
+  idempotent: boolean;
+  oversold: boolean;
+};
 
-  const staffId = input.staffId && uuidRegex.test(input.staffId) ? input.staffId : null;
-  const links = await queryParams<{
-    menu_item_id: string;
-    sell_size: string | null;
-    sku_id: string;
-    sku_code: string;
-    pour_ml: string | number | null;
-  }>(
+/** Thrown inside a settle transaction so the whole settle rolls back. */
+export class StockShortError extends Error {
+  readonly code = "STOCK_SHORT";
+  constructor(readonly shortages: Array<{ skuCode: string; name: string; needBase: number; haveBase: number }>) {
+    super(
+      `Bar stock short: ${shortages
+        .map((s) => `${s.name} needs ${s.needBase}, shelf has ${s.haveBase}`)
+        .join("; ")}. Recount or get a manager PIN override.`,
+    );
+  }
+}
+
+const UUID_ANY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type SkuLink = {
+  menu_item_id: string;
+  sell_size: string | null;
+  sku_id: string;
+  sku_code: string;
+  sku_name: string;
+  pour_ml: string | number | null;
+  pack_size: string | number | null;
+  case_size: string | number | null;
+  base_uom: string;
+  on_hand_qty: string | number;
+};
+
+function asSellSize(v: string | null): BarSellSize {
+  return v === "pek" || v === "bottle" || v === "case" ? v : "single";
+}
+
+function numOrNull(v: string | number | null): number | null {
+  if (v == null) return null;
+  const x = Number(v);
+  return Number.isFinite(x) && x > 0 ? x : null;
+}
+
+/**
+ * Atomic stock depletion for settled POS lines. Runs inside the caller's settle transaction:
+ * locks every linked SKU row (ordered by id to avoid deadlocks), converts pek / bottle / case
+ * into base ml with the SKU's bottle and case size, refuses short stock unless `allowOversold`
+ * (manager PIN verified by the caller), and keys movements `pos_sale:<orderId>:<lineId>`.
+ */
+export async function drainSoldStockTx(
+  q: TxQueryFn,
+  input: {
+    propertyId: string;
+    orderId: string;
+    lines: SoldLineInput[];
+    staffId?: string | null;
+    allowOversold: boolean;
+  },
+): Promise<DrainedLine[]> {
+  const menuIds = [...new Set(input.lines.map((l) => l.menuItemId).filter((id) => UUID_ANY.test(id)))];
+  if (menuIds.length === 0) return [];
+  const ledger = await q<{ reg: string | null }>(`SELECT to_regclass('v2.inventory_skus')::text AS reg`);
+  if (!ledger[0]?.reg) return [];
+
+  const staffId = input.staffId && UUID_ANY.test(input.staffId) ? input.staffId : null;
+  const links = await q<SkuLink>(
     `SELECT m.id::text AS menu_item_id, m.sell_size,
-            s.id::text AS sku_id, s.code AS sku_code, s.pour_ml
-       FROM v2.menu_items m
-       JOIN v2.inventory_skus s
-         ON s.property_id = m.property_id
-        AND upper(s.code) = upper(m.inventory_sku_code)
-      WHERE m.property_id = $1::uuid
+            s.id::text AS sku_id, s.code AS sku_code, s.name AS sku_name, s.pour_ml,
+            s.pack_size, s.case_size, s.base_uom, s.on_hand_qty
+       FROM v2.inventory_skus s
+       JOIN v2.menu_items m
+         ON m.property_id = s.property_id
+        AND upper(m.inventory_sku_code) = upper(s.code)
+      WHERE s.property_id = $1::uuid
         AND m.id = ANY($2::uuid[])
-        AND m.inventory_sku_code IS NOT NULL`,
+      ORDER BY s.id
+      FOR UPDATE OF s`,
     [input.propertyId, menuIds],
   );
+  if (links.length === 0) return [];
   const byMenu = new Map(links.map((r) => [r.menu_item_id, r]));
 
-  const depleted: Array<{ lineId: string; skuCode: string; qtyDelta: number; idempotent: boolean }> = [];
+  type Plan = { line: SoldLineInput; link: SkuLink; baseQty: number; key: string };
+  const plans: Plan[] = [];
   for (const line of input.lines) {
     const link = byMenu.get(line.menuItemId);
     if (!link) continue;
-
-    const sellSize: BarSellSize =
-      link.sell_size === "pek" || link.sell_size === "bottle" || link.sell_size === "case"
-        ? link.sell_size
-        : "single";
     const drained = sellQtyInBaseUnit({
-      sellSize,
+      sellSize: asSellSize(link.sell_size),
       qty: line.qty,
-      pourMl: link.pour_ml != null ? Number(link.pour_ml) : undefined,
+      pourMl: numOrNull(link.pour_ml) ?? undefined,
+      bottleSizeMl: link.base_uom === "ml" ? numOrNull(link.pack_size) : null,
+      bottlesPerCase: numOrNull(link.case_size),
     });
-    if (!drained.ok || drained.baseQty <= 0) continue;
+    if (!drained.ok) throw new Error(`${link.sku_name}: ${drained.error}`);
+    if (drained.baseQty <= 0) continue;
+    plans.push({ line, link, baseQty: drained.baseQty, key: `pos_sale:${input.orderId}:${line.lineId}` });
+  }
+  if (plans.length === 0) return [];
 
-    const qtyDelta = -Math.abs(drained.baseQty);
-    const idempotencyKey = `pos_sale:${input.orderId}:${line.lineId}`;
-    const moved = await queryParams<{ movement_id: string }>(
-      `WITH ins AS (
-         INSERT INTO v2.stock_movements
-           (property_id, sku_id, kind, qty_delta, note, idempotency_key, created_by_staff_id)
-         VALUES ($1::uuid, $2::uuid, 'sale', $3, $4, $5, $6::uuid)
-         ON CONFLICT (property_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-         RETURNING id, qty_delta
-       )
-       UPDATE v2.inventory_skus s
-       SET on_hand_qty = s.on_hand_qty + ins.qty_delta, updated_at = now()
-       FROM ins
-       WHERE s.id = $2::uuid AND s.property_id = $1::uuid
-       RETURNING ins.id AS movement_id`,
+  const existing = await q<{ idempotency_key: string }>(
+    `SELECT idempotency_key FROM v2.stock_movements
+      WHERE property_id = $1::uuid AND idempotency_key = ANY($2::text[])`,
+    [input.propertyId, plans.map((p) => p.key)],
+  );
+  const done = new Set(existing.map((r) => r.idempotency_key));
+
+  const needBySku = new Map<string, { link: SkuLink; need: number }>();
+  for (const p of plans) {
+    if (done.has(p.key)) continue;
+    const cur = needBySku.get(p.link.sku_id) ?? { link: p.link, need: 0 };
+    cur.need += p.baseQty;
+    needBySku.set(p.link.sku_id, cur);
+  }
+  const shortages = [...needBySku.values()]
+    .filter((x) => Number(x.link.on_hand_qty) + 1e-9 < x.need)
+    .map((x) => ({
+      skuCode: x.link.sku_code,
+      name: x.link.sku_name,
+      needBase: Math.round(x.need * 1000) / 1000,
+      haveBase: Math.round(Number(x.link.on_hand_qty) * 1000) / 1000,
+    }));
+  if (shortages.length > 0 && !input.allowOversold) throw new StockShortError(shortages);
+  const shortSkus = new Set(shortages.map((s) => s.skuCode));
+
+  const out: DrainedLine[] = [];
+  for (const p of plans) {
+    const oversold = shortSkus.has(p.link.sku_code);
+    if (done.has(p.key)) {
+      out.push({ lineId: p.line.lineId, skuCode: p.link.sku_code, qtyDelta: -p.baseQty, idempotent: true, oversold: false });
+      continue;
+    }
+    await q(
+      `INSERT INTO v2.stock_movements
+         (property_id, sku_id, kind, qty_delta, ref_type, ref_id, note, reason, oversold,
+          idempotency_key, created_by_staff_id)
+       VALUES ($1::uuid, $2::uuid, 'sale', $3, 'pos_order', $4::uuid, $5, 'pos_sale', $6, $7, $8::uuid)`,
       [
         input.propertyId,
-        link.sku_id,
-        qtyDelta,
-        `POS order ${input.orderId} (${link.sku_code})`,
-        idempotencyKey,
+        p.link.sku_id,
+        -p.baseQty,
+        UUID_ANY.test(input.orderId) ? input.orderId : null,
+        `POS order ${input.orderId.slice(0, 8)} · ${p.line.qty} × ${asSellSize(p.link.sell_size)}`,
+        oversold,
+        p.key,
         staffId,
       ],
     );
-    depleted.push({
-      lineId: line.lineId,
-      skuCode: link.sku_code,
-      qtyDelta,
-      idempotent: moved.length === 0,
-    });
+    await q(
+      `UPDATE v2.inventory_skus SET on_hand_qty = on_hand_qty - $3, updated_at = now()
+        WHERE id = $1::uuid AND property_id = $2::uuid`,
+      [p.link.sku_id, input.propertyId, p.baseQty],
+    );
+    out.push({ lineId: p.line.lineId, skuCode: p.link.sku_code, qtyDelta: -p.baseQty, idempotent: false, oversold });
   }
-  return depleted;
+  return out;
 }
 
 registerCommand("pos.itemsSold.deplete", async (raw, ctx) => {
@@ -452,13 +525,23 @@ registerCommand("pos.itemsSold.deplete", async (raw, ctx) => {
   if (denied) return denied;
   if (!requireDb().ok) return dbRequiredError();
 
-  const depleted = await depleteStockForSoldLines({
-    propertyId: input.propertyId,
-    orderId: input.orderId,
-    lines: input.lines,
-    staffId: ctx.actor.staffId,
-  });
-  return { ok: true, data: { depleted } };
+  try {
+    const depleted = await withSqlTransaction((q) =>
+      drainSoldStockTx(q, {
+        propertyId: input.propertyId,
+        orderId: input.orderId,
+        lines: input.lines,
+        staffId: ctx.actor.staffId,
+        allowOversold: false,
+      }),
+    );
+    return { ok: true, data: { depleted } };
+  } catch (e) {
+    if (e instanceof StockShortError) return { ok: false, error: e.message, code: e.code };
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error("[pos.itemsSold.deplete]", { orderId: input.orderId, err: msg });
+    return { ok: false, error: `Stock deplete failed: ${msg}`, code: "STOCK_PERSIST" };
+  }
 });
 
 /* ── Print Jobs Queue (FOR UPDATE SKIP LOCKED) ───────────────────────────── */

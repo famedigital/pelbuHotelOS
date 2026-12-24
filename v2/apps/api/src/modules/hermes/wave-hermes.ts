@@ -742,6 +742,7 @@ registerCommand("hermes.putAlerts", async (raw, ctx) => {
               "invoice_issued",
               "hk_dirty",
               "night_audit",
+              "bar_variance",
             ]),
             enabled: z.boolean(),
             sendAt: z.string().nullable(),

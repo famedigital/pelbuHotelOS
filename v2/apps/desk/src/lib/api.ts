@@ -242,7 +242,7 @@ export async function runCommandRaw<T>(
   command: string,
   input: Record<string, unknown>,
   opts?: { signal?: AbortSignal },
-): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+): Promise<{ ok: true; data: T } | { ok: false; error: string; code?: string }> {
   commandsInFlight += 1;
   try {
     return await runCommandRawInner<T>(command, input, opts);
@@ -255,7 +255,7 @@ async function runCommandRawInner<T>(
   command: string,
   input: Record<string, unknown>,
   opts?: { signal?: AbortSignal },
-): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+): Promise<{ ok: true; data: T } | { ok: false; error: string; code?: string }> {
   try {
     const propertyId = sessionPropertyId();
     const token = sessionBearer();
@@ -282,8 +282,14 @@ async function runCommandRawInner<T>(
       { retries: 1, timeoutMs: 15_000 },
     );
     noteUnauthorized(res.status, "/v1/command");
-    const body = (await res.json()) as { ok: boolean; data?: T; error?: string };
-    if (!body.ok) return { ok: false, error: body.error ?? `Command ${command} failed` };
+    const body = (await res.json()) as { ok: boolean; data?: T; error?: string; code?: string };
+    if (!body.ok) {
+      return {
+        ok: false,
+        error: body.error ?? `Command ${command} failed`,
+        ...(body.code ? { code: body.code } : {}),
+      };
+    }
     return { ok: true, data: body.data as T };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

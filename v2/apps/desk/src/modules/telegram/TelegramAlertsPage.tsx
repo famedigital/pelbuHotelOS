@@ -43,6 +43,11 @@ const CATALOG: {
     title: "Night audit",
     blurb: "Day-close flash to manager/GM",
   },
+  {
+    kind: "bar_variance",
+    title: "Bar count variance",
+    blurb: "Bottles short past 2 pegs or Nu 500 when a bar count is accepted",
+  },
 ];
 
 const ROLE_OPTS = ["fo", "hk", "kitchen", "manager", "gm", "agent"] as const;

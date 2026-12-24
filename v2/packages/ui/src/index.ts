@@ -41,6 +41,7 @@ export const SIDEBAR_GROUPS = [
       "stock",
       "stock-add",
       "new-spirit",
+      "bar-stock",
     ],
   },
   {

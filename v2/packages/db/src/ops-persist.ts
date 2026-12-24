@@ -3,6 +3,7 @@
  * SOURCE-MAP: REINVENT — schema v2; domain formulas stay in @hos-v2/domain.
  */
 import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { receiveQtyInBaseUnit } from "@hos-v2/domain";
 import type { Db } from "./client.js";
 import {
   attendancePunches,
@@ -31,6 +32,9 @@ import {
 function money(n: number): string {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
+
+/** Rolls back the whole cash bill when a stock line cannot be received. */
+class StockReceiveError extends Error {}
 
 export type PersistedAdvance = {
   id: string;
@@ -485,6 +489,9 @@ export async function postCashBillPersist(
       unitCostBtn: number;
       lineTotalBtn: number;
       stallNo?: string;
+      /** When set, the line lands on the stock ledger as a `receive` movement in the same transaction. */
+      skuId?: string;
+      receiveUnit?: "carton" | "bottle" | "ea" | "ml";
     }>;
   },
 ): Promise<{ ok: true; billId: string; replay: boolean } | { ok: false; error: string }> {
@@ -544,10 +551,45 @@ export async function postCashBillPersist(
             stallNo: it.stallNo ?? null,
           })),
         );
+        for (const [i, it] of input.items.entries()) {
+          if (!it.skuId) continue;
+          const skuRows = (await tx.execute(
+            sql`select name, base_uom, pack_size::text as pack_size, case_size::text as case_size
+                  from v2.inventory_skus
+                 where id = ${it.skuId}::uuid and property_id = ${input.propertyId}::uuid and active
+                 for update`,
+          )) as unknown as Array<{ name: string; base_uom: string; pack_size: string | null; case_size: string | null }>;
+          const sku = skuRows[0];
+          if (!sku) throw new StockReceiveError(`Stock item for "${it.itemName}" not found`);
+          const bottleMl = sku.base_uom === "ml" && Number(sku.pack_size) > 0 ? Number(sku.pack_size) : null;
+          const perCase = Number(sku.case_size) > 0 ? Math.round(Number(sku.case_size)) : null;
+          const landed = receiveQtyInBaseUnit({
+            unit: it.receiveUnit ?? (bottleMl ? "bottle" : "ea"),
+            amount: it.qty,
+            bottleSizeMl: bottleMl,
+            bottlesPerCase: perCase,
+          });
+          if (!landed.ok) throw new StockReceiveError(`${sku.name}: ${landed.error}`);
+          const unitCostBase = Math.round((it.lineTotalBtn / landed.baseQty) * 10_000) / 10_000;
+          await tx.execute(
+            sql`insert into v2.stock_movements
+                  (property_id, sku_id, kind, reason, qty_delta, unit_cost, ref_type, ref_id, note, idempotency_key)
+                values (${input.propertyId}::uuid, ${it.skuId}::uuid, 'receive', 'purchase', ${landed.baseQty},
+                        ${unitCostBase}, 'procurement_bill', ${billId}::uuid,
+                        ${`${input.billNo} · ${it.qty} ${it.receiveUnit ?? it.unit}`},
+                        ${`cash_bill:${input.idempotencyKey}:${i}`})`,
+          );
+          await tx.execute(
+            sql`update v2.inventory_skus
+                   set on_hand_qty = on_hand_qty + ${landed.baseQty}, cost_per_base = ${unitCostBase}, updated_at = now()
+                 where id = ${it.skuId}::uuid and property_id = ${input.propertyId}::uuid`,
+          );
+        }
       }
     });
     return { ok: true, billId, replay: false };
   } catch (err) {
+    if (err instanceof StockReceiveError) return { ok: false, error: err.message };
     const msg = err instanceof Error ? err.message : String(err);
     if (/unique|duplicate/i.test(msg)) {
       const again = await db

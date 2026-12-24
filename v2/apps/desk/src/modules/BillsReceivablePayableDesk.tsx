@@ -755,7 +755,7 @@ export function BillsReceivablePayableDesk() {
 
           {billsOpen && ledger ? (
             <div
-              className="absolute inset-x-0 top-12 z-30 mx-auto max-h-[min(70vh,560px)] w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[var(--hos-elevated-shadow)]"
+              className="absolute inset-x-0 top-12 z-30 mx-auto max-h-[min(70dvh,560px)] w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] shadow-[var(--hos-elevated-shadow)]"
               data-testid="bills-status-modal"
             >
               <div className="flex items-start justify-between gap-3 border-b border-[var(--hos-line)] px-4 py-3 text-[12px]">
@@ -791,7 +791,7 @@ export function BillsReceivablePayableDesk() {
                   </button>
                 ))}
               </div>
-              <div className="max-h-[min(52vh,420px)] overflow-y-auto">
+              <div className="max-h-[min(52dvh,420px)] overflow-y-auto">
                 {statusBills.length === 0 ? (
                   <p className="px-4 py-8 text-center text-[12px] text-[var(--hos-ink-3)]">No bills</p>
                 ) : (
@@ -838,7 +838,7 @@ export function BillsReceivablePayableDesk() {
 
           {voucherOpen ? (
             <div
-              className="absolute inset-x-0 top-12 z-20 mx-auto max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-4 text-[12px] shadow-[var(--hos-elevated-shadow)]"
+              className="absolute inset-x-0 top-12 z-20 mx-auto max-h-[80dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-[12px] shadow-[var(--hos-elevated-shadow)]"
               data-testid="bills-voucher-panel"
             >
               <div className="mb-3 flex items-center justify-between">

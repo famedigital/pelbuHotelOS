@@ -11,7 +11,10 @@ import {
   Map as FloorMapIcon,
   Receipt,
   Wallet,
+  Wine,
 } from "lucide-react";
+import { fetchCountCurrent, type BarStaff, type CountItem } from "../../lib/bar-stock-api";
+import { BarIssuePanel } from "../bar-stock/BarIssuePanel";
 import { type AmbientTable } from "./AmbientTableStrip";
 import { FloorTableBoard } from "./FloorTableBoard";
 import {
@@ -80,7 +83,7 @@ import {
   type FloorMenuDto,
 } from "../../lib/pos-hosp/hospitality-client";
 import { printGuestCheck } from "../../lib/pos-thermal-print";
-import { drainBarStockForFired, useFnbStore } from "../../lib/fnb-store";
+import { useFnbStore } from "../../lib/fnb-store";
 import { useFrontOfficeStore } from "../../lib/front-office-store";
 import { newIdempotencyKey } from "../../lib/api";
 import type { HospitalityInHouseRoom } from "./HospitalityPaySheet";
@@ -138,6 +141,9 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
   const [reprinting, setReprinting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [moveTableOpen, setMoveTableOpen] = useState(false);
+  const [barLogOpen, setBarLogOpen] = useState(false);
+  const [barLists, setBarLists] = useState<{ items: CountItem[]; staff: BarStaff[] } | null>(null);
+  const [barLogErr, setBarLogErr] = useState("");
   const [movingTable, setMovingTable] = useState(false);
   const [ask, setAsk] = useState<FloorMenuDto | null>(null);
   const [qty, setQty] = useState(1);
@@ -158,6 +164,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
   }, [payOpen, orgId]);
   const [payBusy, setPayBusy] = useState(false);
   const [payErr, setPayErr] = useState("");
+  const [payStockShort, setPayStockShort] = useState(false);
   const [err, setErr] = useState("");
   const [adding, setAdding] = useState(false);
   const [changeTarget, setChangeTarget] = useState<ChangeTarget | null>(null);
@@ -602,10 +609,6 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
         speakFloorEvent("kot_failed", tableLabel || "Counter");
         return;
       }
-      const stock = drainBarStockForFired(r.fired, `POS ${tableLabel || "Counter"} · ${r.jobIds.join(",")}`);
-      if (!stock.ok) {
-        toast.error(`Fired, but bar stock not deducted — ${stock.error}`);
-      }
       printKotSlips(r);
       speakFloorEvent("kot_queued", tableLabel || "Counter");
       window.setTimeout(() => setFireStatus(""), 3200);
@@ -684,6 +687,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
   function openPay() {
     playMechanicalClick();
     setPayErr("");
+    setPayStockShort(false);
     if (!activeCheck || approvedLines.length === 0) {
       setErr("Add dishes first (Alt+L), then Pay");
       return;
@@ -724,16 +728,19 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
       partyName: payload.partyName,
       bookingId: payload.bookingId,
       managerPin: payload.managerPin,
+      stockOverridePin: payload.stockOverridePin,
       splits: payload.mop === "split" ? payload.splits : undefined,
       idempotencyKey: key,
     });
     setPayBusy(false);
     if (!r.ok) {
       setPayErr(r.error);
+      if (r.code === "STOCK_SHORT") setPayStockShort(true);
       toast.error(r.error);
       return;
     }
     payKeyRef.current = null;
+    setPayStockShort(false);
     if (!r.replay && r.lines.length > 0) {
       const room = payload.bookingId
         ? inHouseRooms.find((x) => x.bookingId === payload.bookingId)
@@ -942,6 +949,32 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
     </button>
   ) : null;
 
+  const openBarLog = () => {
+    playMechanicalClick();
+    setBarLogErr("");
+    setBarLogOpen(true);
+    void fetchCountCurrent().then((r) => {
+      if (!r.ok) {
+        setBarLogErr(r.error);
+        return;
+      }
+      setBarLists({ items: r.data.items, staff: r.data.staff });
+    });
+  };
+
+  const barLogBtn = (
+    <button
+      type="button"
+      data-testid="hospitality-bar-log"
+      title="Staff drink / spill / comp — log a bottle out with no bill"
+      className="inline-flex items-center gap-1 rounded-xl bg-[color:var(--jewel-saffron)] px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 cursor-pointer"
+      onClick={openBarLog}
+    >
+      <Wine className="h-3.5 w-3.5" strokeWidth={2.25} />
+      Bar log
+    </button>
+  );
+
   const floorBoard = (
     <FloorTableBoard
       tables={liveTables}
@@ -1062,6 +1095,33 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
         onSelect={(id) => void selectTable(id)}
         onClear={(_tableId, checkId) => void onClearCheck(checkId)}
       />
+      {barLogOpen ? (
+        <div className="fixed inset-0 z-[430] flex flex-col justify-end" data-overlay data-testid="hospitality-bar-log-sheet">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/40"
+            aria-label="Close bar log"
+            onClick={() => setBarLogOpen(false)}
+          />
+          <div className="relative z-10 mx-auto max-h-[min(88dvh,760px)] w-full max-w-xl overflow-y-auto rounded-t-[1.5rem] bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl dark:bg-slate-950">
+            {barLogErr ? (
+              <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-[12.5px] font-semibold text-rose-700" role="alert">
+                {barLogErr}
+              </p>
+            ) : null}
+            {barLists ? (
+              <BarIssuePanel
+                items={barLists.items}
+                staff={barLists.staff}
+                onDone={() => setBarLogOpen(false)}
+                onClose={() => setBarLogOpen(false)}
+              />
+            ) : !barLogErr ? (
+              <div className="h-40 animate-pulse rounded-2xl bg-slate-100 dark:bg-slate-900" aria-busy />
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {moveTableOpen ? (
         <div className="fixed inset-0 z-[430] flex flex-col justify-end" data-overlay data-testid="hospitality-move-table">
           <button
@@ -1162,9 +1222,11 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
         rooms={inHouseRooms}
         busy={payBusy}
         error={payErr}
+        stockShort={payStockShort}
         onClose={() => {
           setPayOpen(false);
           setPayErr("");
+          setPayStockShort(false);
         }}
         onPickTable={() => {
           setPayOpen(false);
@@ -1244,6 +1306,7 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
                   </p>
                 </div>
                 <div className="mb-1 flex items-center gap-2">
+                  {barLogBtn}
                   {recentBtn}
                   <p className="text-[11px] tabular-nums text-slate-400">
                     {tables.filter((t) => t.stage && t.stage !== "free").length}/{tables.length} live
@@ -1319,14 +1382,15 @@ export function HospitalityTouchTill({ propertyId, compact, onRecent }: Props) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5 pr-1.5">
         {err ? <p className="shrink-0 px-1 pb-1 text-xs text-rose-600">{err}</p> : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-900/5 dark:bg-slate-950 dark:ring-white/10">
-          {recentBtn ? (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-2.5 py-1.5 dark:border-white/10">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Floor
-              </p>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-2.5 py-1.5 dark:border-white/10">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+              Floor
+            </p>
+            <div className="flex items-center gap-2">
+              {barLogBtn}
               {recentBtn}
             </div>
-          ) : null}
+          </div>
           <div className="min-h-0 flex-1 overflow-hidden p-2.5">{floorBoard}</div>
         </div>
       </div>

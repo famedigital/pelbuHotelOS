@@ -32,16 +32,6 @@ const handoverBody = z.object({
   incomingStaff: z.string().max(120).optional().nullable(),
 });
 
-const barAuditBody = z.object({
-  auditDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  itemName: z.string().min(1).max(160),
-  skuCode: z.string().max(64).optional().nullable(),
-  bottleMl: z.number().int().positive().default(750),
-  expectedMl: z.number().min(0),
-  physicalMl: z.number().min(0),
-  notes: z.string().max(400).optional().nullable(),
-});
-
 const disciplineBody = z.object({
   staffId: z.string().uuid().optional().nullable(),
   staffName: z.string().min(1).max(120),
@@ -252,31 +242,12 @@ export async function registerHotelOpsSuiteRoutes(app: FastifyInstance) {
   app.post("/v1/ops/bar-audits", async (req, reply) => {
     const auth = requireSession(req);
     if (!auth.ok) return reply.code(auth.code).send({ ok: false, error: auth.error });
-    const parsed = barAuditBody.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ ok: false, error: "Invalid bar audit payload", issues: parsed.error.issues });
-    }
-    const b = parsed.data;
-    const varianceMl = b.physicalMl - b.expectedMl;
-    const rows = await queryParams<{ id: string }>(
-      `INSERT INTO v2.bar_bottle_audits
-         (property_id, audit_date, item_name, sku_code, bottle_ml, expected_ml, physical_ml, variance_ml, audited_by, notes)
-       VALUES ($1::uuid, COALESCE($2::date, CURRENT_DATE), $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING id::text AS id`,
-      [
-        auth.session.propertyId,
-        b.auditDate ?? null,
-        b.itemName.trim(),
-        b.skuCode ?? null,
-        b.bottleMl,
-        b.expectedMl,
-        b.physicalMl,
-        varianceMl,
-        auth.session.staffName ?? "staff",
-        b.notes ?? null,
-      ],
-    );
-    return reply.send({ ok: true, id: rows[0]?.id, varianceMl });
+    // Manual "expected" let anyone type away a loss; expected now comes only from the ledger.
+    return reply.code(410).send({
+      ok: false,
+      code: "BAR_AUDIT_RETIRED",
+      error: "Manual bar audits are retired. Use Bar stock → Shift count (blind, two PINs).",
+    });
   });
 
   // ---- PHASE 4: 3-Strike Disciplinary Log ----

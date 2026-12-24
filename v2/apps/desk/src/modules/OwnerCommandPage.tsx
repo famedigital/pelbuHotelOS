@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Building2, AlertTriangle, Printer, CheckCircle2 } from "lucide-react";
 import { Button, GlassPanel, KpiCard, ModuleFrame } from "@hos-v2/ui";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { API_BASE } from "../lib/api";
 import { readHotelToken } from "../lib/auth-session";
@@ -41,7 +42,16 @@ type OverviewData = {
   };
   properties: PropertyRow[];
   alerts: {
-    barVariances: Array<{ property_name: string; audit_date: string; item_name: string; expected_ml: number; physical_ml: number; variance_ml: number }>;
+    barVariances: Array<{
+      property_name: string;
+      audit_date: string;
+      item_name: string;
+      expected_ml: number;
+      physical_ml: number;
+      variance_ml: number;
+      variance_nu: number | string | null;
+      outgoing_staff: string | null;
+    }>;
     handoversPendingReview: Array<{ id: string; property_name: string; business_date: string; window_code: string; cash_counted: number; expected_cash: number | null; outgoing_staff: string }>;
   };
 };
@@ -250,16 +260,24 @@ export function OwnerCommandPage() {
 
             <GlassPanel className="p-4">
               <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--hos-ink)]">
-                <AlertTriangle className="size-4 text-rose-600" /> Bar Bottle Variance (&gt;50 ml) ({overview?.alerts.barVariances.length ?? 0})
+                <AlertTriangle className="size-4 text-rose-600" /> Bar count shortages ({overview?.alerts.barVariances.length ?? 0})
+                <Link to="/bar-stock?tab=owner" className="ml-auto text-[11px] font-semibold text-[var(--hos-primary)]">
+                  Bar stock →
+                </Link>
               </h3>
               {(overview?.alerts.barVariances ?? []).length === 0 ? (
-                <p className="text-xs text-[var(--hos-ink-3)]">No significant bar variance alerts.</p>
+                <p className="text-xs text-[var(--hos-ink-3)]">No bottles short at accepted shift counts.</p>
               ) : (
                 <div className="space-y-1.5 text-xs">
                   {overview?.alerts.barVariances.map((v, i) => (
                     <div key={i} className="flex justify-between rounded-lg border border-[var(--hos-line)] p-2">
-                      <span>{v.property_name} · {v.item_name} ({v.audit_date})</span>
-                      <span className="font-mono font-semibold text-rose-700">{v.variance_ml} ml</span>
+                      <span>
+                        {v.property_name} · {v.item_name} ({v.audit_date})
+                        {v.outgoing_staff ? ` · ${v.outgoing_staff}` : ""}
+                      </span>
+                      <span className="font-mono font-semibold text-rose-700">
+                        {Number(v.variance_ml)} {Number(v.variance_nu) ? `· ${fmt(v.variance_nu)}` : ""}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -517,9 +535,16 @@ export function OwnerCommandPage() {
           </GlassPanel>
 
           <GlassPanel className="p-4">
-            <h3 className="mb-3 text-sm font-semibold">Nightly Bar Bottle Audits ({opsBarAudits.length})</h3>
+            <h3 className="mb-1 text-sm font-semibold">Manual bar audits — history ({opsBarAudits.length})</h3>
+            <p className="mb-3 text-[11px] text-[var(--hos-ink-3)]">
+              Retired. New counts are blind and signed by two bartenders on{" "}
+              <Link to="/bar-stock?tab=count" className="font-semibold text-[var(--hos-primary)]">
+                Bar stock
+              </Link>
+              .
+            </p>
             {opsBarAudits.length === 0 ? (
-              <p className="text-xs text-[var(--hos-ink-3)]">No bar bottle audits recorded yet.</p>
+              <p className="text-xs text-[var(--hos-ink-3)]">No manual audits on record.</p>
             ) : (
               <div className="space-y-2 text-xs">
                 {opsBarAudits.map((a) => (

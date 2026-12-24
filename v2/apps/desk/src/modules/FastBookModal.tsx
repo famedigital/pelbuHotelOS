@@ -39,6 +39,10 @@ import {
 } from "../lib/rate-sheet-inventory";
 import { fastBookProfileFor, type FastBookProfileId } from "../lib/agent-picker";
 import { holdDeskRoom, releaseDeskHold } from "../lib/room-hold";
+import {
+  predictNearbyPartySet,
+  rankNearbyRooms,
+} from "../lib/nearby-party-rooms";
 import { AgentCombobox, type AgentComboboxHandle } from "../components/AgentCombobox";
 import { FastBookAgentPanel, type FastBookAgentDone } from "./fastbook/FastBookAgentPanel";
 
@@ -520,18 +524,63 @@ export function FastBookModal() {
       checkIn,
       checkOut,
     } as Stay;
-    return rooms
-      .filter(
-        (r) =>
-          normalizeRoomTypeCode(r.typeCode) === want &&
-          (r.id === keepRoomId || roomOpenForStay(stays, r, probe)) &&
-          (keepRoomId ? r.id === keepRoomId || !claimedRoomIds.has(r.id) : !claimedRoomIds.has(r.id)),
-      )
-      .sort((a, b) => {
-        const rank = (h: string) =>
-          h === "inspected" ? 0 : h === "clean" ? 1 : h === "dirty" ? 2 : 3;
-        return rank(a.hkStatus) - rank(b.hkStatus) || a.number.localeCompare(b.number);
+    const free = rooms.filter(
+      (r) =>
+        normalizeRoomTypeCode(r.typeCode) === want &&
+        (r.id === keepRoomId || roomOpenForStay(stays, r, probe)) &&
+        (keepRoomId ? r.id === keepRoomId || !claimedRoomIds.has(r.id) : !claimedRoomIds.has(r.id)),
+    );
+    const anchors = rooms.filter((r) => claimedRoomIds.has(r.id) && r.id !== keepRoomId);
+    if (roomsCount > 1 && anchors.length > 0) {
+      const ranked = rankNearbyRooms(free, anchors, free.length);
+      const order = new Map(ranked.map((row, i) => [row.room.id, i]));
+      return [...free].sort(
+        (a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999) || a.number.localeCompare(b.number),
+      );
+    }
+    return free.sort((a, b) => {
+      const rank = (h: string) =>
+        h === "inspected" ? 0 : h === "clean" ? 1 : h === "dirty" ? 2 : 3;
+      return rank(a.hkStatus) - rank(b.hkStatus) || a.number.localeCompare(b.number);
+    });
+  };
+
+  const selectedPartyRooms = rooms.filter((r) => claimedRoomIds.has(r.id));
+  const nearbyPrediction =
+    roomsCount > 1 && selectedPartyRooms.length === 0
+      ? predictNearbyPartySet(
+          roomLines.map((line) => ({
+            candidates: candidatesForType(line.typeCode),
+          })),
+        )
+      : null;
+
+  const applyHeldRoom = async (idx: number, roomId: string) => {
+    const line = roomLines[idx];
+    if (!line) return false;
+    const lineKey = line.key;
+    if (!roomId) {
+      await releaseDeskHold(holdTokens.current[lineKey]);
+      delete holdTokens.current[lineKey];
+      setRoomLines((prev) => prev.map((l, i) => (i === idx ? { ...l, roomId: "" } : l)));
+      return true;
+    }
+    const held = await holdDeskRoom({
+      deskRoomId: roomId,
+      checkIn,
+      checkOut,
+      previousToken: holdTokens.current[lineKey],
+    });
+    if (!held.ok) {
+      const room = rooms.find((r) => r.id === roomId);
+      toast.error(`Room ${room?.number ?? ""} was just taken`, {
+        description: held.error,
       });
+      return false;
+    }
+    holdTokens.current[lineKey] = held.holdToken;
+    setRoomLines((prev) => prev.map((l, i) => (i === idx ? { ...l, roomId } : l)));
+    return true;
   };
 
   const mixSummary = useMemo(() => {
@@ -1017,6 +1066,35 @@ export function FastBookModal() {
                 <span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--hos-ink-3)]">
                   Room assignment · by type
                 </span>
+                {roomsCount > 1 && nearbyPrediction ? (
+                  <div
+                    className="rounded-xl border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2.5 py-2"
+                    data-testid="fast-book-nearby-set"
+                  >
+                    <p className="m-0 text-[11px] font-semibold text-[var(--hos-ink)]">
+                      Suggested together · {nearbyPrediction.map((r) => r.number).join(" · ")}
+                    </p>
+                    <p className="m-0 mt-0.5 text-[10px] text-[var(--hos-ink-3)]">
+                      Nearby rooms for this party. Tap to hold them.
+                    </p>
+                    <button
+                      type="button"
+                      className="hos-btn-tactile mt-1.5 rounded-lg border border-[var(--hos-line)] bg-[var(--hos-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--hos-ink)]"
+                      onClick={() => {
+                        void (async () => {
+                          for (let i = 0; i < nearbyPrediction.length; i += 1) {
+                            const room = nearbyPrediction[i];
+                            if (!room) continue;
+                            const ok = await applyHeldRoom(i, room.id);
+                            if (!ok) return;
+                          }
+                        })();
+                      }}
+                    >
+                      Use nearby rooms
+                    </button>
+                  </div>
+                ) : null}
                 {roomLines.map((line, idx) => {
                   const candidates = candidatesForType(line.typeCode, line.roomId || undefined);
                   const meta =
@@ -1087,34 +1165,7 @@ export function FastBookModal() {
                         onChange={(e) => {
                           const id = e.target.value;
                           setActiveLineIdx(idx);
-                          void (async () => {
-                            const lineKey = line.key;
-                            if (!id) {
-                              await releaseDeskHold(holdTokens.current[lineKey]);
-                              delete holdTokens.current[lineKey];
-                              setRoomLines((prev) =>
-                                prev.map((l, i) => (i === idx ? { ...l, roomId: "" } : l)),
-                              );
-                              return;
-                            }
-                            const held = await holdDeskRoom({
-                              deskRoomId: id,
-                              checkIn,
-                              checkOut,
-                              previousToken: holdTokens.current[lineKey],
-                            });
-                            if (!held.ok) {
-                              const room = rooms.find((r) => r.id === id);
-                              toast.error(`Room ${room?.number ?? ""} was just taken`, {
-                                description: held.error,
-                              });
-                              return;
-                            }
-                            holdTokens.current[lineKey] = held.holdToken;
-                            setRoomLines((prev) =>
-                              prev.map((l, i) => (i === idx ? { ...l, roomId: id } : l)),
-                            );
-                          })();
+                          void applyHeldRoom(idx, id);
                         }}
                         className={fieldClass}
                       >
@@ -1128,6 +1179,24 @@ export function FastBookModal() {
                           </option>
                         ))}
                       </select>
+                      {roomsCount > 1 && !line.roomId && selectedPartyRooms.length > 0 ? (
+                        <div className="flex flex-wrap gap-1" data-testid={`fast-book-nearby-${idx}`}>
+                          {rankNearbyRooms(candidates, selectedPartyRooms, 3).map((hint) => (
+                            <button
+                              key={hint.room.id}
+                              type="button"
+                              className="rounded-full border border-[var(--hos-line)] bg-[var(--hos-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--hos-ink)]"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveLineIdx(idx);
+                                void applyHeldRoom(idx, hint.room.id);
+                              }}
+                            >
+                              Rm {hint.room.number} · {hint.reason}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}

@@ -31,6 +31,7 @@ export type HospitalityPayConfirmPayload = {
   partyName?: string;
   bookingId?: string;
   managerPin?: string;
+  stockOverridePin?: string;
   splits?: HospitalityPaySplitRow[];
 };
 
@@ -52,6 +53,8 @@ type Props = {
   rooms?: HospitalityInHouseRoom[];
   busy?: boolean;
   error?: string;
+  /** Server refused settle with STOCK_SHORT; ask for a manager PIN override. */
+  stockShort?: boolean;
   onClose: () => void;
   onPickTable: () => void;
   onCreateParty?: (input: {
@@ -95,6 +98,7 @@ export function HospitalityPaySheet({
   rooms = [],
   busy,
   error,
+  stockShort = false,
   onClose,
   onPickTable,
   onCreateParty,
@@ -108,6 +112,7 @@ export function HospitalityPaySheet({
   const [roomQuery, setRoomQuery] = useState("");
   const [bookingId, setBookingId] = useState("");
   const [managerPin, setManagerPin] = useState("");
+  const [stockPin, setStockPin] = useState("");
   const [partyId, setPartyId] = useState("");
   const [partyQuery, setPartyQuery] = useState("");
   const [newPartyOpen, setNewPartyOpen] = useState(false);
@@ -174,6 +179,7 @@ export function HospitalityPaySheet({
     partyOk &&
     journalOk &&
     roomOk &&
+    (!stockShort || stockPin.trim().length >= 4) &&
     !cashShort;
 
   const filteredParties = useMemo(() => {
@@ -196,6 +202,7 @@ export function HospitalityPaySheet({
       setRoomQuery("");
       setBookingId("");
       setManagerPin("");
+      setStockPin("");
       setPartyId("");
       setPartyQuery("");
       setNewPartyOpen(false);
@@ -217,6 +224,7 @@ export function HospitalityPaySheet({
       managerPin: needsParty ? managerPin.trim() || undefined : undefined,
       bookingId: mop === "room" ? bookingId || undefined : undefined,
       splits: mop === "split" ? parsedSplits : undefined,
+      stockOverridePin: stockShort && stockPin.trim() ? stockPin.trim() : undefined,
     };
   }
 
@@ -772,6 +780,36 @@ export function HospitalityPaySheet({
             <p className="rounded-2xl bg-rose-50 px-3 py-2.5 text-[12px] font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
               {error}
             </p>
+          ) : null}
+
+          {stockShort ? (
+            <div
+              className="rounded-2xl bg-amber-50 px-3 py-2.5 ring-1 ring-amber-500/30 dark:bg-amber-950/40"
+              data-testid="hospitality-stock-short"
+            >
+              <p className="text-[12px] font-semibold text-amber-900 dark:text-amber-100">
+                Shelf count is lower than this sale.
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-800 dark:text-amber-200">
+                Settle anyway only with a manager PIN. The sale is flagged as oversold on the Bar Stock board until the
+                next bar count.
+              </p>
+              <label className="mt-2 block rounded-xl bg-white px-3 py-2 dark:bg-slate-900">
+                <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-slate-500">
+                  Manager PIN (stock override)
+                </span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={8}
+                  data-testid="hospitality-stock-override-pin"
+                  value={stockPin}
+                  onChange={(e) => setStockPin(e.target.value.replace(/\D/g, ""))}
+                  className="mt-0.5 w-full bg-transparent text-[15px] font-semibold tracking-[0.3em] text-slate-900 outline-none dark:text-white"
+                />
+              </label>
+            </div>
           ) : null}
         </div>
 

@@ -135,19 +135,19 @@ export function deskModuleAllowed(
 export function simpleRailItems(deskRole: string | null | undefined): readonly string[] {
   const role = String(deskRole ?? "").toLowerCase().replace(/\s+/g, "_");
   if (role === "waiter" || role === "fnb" || role === "cashier")
-    return ["pos", "menu", "stock", "stock-add", "new-spirit"];
+    return ["pos", "menu", "stock", "stock-add", "new-spirit", "bar-stock"];
   if (role === "chef" || role === "kitchen" || role === "cook") return ["kds"];
   if (role === "hk_attendant") return ["housekeeping"];
   if (role === "hk" || role === "housekeeping" || role === "hk_supervisor")
     return ["housekeeping", "laundry"];
   if (role === "storekeeper" || role === "stores")
-    return ["purchases", "stock", "stock-add", "new-spirit"];
+    return ["purchases", "stock", "stock-add", "new-spirit", "bar-stock"];
   if (role === "sales" || role === "reservations" || role === "reservation")
     return ["reservations", "groups", "rates", "agents"];
   if (role === "accountant" || role === "finance")
     return ["finance", "bank-recon", "reports", "agents", "compliance"];
-  if (role === "owner") return ["owner", "finance", "reports", "hr"];
-  if (role === "gm") return ["desk", "stayview", "finance", "reports", "hr"];
+  if (role === "owner") return ["owner", "finance", "reports", "bar-stock", "hr"];
+  if (role === "gm") return ["desk", "stayview", "finance", "reports", "bar-stock", "hr"];
   if (role === "admin" || role === "property_admin") return ["*"];
   if (role === "fo_manager")
     return ["desk", "stayview", "guests", "reservations", "night-audit", "print"];

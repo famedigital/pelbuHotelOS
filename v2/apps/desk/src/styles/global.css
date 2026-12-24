@@ -10,6 +10,25 @@
   #root {
     height: 100%;
     margin: 0;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Eliminate 300ms tap delay and accidental double-tap zoom on mobile touch controls */
+  button,
+  a,
+  [role="button"],
+  input[type="checkbox"],
+  input[type="radio"] {
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari from auto-zooming on focused form inputs */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: max(16px, 1em);
+    }
   }
 
   body {
@@ -65,6 +84,8 @@
   .hos-scroll-thin {
     scrollbar-width: thin;
     scrollbar-color: var(--hos-line) transparent;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
   .hos-scroll-thin::-webkit-scrollbar {
     width: 4px;

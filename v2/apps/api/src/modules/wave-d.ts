@@ -19,7 +19,7 @@ import { quoteLineNet } from "./wave-c.js";
 import { hydratePosMenuFromPublicDb } from "../platform/pos-menu-hydrate.js";
 import { verifyManagerPinForProperty } from "./auth-pin.js";
 import { commandHandlers, registerCommand } from "./registry.js";
-import { depleteStockForSoldLines } from "./wave-pos-ops.js";
+import { drainSoldStockTx, StockShortError } from "./wave-pos-ops.js";
 
 /** Catalog GET hydrates memory; commands must too or live menu UUIDs 404 as seed-only. */
 async function ensureMenuReady(
@@ -459,6 +459,7 @@ async function settleRoomChargeAtomic(p: {
   businessDate: string;
   staffId: string;
   idempotencyKey: string;
+  allowOversold: boolean;
 }): Promise<
   | { ok: true; lineId: string; totalAmount: number; replay: boolean }
   | { ok: false; error: string; code: string }
@@ -499,6 +500,15 @@ async function settleRoomChargeAtomic(p: {
       if (prior[0]) {
         return { ok: true, lineId: prior[0].id, totalAmount: Number(prior[0].total_amount), replay: true };
       }
+      await drainSoldStockTx(tx, {
+        propertyId: p.propertyId,
+        orderId: p.order.id,
+        lines: p.order.lines
+          .filter((l) => !l.voided)
+          .map((l) => ({ lineId: l.id, menuItemId: l.menuItemId, qty: l.qty })),
+        staffId: staffUuid,
+        allowOversold: p.allowOversold,
+      });
       await tx(
         `INSERT INTO v2.folio_lines
            (id, property_id, folio_id, kind, description, net_amount, sc_amount, gst_amount, total_amount, idempotency_key)
@@ -523,6 +533,7 @@ async function settleRoomChargeAtomic(p: {
       return { ok: true, lineId: newLineId, totalAmount: leg.total, replay: false };
     });
   } catch (err) {
+    if (err instanceof StockShortError) return { ok: false, error: err.message, code: err.code };
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[pos.settle] room charge persist failed", { orderId: p.order.id, err: msg });
     return { ok: false, error: `POS_ROOM_CHARGE_FAILED: ${msg}`, code: "PERSIST" };
@@ -557,6 +568,7 @@ registerCommand("pos.settle", async (raw, ctx) => {
       bookingId: z.string().uuid().nullable().optional(),
       folioId: z.string().uuid().nullable().optional(),
       managerPin: z.string().optional(),
+      stockOverridePin: z.string().max(8).optional(),
       idempotencyKey: idempotencyKeySchema,
     })
     .parse(raw);
@@ -564,6 +576,13 @@ registerCommand("pos.settle", async (raw, ctx) => {
     assertPermission(ctx.actor, permission("pos", "write")) ??
     assertProperty(ctx.actor, input.propertyId);
   if (denied) return denied;
+
+  let allowOversold = false;
+  if (input.stockOverridePin) {
+    const pin = await verifyManagerPinForProperty(input.propertyId, input.stockOverridePin);
+    if (!pin.ok) return { ok: false, error: "Manager PIN not accepted for stock override", code: "PIN" };
+    allowOversold = true;
+  }
 
   const order = store.posOrders.find(
     (o) => o.id === input.orderId && o.propertyId === input.propertyId,
@@ -636,6 +655,7 @@ registerCommand("pos.settle", async (raw, ctx) => {
         businessDate: store.ensureDemoProperty(input.propertyId).currentBusinessDate,
         staffId: ctx.actor.staffId,
         idempotencyKey: input.idempotencyKey,
+        allowOversold,
       });
       if (!posted.ok) return posted;
       chargeData = { id: posted.lineId, totalAmount: posted.totalAmount };
@@ -697,12 +717,6 @@ registerCommand("pos.settle", async (raw, ctx) => {
         lines: live.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty })),
       },
     });
-    void depleteStockForSoldLines({
-      propertyId: input.propertyId,
-      orderId: order.id,
-      lines: live.map((l) => ({ lineId: l.id, menuItemId: l.menuItemId, qty: l.qty })),
-      staffId: ctx.actor.staffId,
-    }).catch((err) => console.error("[pos.items_sold] deplete failed", err));
     return {
       ok: true,
       data: {
@@ -746,6 +760,13 @@ registerCommand("pos.settle", async (raw, ctx) => {
           staffUuid,
           idempotencyKey: input.idempotencyKey,
         });
+        await drainSoldStockTx(tx, {
+          propertyId: input.propertyId,
+          orderId: order.id,
+          lines: live.map((l) => ({ lineId: l.id, menuItemId: l.menuItemId, qty: l.qty })),
+          staffId: staffUuid,
+          allowOversold,
+        });
         await tx(
           `INSERT INTO v2.pos_payments
              (property_id, order_id, tender, amount, cash_given, change_given, idempotency_key, created_by_staff_id)
@@ -764,6 +785,7 @@ registerCommand("pos.settle", async (raw, ctx) => {
         );
       });
     } catch (err) {
+      if (err instanceof StockShortError) return { ok: false, error: err.message, code: err.code };
       const msg = err instanceof Error ? err.message : String(err);
       if (process.env.NODE_ENV === "production") {
         return { ok: false, error: `POS_SETTLE_PERSIST_FAILED: ${msg}`, code: "PERSIST" };
@@ -792,12 +814,6 @@ registerCommand("pos.settle", async (raw, ctx) => {
       lines: live.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty })),
     },
   });
-  void depleteStockForSoldLines({
-    propertyId: input.propertyId,
-    orderId: order.id,
-    lines: live.map((l) => ({ lineId: l.id, menuItemId: l.menuItemId, qty: l.qty })),
-    staffId: ctx.actor.staffId,
-  }).catch((err) => console.error("[pos.items_sold] deplete failed", err));
   return {
     ok: true,
     data: {

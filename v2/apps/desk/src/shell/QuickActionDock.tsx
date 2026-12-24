@@ -67,7 +67,7 @@ export function QuickActionDock({
   return (
     <nav
       aria-label="Quick actions"
-      className="hos-glass-l3 no-print fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[var(--hos-glass-border)] bg-[var(--hos-surface-3)] px-2.5 py-2 shadow-[var(--hos-elevated-shadow)] backdrop-blur-[var(--hos-blur-l3)] [transform:translate3d(-50%,0,0)]"
+      className="hos-glass-l3 no-print fixed bottom-5 left-1/2 z-40 hidden -translate-x-1/2 items-center gap-1 rounded-2xl border border-[var(--hos-glass-border)] bg-[var(--hos-surface-3)] px-2.5 py-2 shadow-[var(--hos-elevated-shadow)] backdrop-blur-[var(--hos-blur-l3)] [transform:translate3d(-50%,0,0)] md:flex"
     >
       {items.map((item) => {
         const Icon = item.Icon;

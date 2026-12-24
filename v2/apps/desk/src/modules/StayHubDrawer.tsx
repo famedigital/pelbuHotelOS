@@ -2115,7 +2115,7 @@ export function StayHubDrawer() {
                       <div className="border-b border-[var(--hos-line)] px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wide text-[var(--hos-ink-3)]">
                         Peers · {peers.length} · assign here
                       </div>
-                      <ul className="m-0 max-h-[min(55vh,480px)] list-none overflow-y-auto p-0">
+                      <ul className="m-0 max-h-[min(55dvh,480px)] list-none overflow-y-auto p-0">
                         {peers.map((p) => {
                           const expanded = peerExpandId === p.id;
                           const allowUpgrade = Boolean(peerShowUpgrades[p.id]);
@@ -2640,7 +2640,7 @@ export function StayHubDrawer() {
                       </button>
                     </div>
 
-                    <div className="hos-scrollbar-slim max-h-[min(52vh,420px)] overflow-auto rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)]">
+                    <div className="hos-scrollbar-slim max-h-[min(52dvh,420px)] overflow-auto rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)]">
                       <table className="w-full border-collapse text-left text-[12px]">
                         <thead className="sticky top-0 z-[1] bg-[var(--hos-cell)]">
                           <tr className="border-b border-[var(--hos-line)] text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--hos-ink-3)]">

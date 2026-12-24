@@ -16,6 +16,7 @@ export const DEFAULT_HERMES_ALERT_PREFS: HermesAlertPref[] = [
   { kind: "invoice_issued", enabled: false, sendAt: null, roles: ["fo", "agent", "manager"] },
   { kind: "hk_dirty", enabled: false, sendAt: null, roles: ["hk", "manager"] },
   { kind: "night_audit", enabled: false, sendAt: null, roles: ["manager", "gm"] },
+  { kind: "bar_variance", enabled: true, sendAt: null, roles: ["manager", "gm"] },
 ];
 
 export function getHermesAlertPrefs(propertyId: string): HermesAlertPref[] {
@@ -168,6 +169,65 @@ export async function notifyStayLifecycleAlert(input: {
       payload: {
         role: t.role,
         bookingId: input.booking.id,
+        delivery: delivery.ok ? "telegram" : "failed",
+        error: delivery.ok ? undefined : delivery.error,
+      },
+      createdAt: new Date().toISOString(),
+    });
+    if (delivery.ok) sent += 1;
+  }
+  return { sent, skipped: false, eventIds };
+}
+
+/** Ops alert (no booking). Pref missing from older saved prefs → catalog default applies. */
+export async function notifyOpsAlert(input: {
+  propertyId: string;
+  kind: HermesAlertKind;
+  text: string;
+  payload?: Record<string, unknown>;
+}): Promise<NotifyStayResult> {
+  const prefs = getHermesAlertPrefs(input.propertyId);
+  const pref =
+    prefs.find((p) => p.kind === input.kind) ?? DEFAULT_HERMES_ALERT_PREFS.find((p) => p.kind === input.kind) ?? null;
+  if (!pref || !pref.enabled) return { sent: 0, skipped: true, reason: "pref_disabled", eventIds: [] };
+  const targets = resolveAlertChats(input.propertyId, pref, null);
+  const eventIds: string[] = [];
+  if (targets.length === 0) {
+    const eventId = randomUUID();
+    store.telegramEvents.unshift({
+      id: eventId,
+      propertyId: input.propertyId,
+      chatId: null,
+      direction: "system",
+      intent: input.kind,
+      kind: "alert",
+      status: "ok",
+      text: input.text,
+      latencyMs: null,
+      payload: { ...input.payload, skipped: true, reason: "no_chats" },
+      createdAt: new Date().toISOString(),
+    });
+    return { sent: 0, skipped: true, reason: "no_chats", eventIds: [eventId] };
+  }
+  let sent = 0;
+  for (const t of targets) {
+    const started = Date.now();
+    const delivery = await sendMessage(t.chatId, input.text);
+    const eventId = randomUUID();
+    eventIds.push(eventId);
+    store.telegramEvents.unshift({
+      id: eventId,
+      propertyId: input.propertyId,
+      chatId: t.chatId,
+      direction: "out",
+      intent: input.kind,
+      kind: "alert",
+      status: delivery.ok ? "ok" : "error",
+      text: input.text,
+      latencyMs: Date.now() - started,
+      payload: {
+        ...input.payload,
+        role: t.role,
         delivery: delivery.ok ? "telegram" : "failed",
         error: delivery.ok ? undefined : delivery.error,
       },

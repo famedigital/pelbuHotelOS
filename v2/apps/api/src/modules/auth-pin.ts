@@ -95,6 +95,27 @@ export async function verifyManagerPinForProperty(
   return { ok: false, error: "Invalid manager PIN" };
 }
 
+/** Verify one named staff member's own PIN (signatures such as bar shift handover). */
+export async function verifyStaffPinForProperty(
+  propertyId: string,
+  staffId: string,
+  pin: string | undefined | null,
+): Promise<{ ok: true; staffId: string; name: string } | { ok: false; error: string }> {
+  const trimmed = String(pin ?? "").trim();
+  if (!/^\d{4,8}$/.test(trimmed)) return { ok: false, error: "PIN must be 4–8 digits" };
+  if (!uuidSchema.safeParse(staffId).success) return { ok: false, error: "Pick a staff member" };
+  if (!getDb()) return { ok: false, error: "PIN verification requires database connection" };
+  const rows = await queryParams<{ id: string; display_name: string; pin_hash: string | null }>(
+    `SELECT id::text, display_name, pin_hash
+       FROM v2.staff
+      WHERE id = $1::uuid AND property_id = $2::uuid AND active = true AND pin_hash IS NOT NULL`,
+    [staffId, propertyId],
+  );
+  const row = rows[0];
+  if (!row || !verifyPin(trimmed, row.pin_hash)) return { ok: false, error: "PIN does not match that staff member" };
+  return { ok: true, staffId: row.id, name: row.display_name };
+}
+
 type PropertyRow = { id: string; slug: string; name: string; organization_id: string };
 type StaffRow = {
   id: string;

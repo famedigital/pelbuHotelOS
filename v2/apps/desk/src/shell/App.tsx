@@ -236,6 +236,9 @@ const StockAddPage = lazy(() =>
 const NewSpiritPage = lazy(() =>
   import("../modules/NewSpiritPage").then((m) => ({ default: m.NewSpiritPage })),
 );
+const BarStockPage = lazy(() =>
+  import("../modules/bar-stock/BarStockPage").then((m) => ({ default: m.BarStockPage })),
+);
 const MenuPage = lazy(() =>
   import("../modules/MenuPage").then((m) => ({ default: m.MenuPage })),
 );
@@ -258,6 +261,7 @@ const UtilitiesPage = lazy(() =>
   import("../modules/UtilitiesPage").then((m) => ({ default: m.UtilitiesPage })),
 );
 const AmcPage = lazy(() => import("../modules/AmcPage").then((m) => ({ default: m.AmcPage })));
+const AssetsPage = lazy(() => import("../modules/AssetsPage").then((m) => ({ default: m.AssetsPage })));
 const BankReconPage = lazy(() =>
   import("../modules/BankReconPage").then((m) => ({ default: m.BankReconPage })),
 );
@@ -402,9 +406,11 @@ const TITLE: Record<string, string> = {
   stock: "Stock lots",
   "stock-add": "Add items",
   "new-spirit": "New spirit",
+  "bar-stock": "Bar stock",
   "bank-recon": "Bank recon",
   utilities: "Utilities",
   amc: "AMC",
+  assets: "Fixed Assets",
   compliance: "Compliance",
   hr: "HR",
   "staff-portal": "Staff Portal",
@@ -1155,6 +1161,12 @@ export function App() {
         label: "New spirit pack",
         group: "Finance",
         onSelect: () => navigate("/stock/new-spirit"),
+      },
+      {
+        id: "bar-stock",
+        label: "Bar stock · bottles, shift count, staff drinks",
+        group: "F&B",
+        onSelect: () => navigate("/bar-stock"),
       },
       {
         id: "hr",
@@ -2016,9 +2028,11 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/stock" element={<StockPage />} />
       <Route path="/stock/add" element={<StockAddPage />} />
       <Route path="/stock/new-spirit" element={<NewSpiritPage />} />
+      <Route path="/bar-stock" element={<BarStockPage />} />
       <Route path="/bank-recon" element={<BankReconPage />} />
       <Route path="/utilities" element={<UtilitiesPage />} />
       <Route path="/amc" element={<AmcPage />} />
+      <Route path="/assets" element={<AssetsPage />} />
       <Route path="/finance" element={<FinancePage />} />
       <Route path="/gst" element={<GstHubPage />} />
       <Route path="/gst/filing" element={<GstFilingPage />} />

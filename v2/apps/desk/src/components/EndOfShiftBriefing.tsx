@@ -142,7 +142,7 @@ export function EndOfShiftBriefing({
             role="dialog"
             aria-modal="true"
             aria-label={`End of shift · ${draft.shiftLabel}`}
-            className="hos-glass-card max-h-[min(92vh,720px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--hos-glass-border)] p-4 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.55),inset_0_1px_1px_rgba(255,255,255,0.15)]"
+            className="hos-glass-card max-h-[min(92dvh,720px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--hos-glass-border)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.55),inset_0_1px_1px_rgba(255,255,255,0.15)]"
             style={{ transform: "translateZ(0)" }}
             onClick={(e) => e.stopPropagation()}
           >

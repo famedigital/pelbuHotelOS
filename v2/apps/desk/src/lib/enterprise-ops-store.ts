@@ -843,9 +843,14 @@ export const useEnterpriseOpsStore = create<EnterpriseState>((set, get) => ({
         ),
       }));
       if (cleanLines.length) {
-        void import("./inventory-store").then(({ useInventoryStore }) => {
-          useInventoryStore.getState().receiveStock(cleanLines, bill.billNo);
-        });
+        void import("./inventory-remote").then(({ landPurchaseStock }) =>
+          landPurchaseStock({
+            billRef: bill.billNo,
+            supplierName: bill.supplierName,
+            lines: cleanLines,
+            idempotencyKey: bill.id,
+          }),
+        );
       }
       return { ok: true, bill };
     }

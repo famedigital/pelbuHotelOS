@@ -147,59 +147,6 @@ async function syncPosOrderToApi(input: {
   return { ok: true, orderId, syncedKeys };
 }
 
-/** Drain linked bar SKUs for cart lines not yet stockDrained. Fail closed. */
-function drainBarStockForCart(
-  lines: CartLine[],
-  menu: MenuItem[],
-  ref: string,
-): { ok: true; drainedKeys: string[] } | { ok: false; error: string } {
-  const inv = useInventoryStore.getState();
-  const drainedKeys: string[] = [];
-  for (const line of lines) {
-    if (line.stockDrained) continue;
-    const item = menu.find((m) => m.id === line.menuItemId);
-    if (!item?.inventorySkuId || !item.sellSize) continue;
-    const drained = inv.sellBar({
-      skuId: item.inventorySkuId,
-      sellSize: item.sellSize,
-      qty: line.qty,
-      ref,
-    });
-    if (!drained.ok) {
-      return { ok: false, error: drained.error };
-    }
-    drainedKeys.push(line.key);
-  }
-  return { ok: true, drainedKeys };
-}
-
-/**
- * Restaurant Counter Fire — drain linked bar SKUs for exactly the qty the server just fired.
- * Server fire returns only newly fired qty, so a re-fire never drains twice.
- */
-export function drainBarStockForFired(
-  fired: ReadonlyArray<{ menuItemId: string | null; qty: number }>,
-  ref: string,
-): { ok: true; drained: number } | { ok: false; error: string; drained: number } {
-  const inv = useInventoryStore.getState();
-  const menu = useFnbStore.getState().menu;
-  let drained = 0;
-  for (const f of fired) {
-    if (!f.menuItemId || !(f.qty > 0)) continue;
-    const item = menu.find((m) => m.id === f.menuItemId || menuIdToUuid(m.id) === f.menuItemId);
-    if (!item?.inventorySkuId || !item.sellSize) continue;
-    const res = inv.sellBar({
-      skuId: item.inventorySkuId,
-      sellSize: item.sellSize,
-      qty: f.qty,
-      ref,
-    });
-    if (!res.ok) return { ok: false, error: `${item.name}: ${res.error}`, drained };
-    drained += 1;
-  }
-  return { ok: true, drained };
-}
-
 export type PosCategory =
   | "bar"
   | "restaurant"
@@ -267,7 +214,7 @@ export type CartLine = {
   /** Set after successful pos.addItem — settle must not re-add (duplicate cash total). */
   apiSynced?: boolean;
   /** Bar stock already drained on Fire — settle must not drain again. */
-  stockDrained?: boolean;
+  firedLocked?: boolean;
 };
 
 export type KotLine = {
@@ -1217,7 +1164,7 @@ export const useFnbStore = create<FnbState>((set, get) => ({
 
   bumpQty: (key, delta) => {
     const line = get().cart.find((l) => l.key === key);
-    if (line?.stockDrained) {
+    if (line?.firedLocked) {
       return;
     }
     set((s) => ({
@@ -1394,21 +1341,10 @@ export const useFnbStore = create<FnbState>((set, get) => ({
       }));
     }
 
-    /* Bar stock leaves on Fire (pour / bottle), not wait for Settle. */
-    const stock = drainBarStockForCart(
-      get().cart,
-      get().menu,
-      remote.orderId,
-    );
-    if (!stock.ok) return { ok: false, error: stock.error };
-    if (stock.drainedKeys.length) {
-      const drained = new Set(stock.drainedKeys);
-      set((s) => ({
-        cart: s.cart.map((l) =>
-          drained.has(l.key) ? { ...l, stockDrained: true } : l,
-        ),
-      }));
-    }
+    /* Bar stock is drained on the server at settle; fired lines lock qty edits here. */
+    set((s) => ({
+      cart: s.cart.map((l) => ({ ...l, firedLocked: true })),
+    }));
 
     const byStation = new Map<KdsStation, CartLine[]>();
     for (const line of get().cart) {
@@ -1603,17 +1539,6 @@ export const useFnbStore = create<FnbState>((set, get) => ({
           keyed.has(l.key) ? { ...l, apiSynced: true } : l,
         ),
       }));
-    }
-
-    /* Drain only lines not already taken on Fire (settle-without-fire path). */
-    const stock = drainBarStockForCart(
-      settleCart,
-      get().menu,
-      remote.orderId,
-    );
-    if (!stock.ok) {
-      console.error("[fnb] bar stock drain after settle", stock.error);
-      return { ok: false, error: stock.error };
     }
 
     if (tender === "room_charge" && stay) {

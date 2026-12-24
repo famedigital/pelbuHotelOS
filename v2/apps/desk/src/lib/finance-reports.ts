@@ -1,9 +1,7 @@
 /**
- * Finance Hub reports — income / expense / bank recon / P&L / BS / TB.
- * Derived from FO folios, fiscal docs, purchases, bank lines, and till.
+ * Owner glance / reports helpers — GST sales register, expense rows, bank recon summary, CSV.
+ * Books (P&L / balance sheet / trial balance) come from GET /v1/finance/books.
  */
-import { DEFAULT_GST_RATE } from "@hos-v2/domain";
-import type { Agent } from "./commercial-store";
 import type { FiscalDoc } from "./extras-store";
 import type { PurchaseBill } from "./fiscal-store";
 import type { BankLine } from "./enterprise-ops-store";
@@ -46,20 +44,6 @@ export type ExpenseRow = {
   amount: number;
   paymentMode: string;
   status: "posted" | "paid";
-};
-
-export type CoaAccount = {
-  code: string;
-  name: string;
-  type: "asset" | "liability" | "equity" | "income" | "expense";
-  balance: number;
-};
-
-export type StatementLine = {
-  account: string;
-  code: string;
-  debit: number;
-  credit: number;
 };
 
 function inRange(date: string, from: string, to: string): boolean {
@@ -194,107 +178,6 @@ export function buildBankReconSummary(lines: BankLine[]) {
   };
 }
 
-export function buildChartOfAccounts(input: {
-  income: IncomeRow[];
-  expenses: ExpenseRow[];
-  guestAr: number;
-  agentAr: number;
-  tillBalance: number;
-  bankOpenIn: number;
-}): CoaAccount[] {
-  const roomRev = input.income
-    .filter((r) => r.dept === "rooms")
-    .reduce((s, r) => s + r.amount, 0);
-  const fnbRev = input.income
-    .filter((r) => r.dept === "fnb")
-    .reduce((s, r) => s + r.amount, 0);
-  const otherRev = input.income
-    .filter((r) => r.dept === "other")
-    .reduce((s, r) => s + r.amount, 0);
-  const cogs = input.expenses
-    .filter((e) => ["veg_dairy", "meat", "beverage", "dry"].includes(e.category))
-    .reduce((s, e) => s + e.amount, 0);
-  const opex = input.expenses
-    .filter((e) => !["veg_dairy", "meat", "beverage", "dry"].includes(e.category))
-    .reduce((s, e) => s + e.amount, 0);
-  const cash = Math.max(0, input.tillBalance);
-  const ar = Math.max(0, input.guestAr + input.agentAr);
-  const bank = Math.max(0, input.bankOpenIn);
-  const ap = Math.round(opex * 0.35 * 100) / 100;
-  const gst = Math.round((roomRev + fnbRev) * DEFAULT_GST_RATE);
-  const assets = cash + ar + bank;
-  const liabilities = ap + gst;
-  const retained = Math.max(0, assets - liabilities);
-
-  return [
-    { code: "1000", name: "Cash & till", type: "asset", balance: cash },
-    { code: "1100", name: "Accounts receivable", type: "asset", balance: ar },
-    { code: "1200", name: "Bank (unmatched inflows)", type: "asset", balance: bank },
-    { code: "2000", name: "Accounts payable", type: "liability", balance: ap },
-    { code: "2100", name: "GST payable (est.)", type: "liability", balance: gst },
-    { code: "3000", name: "Owner equity / retained", type: "equity", balance: retained },
-    { code: "4000", name: "Room revenue", type: "income", balance: roomRev },
-    { code: "4100", name: "F&B revenue", type: "income", balance: fnbRev },
-    { code: "4900", name: "Other income", type: "income", balance: otherRev },
-    { code: "5000", name: "Cost of goods", type: "expense", balance: cogs },
-    { code: "5100", name: "Operating expenses", type: "expense", balance: opex },
-  ];
-}
-
-export function buildProfitAndLoss(accounts: CoaAccount[]) {
-  const income = accounts.filter((a) => a.type === "income");
-  const expense = accounts.filter((a) => a.type === "expense");
-  const totalIncome = income.reduce((s, a) => s + a.balance, 0);
-  const totalExpense = expense.reduce((s, a) => s + a.balance, 0);
-  return {
-    income,
-    expense,
-    totalIncome,
-    totalExpense,
-    netProfit: totalIncome - totalExpense,
-    lines: [
-      ...income.map((a) => ({
-        label: a.name,
-        code: a.code,
-        amount: a.balance,
-        side: "income" as const,
-      })),
-      ...expense.map((a) => ({
-        label: a.name,
-        code: a.code,
-        amount: a.balance,
-        side: "expense" as const,
-      })),
-    ],
-  };
-}
-
-export function buildBalanceSheet(accounts: CoaAccount[]) {
-  const assets = accounts.filter((a) => a.type === "asset");
-  const liabilities = accounts.filter((a) => a.type === "liability");
-  const equity = accounts.filter((a) => a.type === "equity");
-  const totalAssets = assets.reduce((s, a) => s + a.balance, 0);
-  const totalLiab = liabilities.reduce((s, a) => s + a.balance, 0);
-  const totalEq = equity.reduce((s, a) => s + a.balance, 0);
-  return {
-    assets,
-    liabilities,
-    equity,
-    totalAssets,
-    totalLiabEq: totalLiab + totalEq,
-    balanced: Math.abs(totalAssets - (totalLiab + totalEq)) < 1,
-  };
-}
-
-export function buildTrialBalance(accounts: CoaAccount[]): StatementLine[] {
-  return accounts.map((a) => {
-    if (a.type === "asset" || a.type === "expense") {
-      return { account: a.name, code: a.code, debit: a.balance, credit: 0 };
-    }
-    return { account: a.name, code: a.code, debit: 0, credit: a.balance };
-  });
-}
-
 export function exportCsv(
   filename: string,
   headers: string[],
@@ -318,10 +201,6 @@ export function exportCsv(
 
 export function moneyLabel(n: number): string {
   return formatNu(n);
-}
-
-export function agentArTotal(agents: Agent[]): number {
-  return agents.reduce((s, a) => s + a.usedCredit, 0);
 }
 
 export type MonthBucket = {
