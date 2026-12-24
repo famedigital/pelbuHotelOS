@@ -34,6 +34,23 @@ describe("bill sections", () => {
       sections.map((s) => s.id),
       ["room"],
     );
+    const room = sections[0];
+    assert.equal(room?.id, "room");
+    if (room?.id === "room") {
+      assert.equal(room.roomRows[0]?.roomLabel, "—");
+    }
+  });
+
+  it("prints room number with category on the room row", () => {
+    const sections = buildStayBillSections({
+      stay: { ...stay, roomNumber: "C1-101", roomCategory: "Cottage" },
+      lines: [line({ id: "r1", kind: "room", description: "Cottage · 2 nights" })],
+    });
+    const room = sections[0];
+    assert.equal(room?.id, "room");
+    if (room?.id === "room") {
+      assert.equal(room.roomRows[0]?.roomLabel, "C1-101 · Cottage");
+    }
   });
 
   it("hides empty Bar / Cafe / Conference bars on a mixed room + food bill", () => {

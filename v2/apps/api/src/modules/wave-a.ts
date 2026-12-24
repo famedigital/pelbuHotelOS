@@ -440,6 +440,8 @@ const invoiceDesignSchema = z
     showEmail: z.boolean(),
     showSignatures: z.boolean(),
     footerNote: z.string().max(500),
+    preparedByName: z.string().max(80).default(""),
+    preparedByDesignation: z.string().max(80).default(""),
   })
   .strict();
 

@@ -2,7 +2,11 @@ import { isPunatshangchuCottagesPaper, PUNATSHANGCHU_STATIONERY } from "./punats
 import { resolveLogoSrc } from "./rate-share-remote";
 import { readDeskProperty } from "./desk-session";
 import { useSettingsStore } from "./settings-store";
-import { parseInvoiceDesign, type InvoiceDesign } from "./invoice-design";
+import {
+  invoiceDesignWithPropertyDefaults,
+  parseInvoiceDesign,
+  type InvoiceDesign,
+} from "./invoice-design";
 
 export type HotelLetterheadModel = {
   hotelName: string;
@@ -64,6 +68,6 @@ export function hotelLetterheadFromStore(): HotelLetterheadModel {
     email,
     logoSrc,
     bankQrSrc,
-    design: parseInvoiceDesign(s.invoiceDesign),
+    design: invoiceDesignWithPropertyDefaults(parseInvoiceDesign(s.invoiceDesign), puna),
   };
 }

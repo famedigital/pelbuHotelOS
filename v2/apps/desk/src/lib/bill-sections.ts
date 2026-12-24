@@ -19,6 +19,7 @@ export type BillDeptId =
 
 export type RoomBillRow = {
   name: string;
+  roomLabel: string;
   checkIn: string;
   checkOut: string;
   nationality: string;
@@ -26,6 +27,16 @@ export type RoomBillRow = {
   rate: number;
   amount: number;
 };
+
+export function roomNoWithCategory(
+  roomNumber?: string | null,
+  category?: string | null,
+): string {
+  const no = (roomNumber ?? "").trim();
+  const cat = (category ?? "").trim();
+  if (no && cat) return `${no} · ${cat}`;
+  return no || cat || "—";
+}
 
 export type ItemBillRow = {
   name: string;
@@ -45,6 +56,7 @@ export type StayBillContext = {
   nationality: string;
   nights: number;
   roomNumber?: string | null;
+  roomCategory?: string | null;
 };
 
 const SECTION_TITLE: Record<BillDeptId, string> = {
@@ -157,6 +169,7 @@ export function buildStayBillSections(input: {
       const nights = Math.max(1, input.stay.nights || 1);
       roomRows.push({
         name: input.stay.guestName,
+        roomLabel: roomNoWithCategory(input.stay.roomNumber, input.stay.roomCategory),
         checkIn: input.stay.checkIn,
         checkOut: input.stay.checkOut,
         nationality: input.stay.nationality || "—",

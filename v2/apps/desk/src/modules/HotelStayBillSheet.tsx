@@ -23,6 +23,8 @@ export type HotelStayBillSheetProps = {
   billToName: string;
   billToDetail?: string | null;
   guestDetails: string;
+  groupName?: string | null;
+  groupRoomCount?: number;
   checkIn?: string | null;
   checkOut?: string | null;
   sections: BillSection[];
@@ -101,6 +103,8 @@ export function HotelStayBillSheet({
   billToName,
   billToDetail,
   guestDetails,
+  groupName,
+  groupRoomCount,
   checkIn,
   checkOut,
   sections,
@@ -118,9 +122,16 @@ export function HotelStayBillSheet({
   emptyHint = "No lines on this folio yet.",
   proformaNote = false,
 }: HotelStayBillSheetProps) {
-  const staff = preparedBy.trim() || "Front desk";
+  const staff =
+    letterhead.design.preparedByName.trim() || preparedBy.trim() || "Front desk";
+  const designation = letterhead.design.preparedByDesignation.trim();
   const due = balance ?? Math.max(0, total - paid);
   const words = amountInWordsNu(due > 0 ? due : total);
+  const groupLabel = (groupName ?? "").trim();
+  const roomsLabel =
+    groupRoomCount && groupRoomCount > 0
+      ? `${groupRoomCount} room${groupRoomCount === 1 ? "" : "s"}`
+      : "";
 
   if (thermal) {
     return (
@@ -144,6 +155,13 @@ export function HotelStayBillSheet({
         <p className="text-center font-semibold">{paperNo}</p>
         {ledgerNo ? <p className="text-center text-[10px]">Ledger {ledgerNo}</p> : null}
         <div className="my-2 border-t border-dashed border-[#1a1410]" />
+        <p className="font-bold">To {billToName}</p>
+        {groupLabel ? (
+          <p>
+            Group {groupLabel}
+            {roomsLabel ? ` · ${roomsLabel}` : ""}
+          </p>
+        ) : null}
         <p>Guest {guestDetails}</p>
         {checkIn && checkOut ? (
           <p>
@@ -157,7 +175,7 @@ export function HotelStayBillSheet({
               ? section.roomRows.map((row, i) => (
                   <div key={`${row.name}-${i}`} className="flex justify-between gap-2">
                     <span className="min-w-0 truncate">
-                      {row.name} · {row.nights}N
+                      {row.roomLabel} · {row.name} · {row.nights}N
                     </span>
                     <span className="tabular-nums">{money(row.amount)}</span>
                   </div>
@@ -187,7 +205,7 @@ export function HotelStayBillSheet({
         </div>
         <div className="flex justify-between font-bold">
           <span>TOTAL</span>
-          <span>{money(total)}</span>
+          <span>{money(total)} Ngultrum</span>
         </div>
         {paid > 0 ? (
           <>
@@ -202,6 +220,8 @@ export function HotelStayBillSheet({
           </>
         ) : null}
         <p className="mt-2 text-center text-[9px]">{words}</p>
+        <p className="mt-2">Prepared By: {staff}</p>
+        {designation ? <p>Designation: {designation}</p> : null}
         <p className="mt-2 text-center text-[9px] text-[#5c534c]">Thank you · {letterhead.hotelName}</p>
       </article>
     );
@@ -241,11 +261,17 @@ export function HotelStayBillSheet({
 
       <div className="mt-4 text-[13.5px] leading-snug">
         <p className="font-semibold">To:</p>
-        <p>{billToName}</p>
+        <p className="text-[20px] leading-tight font-bold">{billToName}</p>
         {billToDetail ? <p>{billToDetail}</p> : null}
       </div>
 
       <div className="mt-3 text-[13.5px] leading-snug">
+        {groupLabel ? (
+          <p>
+            <span className="font-semibold">Group Name:</span> {groupLabel}
+            {roomsLabel ? ` · ${roomsLabel}` : ""}
+          </p>
+        ) : null}
         <p>
           <span className="font-semibold">Guest Details :</span> {guestDetails}
         </p>
@@ -281,9 +307,9 @@ export function HotelStayBillSheet({
                   <thead>
                     <tr>
                       <th className="border border-black px-1.5 py-1 text-left font-bold">Name</th>
+                      <th className="border border-black px-1.5 py-1 text-left font-bold">Room</th>
                       <th className="border border-black px-1.5 py-1 text-left font-bold">Check-In</th>
                       <th className="border border-black px-1.5 py-1 text-left font-bold">Check-Out</th>
-                      <th className="border border-black px-1.5 py-1 text-left font-bold">Nationality</th>
                       <th className="border border-black px-1.5 py-1 text-right font-bold">Nights</th>
                       <th className="border border-black px-1.5 py-1 text-right font-bold">Rate</th>
                       <th className="border border-black px-1.5 py-1 text-right font-bold">Total Night Amount</th>
@@ -293,9 +319,9 @@ export function HotelStayBillSheet({
                     {section.roomRows.map((row, i) => (
                       <tr key={`${row.name}-${i}`}>
                         <td className="border border-black px-1.5 py-1">{row.name}</td>
+                        <td className="border border-black px-1.5 py-1">{row.roomLabel}</td>
                         <td className="border border-black px-1.5 py-1 whitespace-nowrap">{shortDate(row.checkIn)}</td>
                         <td className="border border-black px-1.5 py-1 whitespace-nowrap">{shortDate(row.checkOut)}</td>
-                        <td className="border border-black px-1.5 py-1">{row.nationality}</td>
                         <td className="border border-black px-1.5 py-1 text-right tabular-nums">{row.nights}</td>
                         <td className="border border-black px-1.5 py-1 text-right tabular-nums">{money(row.rate)}</td>
                         <td className="border border-black px-1.5 py-1 text-right tabular-nums">{money(row.amount)}</td>
@@ -344,8 +370,8 @@ export function HotelStayBillSheet({
               <td className="border border-black px-1.5 py-1 text-right tabular-nums">{money(gst)}</td>
             </tr>
             <tr className="font-bold">
-              <td className="border border-black px-1.5 py-1 text-right">Total (Nu)</td>
-              <td className="border border-black px-1.5 py-1 text-right tabular-nums">{money(total)}</td>
+              <td className="border border-black px-1.5 py-1 text-right">Total</td>
+              <td className="border border-black px-1.5 py-1 text-right tabular-nums">{money(total)} Ngultrum</td>
             </tr>
             {paid > 0 ? (
               <>
@@ -374,7 +400,8 @@ export function HotelStayBillSheet({
         <footer className="mt-auto grid grid-cols-[1.15fr_0.9fr_1fr] items-end gap-3 pt-8 text-[12.5px]">
           <div>
             <p>Prepared By: {staff}</p>
-            <p>Printed By: {staff}</p>
+            {designation ? <p>Designation: {designation}</p> : null}
+            <p>Printed By: {preparedBy.trim() || staff}</p>
           </div>
           <div className="pb-6 text-center">
             <p className="mt-10 border-t border-black pt-1">Customer&apos;s/ Guide&apos;s Signature</p>

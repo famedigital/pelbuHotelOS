@@ -18,6 +18,7 @@ import {
   canIssueTaxInvoice,
   folioTotals,
   nightsBetween,
+  roomTypeNameForStay,
   stayBillingMode,
   useFrontOfficeStore,
   type FolioStream,
@@ -79,6 +80,8 @@ export function InvoiceModal({
   const hotelName = useSettingsStore((s) => s.hotelName);
   const agents = useCommercialStore((s) => s.agents);
   const ensureFolioNo = useFrontOfficeStore((s) => s.ensureFolioNo);
+  const rooms = useFrontOfficeStore((s) => s.rooms);
+  const stays = useFrontOfficeStore((s) => s.stays);
   const missingProfile = useSettingsStore(() => missingPrintProfileFields().join(", "));
   const scRate = useSettingsStore((s) => s.scRate);
   const bstRate = useSettingsStore((s) => s.bstRate);
@@ -238,6 +241,14 @@ export function InvoiceModal({
     storedDocNo: number,
     issueDateIso: punaIssueIso,
   });
+  const roomCategory = roomTypeNameForStay(rooms, paper);
+  const groupRoomCount = paper.groupId
+    ? stays.filter(
+        (s) =>
+          s.groupId === paper.groupId &&
+          !["cancelled", "no_show"].includes(s.status),
+      ).length
+    : 0;
   const billSections = buildStayBillSections({
     stay: {
       guestName: paper.guestName,
@@ -246,6 +257,7 @@ export function InvoiceModal({
       nationality: paper.nationality || "—",
       nights,
       roomNumber: paper.roomNumber,
+      roomCategory,
     },
     lines: chargeLines,
     fnbOrders: stayFnb.data?.orders ?? [],
@@ -615,6 +627,8 @@ export function InvoiceModal({
                     : null
               }
               guestDetails={paper.guestName}
+              groupName={paper.groupName}
+              groupRoomCount={groupRoomCount || undefined}
               checkIn={paper.checkIn}
               checkOut={paper.checkOut}
               sections={billSections}

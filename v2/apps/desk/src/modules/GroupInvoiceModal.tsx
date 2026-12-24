@@ -19,6 +19,7 @@ import {
   folioTotals,
   groupMembers,
   nightsBetween,
+  roomTypeNameForStay,
   stayBillingMode,
   useFrontOfficeStore,
   type Stay,
@@ -54,6 +55,7 @@ export function GroupInvoiceModal({
   const scEnabled = useSettingsStore((s) => s.scEnabled);
   const bstEnabled = useSettingsStore((s) => s.bstEnabled);
   const ensureFolioNo = useFrontOfficeStore((s) => s.ensureFolioNo);
+  const rooms = useFrontOfficeStore((s) => s.rooms);
   const applyAgencyLineAcks = useFrontOfficeStore((s) => s.applyAgencyLineAcks);
 
   const peers = useMemo(
@@ -253,6 +255,7 @@ export function GroupInvoiceModal({
           nationality: stay.nationality || "—",
           nights: nightsBetween(stay.checkIn, stay.checkOut),
           roomNumber: stay.roomNumber,
+          roomCategory: roomTypeNameForStay(rooms, stay),
         },
         lines: stayLines,
       });
@@ -270,7 +273,7 @@ export function GroupInvoiceModal({
       }
     }
     return merged;
-  }, [peers]);
+  }, [peers, rooms]);
   const guestDetails = [...new Set(peers.map((stay) => stay.guestName.trim()).filter(Boolean))].join(", ");
 
   if (!open) return null;
@@ -465,6 +468,8 @@ export function GroupInvoiceModal({
             billToName={billTo}
             billToDetail={agentContact ? `Contact:${agentContact}` : null}
             guestDetails={guestDetails || groupName || "—"}
+            groupName={groupName}
+            groupRoomCount={peers.length}
             checkIn={checkIn}
             checkOut={checkOut}
             sections={billSections}

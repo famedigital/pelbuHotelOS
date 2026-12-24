@@ -6,14 +6,24 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Button, ModuleFrame } from "@hos-v2/ui";
-import { FACTORY_INVOICE_DESIGN, parseInvoiceDesign, type InvoiceDesign } from "../lib/invoice-design";
+import {
+  FACTORY_INVOICE_DESIGN,
+  invoiceDesignWithPropertyDefaults,
+  parseInvoiceDesign,
+  type InvoiceDesign,
+} from "../lib/invoice-design";
+import { isPunatshangchuCottagesPaper } from "../lib/punatshangchu-invoice";
+import { readDeskProperty } from "../lib/desk-session";
 import { loadInvoiceDesign, saveInvoiceDesign } from "../lib/invoice-design-remote";
 import { hotelLetterheadFromStore } from "../lib/hotel-letterhead";
 import { HotelStayBillSheet } from "./HotelStayBillSheet";
 import { useSettingsStore } from "../lib/settings-store";
 import { formatPaperDocNo } from "../lib/paper-numbers";
 
-const TOGGLES: { key: keyof Omit<InvoiceDesign, "paper" | "footerNote">; label: string }[] = [
+const TOGGLES: {
+  key: keyof Omit<InvoiceDesign, "paper" | "footerNote" | "preparedByName" | "preparedByDesignation">;
+  label: string;
+}[] = [
   { key: "showLogo", label: "Logo" },
   { key: "showAddress", label: "Address" },
   { key: "showTpn", label: "TPN" },
@@ -43,7 +53,16 @@ export function InvoiceDesignPage() {
       s.dzongkhag,
     ].join("\u001f"),
   );
-  const [design, setDesign] = useState<InvoiceDesign>(() => parseInvoiceDesign(useSettingsStore.getState().invoiceDesign));
+  const punatshangchuPaper = isPunatshangchuCottagesPaper({
+    slug: readDeskProperty()?.slug,
+    name: hotelName || readDeskProperty()?.name,
+  });
+  const [design, setDesign] = useState<InvoiceDesign>(() =>
+    invoiceDesignWithPropertyDefaults(
+      parseInvoiceDesign(useSettingsStore.getState().invoiceDesign),
+      punatshangchuPaper,
+    ),
+  );
   const [pending, start] = useTransition();
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -51,7 +70,7 @@ export function InvoiceDesignPage() {
     let cancelled = false;
     void loadInvoiceDesign()
       .then((d) => {
-        if (!cancelled) setDesign(d);
+        if (!cancelled) setDesign(invoiceDesignWithPropertyDefaults(d, punatshangchuPaper));
       })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
@@ -61,7 +80,7 @@ export function InvoiceDesignPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [punatshangchuPaper]);
 
   const previewLetterhead = useMemo(() => {
     const base = hotelLetterheadFromStore();
@@ -109,6 +128,26 @@ export function InvoiceDesignPage() {
               </label>
             ))}
             <label className="grid gap-1 text-xs font-medium">
+              Prepared by
+              <input
+                value={design.preparedByName}
+                maxLength={80}
+                onChange={(e) => setDesign((d) => ({ ...d, preparedByName: e.target.value }))}
+                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm"
+                placeholder="Name on the invoice"
+              />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">
+              Designation
+              <input
+                value={design.preparedByDesignation}
+                maxLength={80}
+                onChange={(e) => setDesign((d) => ({ ...d, preparedByDesignation: e.target.value }))}
+                className="rounded-lg border border-[var(--hos-line)] bg-[var(--hos-cell)] px-2 py-2 text-sm"
+                placeholder="MANAGER"
+              />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">
               Footer note
               <textarea
                 value={design.footerNote}
@@ -123,7 +162,15 @@ export function InvoiceDesignPage() {
             <Button disabled={pending} onClick={save}>
               {pending ? "Saving…" : "Save design"}
             </Button>
-            <Button variant="secondary" disabled={pending} onClick={() => setDesign({ ...FACTORY_INVOICE_DESIGN })}>
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() =>
+                setDesign(
+                  invoiceDesignWithPropertyDefaults({ ...FACTORY_INVOICE_DESIGN }, punatshangchuPaper),
+                )
+              }
+            >
               Reset factory
             </Button>
           </div>
@@ -144,7 +191,9 @@ export function InvoiceDesignPage() {
             registrationNo="PREVIEW"
             issueDateIso="2026-12-24"
             billToName="Preview guest"
-            guestDetails="Preview guest"
+            guestDetails="Preview guest, Preview guest 2"
+            groupName="Preview group"
+            groupRoomCount={2}
             checkIn="2026-12-22"
             checkOut="2026-12-24"
             sections={[
@@ -155,6 +204,17 @@ export function InvoiceDesignPage() {
                 roomRows: [
                   {
                     name: "Preview guest",
+                    roomLabel: "C1-101 · Cottage",
+                    checkIn: "2026-12-22",
+                    checkOut: "2026-12-24",
+                    nationality: "BT",
+                    nights: 2,
+                    rate: 3500,
+                    amount: 8050,
+                  },
+                  {
+                    name: "Preview guest 2",
+                    roomLabel: "C1-102 · Cottage",
                     checkIn: "2026-12-22",
                     checkOut: "2026-12-24",
                     nationality: "BT",
@@ -165,13 +225,13 @@ export function InvoiceDesignPage() {
                 ],
               },
             ]}
-            net={7000}
-            sc={700}
-            gst={350}
-            total={8050}
+            net={14000}
+            sc={1400}
+            gst={700}
+            total={16100}
             scPct={10}
             gstPct={5}
-            preparedBy="Front desk"
+            preparedBy={design.preparedByName || "Front desk"}
             compact
           />
         </div>
